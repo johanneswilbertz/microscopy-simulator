@@ -135,7 +135,7 @@ The project keeps the physics separate from the user interface:
 
 ## Contributing (project rules)
 
-- Work on a feature branch (e.g. `feature/psf-engine`). Never push directly to `main`.
+- Work on a feature branch (e.g. `feat/psf-engine`). Never push directly to `main`.
 - Open a pull request for every change.
 - Add pytest tests for every new optical formula.
 - See [CLAUDE.md](CLAUDE.md) for the full project rules.
