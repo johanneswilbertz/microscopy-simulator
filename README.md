@@ -133,7 +133,7 @@ The project keeps the physics separate from the user interface:
 
 ---
 
-## Contributing
+## Contributing (project rules)
 
 - Work on a feature branch (e.g. `feature/psf-engine`). Never push directly to `main`.
 - Open a pull request for every change.
