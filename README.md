@@ -30,6 +30,9 @@ The simulator aims to teach:
 
 - Coarse and fine focus controls (`z_position_um`) move the focal plane through the specimen.
 - A realistic widefield 3D PSF blurs light from above and below the focal plane into the image, so thick samples look hazy.
+  - The PSF uses scalar Debye diffraction theory, which stays accurate at high NA without the low-NA (paraxial) shortcut.
+  - It ignores polarization (it is not a vectorial model), so at NA 1.4 the focal spot comes out roughly 5–10% narrower than real.
+  - Light is conserved exactly at every focus position, and each camera pixel collects all the light falling on its area.
 - An optional **deconvolution / clearing** toggle compares raw and processed widefield data.
 - The depth of field scales with the objective's NA, the wavelength, and the immersion medium.
 
@@ -134,7 +137,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 
 - [x] Project setup: package structure, dependencies, pytest
 - [x] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
-- [ ] Core 3D widefield PSF engine
+- [x] Core 3D widefield PSF engine
 - [ ] Image formation: first specimen, focal slices with out-of-focus blur
 - [ ] Camera & detector physics: shot/read noise, 16-bit, binning, Hi/Lo LUT
 - [ ] First interactive Marimo UI with didactic tooltips

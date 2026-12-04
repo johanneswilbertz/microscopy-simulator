@@ -126,9 +126,12 @@ def test_field_of_view_shrinks_with_magnification():
 
 
 @pytest.mark.parametrize("objective", OBJECTIVES.values(), ids=lambda o: o.name)
-def test_high_na_presets_satisfy_nyquist_sampling(objective):
-    """Pixels should be at most half the resolution, or fine detail is lost.
+def test_high_na_presets_satisfy_rayleigh_nyquist_sampling(objective):
+    """Pixels should be at most half the Rayleigh resolution d / 2.
 
+    This is the common practical rule. The strict limit set by the optical
+    cutoff frequency, lambda / (4 NA), is finer still; 63x does not meet it
+    (see tests/test_psf.py), which the PSF handles by pixel integration.
     Low-NA objectives are allowed to undersample (common in practice), so
     only objectives with NA >= 1.0 are checked.
     """
