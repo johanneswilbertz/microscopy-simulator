@@ -1,0 +1,179 @@
+"""3D widefield point spread function (PSF) from scalar diffraction theory.
+
+The PSF is the 3D image of a single point of light. In a widefield
+microscope it has a bright, narrow core at focus (the Airy pattern) and
+spreads into an hourglass-shaped cone of blur above and below focus. Every
+fluorescent object in the specimen is imaged as a sum of shifted PSFs,
+which is why thick widefield samples look hazy.
+
+Model assumptions
+-----------------
+- **Scalar theory.** Light is treated as a scalar wave; polarization is
+  ignored. Above NA ~ 1.0 a vectorial (Richards-Wolf) model predicts a
+  slightly wider focal spot (roughly 5-10 % at NA 1.4 for unpolarized
+  light) and a weaker axial side-lobe structure. The scalar model therefore
+  slightly *overstates* the resolution of oil objectives. This is an
+  accepted simplification for teaching; a vectorial model could replace
+  `radial_psf` later without changing its interface.
+- **Uniform pupil.** No apodization (e.g. the aplanatic sqrt(cos theta)
+  factor) and a perfectly circular, evenly filled aperture.
+- **No aberrations.** Specimen and immersion medium are index-matched.
+  Spherical aberration from a missing immersion medium is added in Phase 7.
+- **Monochromatic.** The PSF is computed at a single emission wavelength.
+- **Pixel integration.** Camera pixels collect all light falling on their
+  area, modeled by `oversample x oversample` Gauss-Legendre quadrature per
+  pixel. This matters at 63x, where 103 nm pixels are slightly coarser than
+  the strict Nyquist limit lambda / (4 NA) ~ 93 nm.
+"""
+
+import numpy as np
+from scipy.special import j0
+
+from microscope_sim.presets import IMAGE_SIZE_PX, Objective
+
+_RADIUS_CHUNK = 1024  # radii per Bessel-matrix block, limits peak memory
+
+
+def _pupil_sample_count(
+    max_r_nm: float,
+    max_abs_z_um: float,
+    wavelength_nm: float,
+    numerical_aperture: float,
+    refractive_index: float,
+    samples_per_cycle: int,
+) -> int:
+    """Number of pupil samples needed to resolve the integrand's oscillations.
+
+    The Bessel term oscillates about NA * r / lambda times across the pupil,
+    and the defocus phase about z * (n - sqrt(n^2 - NA^2)) / lambda times.
+    Sampling each cycle `samples_per_cycle` times avoids aliasing in the
+    numerical integral.
+    """
+    bessel_cycles = numerical_aperture * max_r_nm / wavelength_nm
+    cos_min = np.sqrt(refractive_index**2 - numerical_aperture**2)
+    defocus_cycles = max_abs_z_um * 1000.0 * (refractive_index - cos_min) / wavelength_nm
+    return int(64 + samples_per_cycle * np.ceil(bessel_cycles + defocus_cycles))
+
+
+def radial_psf(
+    r_nm: np.ndarray,
+    z_um: np.ndarray,
+    wavelength_nm: float,
+    numerical_aperture: float,
+    refractive_index: float,
+    samples_per_cycle: int = 16,
+) -> np.ndarray:
+    """Widefield PSF intensity versus radius r and defocus z.
+
+    Scalar Debye diffraction integral for an aberration-free objective:
+
+        h(r, z) = | 2 * integral_0^1  J0(k NA r rho)
+                    * exp(i k z sqrt(n^2 - NA^2 rho^2)) * rho  d rho |^2
+
+    with k = 2 pi / lambda (vacuum wavelength) and rho the normalized pupil
+    radius. Normalized so that h(0, 0) = 1. At z = 0 it reduces to the Airy
+    pattern [2 J1(v) / v]^2 with v = k NA r.
+
+    Returns an array of shape (len(z_um), len(r_nm)).
+    """
+    r_nm = np.atleast_1d(np.asarray(r_nm, dtype=float))
+    z_nm = np.atleast_1d(np.asarray(z_um, dtype=float)) * 1000.0
+    k_per_nm = 2.0 * np.pi / wavelength_nm
+
+    n_rho = _pupil_sample_count(
+        r_nm.max(), np.abs(z_nm).max() / 1000.0, wavelength_nm,
+        numerical_aperture, refractive_index, samples_per_cycle,
+    )
+    rho = (np.arange(n_rho) + 0.5) / n_rho  # midpoint rule on (0, 1)
+    weights = 2.0 * rho / n_rho
+    n_cos_theta = np.sqrt(refractive_index**2 - (numerical_aperture * rho) ** 2)
+    defocus_phase = np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
+
+    amplitude = np.empty((r_nm.size, z_nm.size), dtype=complex)
+    for start in range(0, r_nm.size, _RADIUS_CHUNK):
+        r_block = r_nm[start:start + _RADIUS_CHUNK]
+        bessel = j0(k_per_nm * numerical_aperture * np.outer(r_block, rho))
+        amplitude[start:start + _RADIUS_CHUNK] = (bessel * weights) @ defocus_phase
+    return np.abs(amplitude.T) ** 2
+
+
+def psf_plane_energy_nm2(wavelength_nm: float, numerical_aperture: float) -> float:
+    """Total light in one PSF plane: E = integral of h(r, z) dA.
+
+        E = lambda^2 / (pi NA^2)      (for h normalized to h(0, 0) = 1)
+
+    Derived from the in-focus Airy pattern, using
+    integral_0^inf [2 J1(v)/v]^2 v dv = 2. Defocus multiplies the pupil by a
+    pure phase factor, so by Parseval's theorem E is identical for every z:
+    defocus spreads light out but neither creates nor destroys it.
+    """
+    return wavelength_nm**2 / (np.pi * numerical_aperture**2)
+
+
+def _quadrant_subpixel_samples(
+    size_px: int, pixel_size_nm: float, oversample: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sub-pixel sample radii and quadrature weights for one grid quadrant.
+
+    Pixel areas are integrated with Gauss-Legendre quadrature
+    (`oversample` nodes per axis), which is far more accurate than evenly
+    spaced sub-samples on the sharply peaked Airy core. The PSF is
+    mirror-symmetric in x and y, so only pixel offsets 0 .. size_px // 2
+    from the center are computed.
+
+    Returns radii of shape (n_q, oversample, n_q, oversample), with
+    n_q = size_px // 2 + 1, and 1D weights of length `oversample` summing to 1.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(oversample)
+    sub_offsets, sub_weights = nodes / 2.0, weights / 2.0  # map [-1, 1] -> [-1/2, 1/2]
+    n_q = size_px // 2 + 1
+    coords_nm = ((np.arange(n_q)[:, None] + sub_offsets[None, :]) * pixel_size_nm).ravel()
+    r_nm = np.hypot(coords_nm[None, :], coords_nm[:, None])
+    return r_nm.reshape(n_q, oversample, n_q, oversample), sub_weights
+
+
+def psf_3d(
+    objective: Objective,
+    wavelength_nm: float,
+    pixel_size_nm: float,
+    z_um: np.ndarray,
+    size_px: int = IMAGE_SIZE_PX,
+    oversample: int = 3,
+) -> np.ndarray:
+    """Pixel-integrated widefield PSF on a grid of shape (n_z, size_px, size_px).
+
+    The point source sits at pixel (size_px // 2, size_px // 2). Each pixel
+    holds the fraction of the source's total light that lands on it:
+
+        P(pixel) = (integral of h over the pixel area) / E
+
+    with E from `psf_plane_energy_nm2`. The same constant E is used for
+    every plane, so brightness is physically consistent through focus: each
+    plane sums to ~1 while its blur fits inside the grid, and to less than 1
+    when light spreads beyond the field of view. Planes are never
+    renormalized individually.
+    """
+    z_um = np.atleast_1d(np.asarray(z_um, dtype=float))
+    na = objective.numerical_aperture
+    r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
+
+    # Linear interpolation slightly overshoots near the dark rings; this step
+    # keeps the error in total light and peak below ~0.15 %.
+    radial_step_nm = pixel_size_nm / (4 * oversample)
+    r_fine_nm = np.arange(0.0, r_sub_nm.max() + 2 * radial_step_nm, radial_step_nm)
+    if r_fine_nm[-1] < r_sub_nm.max():
+        raise RuntimeError("Radial PSF grid does not reach the grid corners")
+    profiles = radial_psf(
+        r_fine_nm, z_um, wavelength_nm, na, objective.immersion.refractive_index
+    )
+
+    pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
+    n_q = size_px // 2 + 1
+    abs_offsets = np.abs(np.arange(size_px) - size_px // 2)
+    psf = np.empty((z_um.size, size_px, size_px), dtype=np.float32)
+    for i, profile in enumerate(profiles):
+        sub_samples = np.interp(r_sub_nm, r_fine_nm, profile)
+        pixel_means = np.einsum("aibj,i,j->ab", sub_samples, sub_weights, sub_weights)
+        quadrant = pixel_means * pixel_area_fraction
+        psf[i] = quadrant[np.ix_(abs_offsets, abs_offsets)]
+    return psf
