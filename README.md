@@ -133,7 +133,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 ## Project Roadmap
 
 - [x] Project setup: package structure, dependencies, pytest
-- [ ] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
+- [x] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
 - [ ] Core 3D widefield PSF engine
 - [ ] Image formation: first specimen, focal slices with out-of-focus blur
 - [ ] Camera & detector physics: shot/read noise, 16-bit, binning, Hi/Lo LUT
