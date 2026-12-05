@@ -26,6 +26,8 @@ Model assumptions
   the strict Nyquist limit lambda / (4 NA) ~ 93 nm.
 """
 
+from collections.abc import Iterator
+
 import numpy as np
 from scipy.special import j0
 
@@ -132,6 +134,44 @@ def _quadrant_subpixel_samples(
     return r_nm.reshape(n_q, oversample, n_q, oversample), sub_weights
 
 
+def iter_psf_planes(
+    objective: Objective,
+    wavelength_nm: float,
+    pixel_size_nm: float,
+    z_um: np.ndarray,
+    size_px: int = IMAGE_SIZE_PX,
+    oversample: int = 3,
+) -> Iterator[np.ndarray]:
+    """Yield pixel-integrated PSF planes (size_px x size_px), one per z_um.
+
+    Same result as `psf_3d`, but one plane at a time so callers can process
+    many defocus values without holding the whole 3D stack in memory. The
+    radial profiles for all planes are computed together, which shares the
+    expensive Bessel-function evaluation between planes.
+    """
+    z_um = np.atleast_1d(np.asarray(z_um, dtype=float))
+    na = objective.numerical_aperture
+    r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
+
+    # Linear interpolation slightly overshoots near the dark rings; this step
+    # keeps the error in total light and peak below ~0.15 %.
+    radial_step_nm = pixel_size_nm / (4 * oversample)
+    r_fine_nm = np.arange(0.0, r_sub_nm.max() + 2 * radial_step_nm, radial_step_nm)
+    if r_fine_nm[-1] < r_sub_nm.max():
+        raise RuntimeError("Radial PSF grid does not reach the grid corners")
+    profiles = radial_psf(
+        r_fine_nm, z_um, wavelength_nm, na, objective.immersion.refractive_index
+    )
+
+    pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
+    abs_offsets = np.abs(np.arange(size_px) - size_px // 2)
+    for profile in profiles:
+        sub_samples = np.interp(r_sub_nm, r_fine_nm, profile)
+        pixel_means = np.einsum("aibj,i,j->ab", sub_samples, sub_weights, sub_weights)
+        quadrant = (pixel_means * pixel_area_fraction).astype(np.float32)
+        yield quadrant[np.ix_(abs_offsets, abs_offsets)]
+
+
 def psf_3d(
     objective: Objective,
     wavelength_nm: float,
@@ -153,27 +193,5 @@ def psf_3d(
     when light spreads beyond the field of view. Planes are never
     renormalized individually.
     """
-    z_um = np.atleast_1d(np.asarray(z_um, dtype=float))
-    na = objective.numerical_aperture
-    r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
-
-    # Linear interpolation slightly overshoots near the dark rings; this step
-    # keeps the error in total light and peak below ~0.15 %.
-    radial_step_nm = pixel_size_nm / (4 * oversample)
-    r_fine_nm = np.arange(0.0, r_sub_nm.max() + 2 * radial_step_nm, radial_step_nm)
-    if r_fine_nm[-1] < r_sub_nm.max():
-        raise RuntimeError("Radial PSF grid does not reach the grid corners")
-    profiles = radial_psf(
-        r_fine_nm, z_um, wavelength_nm, na, objective.immersion.refractive_index
-    )
-
-    pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
-    n_q = size_px // 2 + 1
-    abs_offsets = np.abs(np.arange(size_px) - size_px // 2)
-    psf = np.empty((z_um.size, size_px, size_px), dtype=np.float32)
-    for i, profile in enumerate(profiles):
-        sub_samples = np.interp(r_sub_nm, r_fine_nm, profile)
-        pixel_means = np.einsum("aibj,i,j->ab", sub_samples, sub_weights, sub_weights)
-        quadrant = pixel_means * pixel_area_fraction
-        psf[i] = quadrant[np.ix_(abs_offsets, abs_offsets)]
-    return psf
+    planes = iter_psf_planes(objective, wavelength_nm, pixel_size_nm, z_um, size_px, oversample)
+    return np.stack(list(planes))

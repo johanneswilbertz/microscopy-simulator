@@ -88,10 +88,12 @@ Each objective is linked to:
 
 ### Planned procedural 3D specimens
 
-- **Mammalian cultured cells:** flat adherent cells with nuclei, mitochondria, and cytoskeleton.
+- **Mammalian cultured cells:** flat adherent cells of varied size and orientation at about 50% confluency, so every field of view contains many cells. Each cell has a nucleus, cytoplasm, and vesicles; mitochondria and cytoskeleton are planned.
 - ***C. elegans*:** a thin, transparent whole organism with autofluorescent gut granules.
 - **Zebrafish embryos:** thick tissue with autofluorescent yolk, where out-of-focus blur dominates.
 - ***Arabidopsis*:** plant tissue (e.g. root tip or leaf) with cell walls and chlorophyll autofluorescence.
+
+Animal and plant tissue specimens fully cover the field of view at every magnification, as they would on a real slide.
 
 ### Planned labels
 
@@ -138,7 +140,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 - [x] Project setup: package structure, dependencies, pytest
 - [x] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
 - [x] Core 3D widefield PSF engine
-- [ ] Image formation: first specimen, focal slices with out-of-focus blur
+- [x] Image formation: first specimen, focal slices with out-of-focus blur
 - [ ] Camera & detector physics: shot/read noise, 16-bit, binning, Hi/Lo LUT
 - [ ] First interactive Marimo UI with didactic tooltips
 - [ ] Browser deployment to GitHub Pages (WebAssembly)
@@ -147,7 +149,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 - [ ] Photobleaching & phototoxicity
 - [ ] $Z$-stacks & deconvolution
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
-- [ ] Specimen library: cultured cells, *C. elegans*, zebrafish, *Arabidopsis*
+- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), mitochondria and cytoskeleton for cultured cells
 - [ ] Stage navigation & slide mini-map
 - [ ] Snapshot + metadata export
 - [ ] Guided challenges

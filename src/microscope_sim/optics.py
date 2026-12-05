@@ -91,3 +91,19 @@ def field_of_view_um(
     FOV = N_pixels * p_camera / M
     """
     return image_size_px * camera_pixel_size_um / magnification
+
+
+def axial_nyquist_step_um(
+    wavelength_nm: float, numerical_aperture: float, refractive_index: float
+) -> float:
+    """Largest Z step that samples a widefield image volume without aliasing.
+
+    The widefield 3D optical transfer function extends along Z only up to
+    k_z,max = (n - sqrt(n^2 - NA^2)) / lambda, so Nyquist sampling requires
+
+        dz_max = lambda / (2 (n - sqrt(n^2 - NA^2)))
+
+    For low NA this approaches lambda n / NA^2.
+    """
+    axial_bandwidth = refractive_index - math.sqrt(refractive_index**2 - numerical_aperture**2)
+    return wavelength_nm / (2.0 * axial_bandwidth) / 1000.0
