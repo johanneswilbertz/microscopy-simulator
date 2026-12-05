@@ -68,3 +68,6 @@ outputs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Browser build (scripts/build_web.py)
+site/

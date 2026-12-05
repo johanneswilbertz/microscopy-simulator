@@ -1,0 +1,35 @@
+<!-- Startup screen, added to the exported page by scripts/build_web.py. It is
+     shown while the browser downloads Python and the simulator (before marimo
+     can display anything) and removed as soon as the microscope is ready. -->
+<style>
+  #ms-boot { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px; background: #fff;
+    font-family: system-ui, sans-serif; color: #1f2937; text-align: center; padding: 24px; }
+  #ms-boot .title { font-size: 22px; font-weight: 600; }
+  #ms-boot .note { font-size: 14px; color: #4b5563; max-width: 440px; line-height: 1.45; }
+  #ms-boot .spin { width: 34px; height: 34px; border: 3px solid #dbeafe; border-top-color: #2563eb;
+    border-radius: 50%; animation: ms-spin 1s linear infinite; }
+  @keyframes ms-spin { to { transform: rotate(360deg); } }
+</style>
+<div id="ms-boot">
+  <div class="title">Microscope starting up&hellip;</div>
+  <div class="note" id="ms-boot-note">Loading Python and the optics simulation into your browser,
+    then generating the specimen. This takes about half a minute; nothing is installed on your computer.</div>
+  <div class="spin"></div>
+</div>
+<script>
+  (function () {
+    var READY_TEXT = "Drag the image to move the stage";  // shown by the app once ready
+    var started = Date.now();
+    var timer = setInterval(function () {
+      var boot = document.getElementById("ms-boot");
+      if (!boot) { clearInterval(timer); return; }
+      if (document.body.innerText.indexOf(READY_TEXT) !== -1) { boot.remove(); clearInterval(timer); return; }
+      if (Date.now() - started > 150000) {  // something may be wrong: let the student see the page
+        document.getElementById("ms-boot-note").textContent =
+          "This is taking unusually long. Check your internet connection and reload the page. Click to hide this message.";
+        boot.onclick = function () { boot.remove(); };
+      }
+    }, 300);
+  })();
+</script>

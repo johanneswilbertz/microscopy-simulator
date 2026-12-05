@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest",
+    "uv",  # required by marimo to export the browser (WebAssembly) version
 ]
 
 [tool.setuptools.packages.find]
@@ -26,3 +27,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.marimo.runtime]
+# Lets marimo find (and bundle into the browser build) our engine in src/.
+pythonpath = ["src"]
