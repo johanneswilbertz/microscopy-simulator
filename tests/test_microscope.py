@@ -1,0 +1,76 @@
+"""Tests of the virtual microscope pipeline used by the UI."""
+
+import time
+
+import numpy as np
+import pytest
+
+from microscope_sim.display import auto_contrast_limits, to_display_rgb
+from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope
+
+CELLS, BEADS = list(SPECIMEN_FACTORIES)
+
+
+@pytest.fixture(scope="module")
+def microscope():
+    return VirtualMicroscope(seed=0)
+
+
+def _settings(**changes):
+    base = dict(specimen_name=CELLS, objective_name="40x / 0.75 Dry", focus_um=1.5,
+                laser_power_mw=0.1, exposure_ms=100.0, binning=1)
+    return AcquisitionSettings(**{**base, **changes})
+
+
+def test_frame_is_16_bit_and_binning_halves_size(microscope):
+    frame = microscope.acquire(_settings())
+    assert frame.dtype == np.uint16 and frame.shape == (512, 512)
+    assert microscope.acquire(_settings(binning=2)).shape == (256, 256)
+
+
+def test_more_light_gives_more_signal(microscope):
+    offset = microscope.camera.offset_adu
+    dim = microscope.acquire(_settings(exposure_ms=10.0)).astype(float) - offset
+    bright = microscope.acquire(_settings(exposure_ms=100.0)).astype(float) - offset
+    assert bright.mean() == pytest.approx(10 * dim.mean(), rel=0.05)
+
+
+def test_imager_is_cached_per_objective(microscope):
+    assert microscope.imager(_settings()) is microscope.imager(_settings(focus_um=3.0))
+    assert microscope.specimen(CELLS) is microscope.specimen(CELLS)
+
+
+def test_bead_slide_shows_beads(microscope):
+    frame = microscope.acquire(_settings(specimen_name=BEADS, focus_um=0.0, laser_power_mw=1.0))
+    assert frame.max() > 10 * np.median(frame)
+
+
+def test_prefetch_finishes_within_its_time_budget(microscope):
+    settings = _settings()
+    start = time.perf_counter()
+    microscope.prefetch(settings, time_budget_ms=100.0)
+    assert time.perf_counter() - start < 0.3  # one plane may overrun the budget
+
+
+def test_slider_update_is_fast_once_focus_is_cached(microscope):
+    """Power/exposure/display changes: new noise + display only (< 100 ms target)."""
+    settings = _settings()
+    microscope.acquire(settings)
+    start = time.perf_counter()
+    for power_mw in (0.05, 0.2, 0.5):
+        frame = microscope.acquire(_settings(laser_power_mw=power_mw))
+        to_display_rgb(frame, *auto_contrast_limits(frame), microscope.camera, hilo=True)
+    assert (time.perf_counter() - start) / 3 < 0.1
+
+
+def test_stage_is_clamped_and_snapped_to_pixels():
+    from microscope_sim.microscope import snap_stage_um
+    from microscope_sim.presets import STAGE_LIMIT_UM
+    x_um, y_um = snap_stage_um((1e6, 0.26), 0.1)
+    assert x_um == pytest.approx(STAGE_LIMIT_UM) and y_um == pytest.approx(0.3)
+
+
+def test_stage_position_changes_the_view(microscope):
+    here = microscope.acquire(_settings(laser_power_mw=1.0)).astype(float)
+    there = microscope.acquire(_settings(laser_power_mw=1.0, stage_xy_um=(60.0, 0.0))).astype(float)
+    assert np.corrcoef(here.ravel(), there.ravel())[0, 1] < 0.5

@@ -125,7 +125,7 @@ The project is split into three layers. Lower layers never depend on higher ones
   • export (PNG + JSON metadata)
 ```
 
-- **Runtime packages:** only `numpy`, `scipy`, `pillow`, and `marimo`, all of which run in the browser through Pyodide/WebAssembly.
+- **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo`, and `anywidget` (mouse interaction), all of which run in the browser through Pyodide/WebAssembly.
 - **Zero-install deployment:** the Marimo app is exported as static HTML/WebAssembly and hosted on GitHub Pages, so no server is involved and the whole class can use it at once.
 - **Performance:** a `512 × 512` XY grid. The 3D specimen is computed once when the sample changes. Focal slices, blur, and noise are computed on each slider move, with a target of < 100 ms.
 - **Code conventions:** physical units in variable names (`wavelength_nm`, `z_um`), typed dataclasses for hardware and settings, and seeded random number generators so results are reproducible.
@@ -142,7 +142,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 - [x] Core 3D widefield PSF engine
 - [x] Image formation: first specimen, focal slices with out-of-focus blur
 - [x] Camera & detector physics: photon budget, shot/read noise, 16-bit, binning, Hi/Lo LUT
-- [ ] First interactive Marimo UI with didactic tooltips
+- [x] First interactive Marimo UI with didactic tooltips
 - [ ] Browser deployment to GitHub Pages (WebAssembly)
 - [ ] Immersion media, aberrations, parfocality & working distance
 - [ ] Fluorescence channels, spectra, multi-channel & bleed-through
@@ -165,6 +165,12 @@ Requires Python 3.13 on Windows. On other systems, use the equivalent `python3` 
 py -3.13 -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 .venv\Scripts\python -m pytest
+```
+
+Start the interactive microscope locally (opens in your web browser):
+
+```
+.venv\Scripts\marimo run app\microscope_app.py
 ```
 
 ---

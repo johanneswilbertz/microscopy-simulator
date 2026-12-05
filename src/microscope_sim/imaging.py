@@ -64,7 +64,7 @@ from microscope_sim import optics
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, Objective
 from microscope_sim.psf import iter_psf_planes
 from microscope_sim.sampling import cubic_weights
-from microscope_sim.specimens import Specimen, bead_spectrum, rasterize
+from microscope_sim.specimens import Specimen, add_bead_spectra, rasterize
 
 _CUBIC_MARGIN = 2  # extra lattice planes on each side for 4-point cubic weights
 MAX_UNDERSAMPLING = 1.2  # camera pixel may exceed strict Nyquist by this factor
@@ -138,8 +138,14 @@ class WidefieldImager:
         setup: ImagingSetup,
         specimen: Specimen,
         focus_range_um: tuple[float, float] | None = None,
+        stage_xy_um: tuple[float, float] = (0.0, 0.0),
+        otfs: np.ndarray | None = None,
     ) -> None:
+        """`stage_xy_um` is the specimen point imaged at the field center
+        (moving the stage). `otfs` may be shared from an imager with the same
+        setup, specimen and focus range: they do not depend on the stage."""
         self.setup = setup
+        self.stage_xy_um = stage_xy_um
         dz_um = setup.z_step_um
         z_low_um, z_high_um = specimen.z_range_um
         if focus_range_um is None:
@@ -149,10 +155,13 @@ class WidefieldImager:
         self._plane_lattice = _lattice(z_low_um, z_high_um, dz_um, _CUBIC_MARGIN)
         self._focus_lattice = _lattice(*self.focus_range_um, dz_um, _CUBIC_MARGIN)
 
-        self._specimen_spectra = self._compute_specimen_spectra(specimen)
+        in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1]) if any(stage_xy_um) else specimen
+        self._specimen_spectra = self._compute_specimen_spectra(in_view)
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
         max_offset = self._plane_lattice[-1] - self._focus_lattice[0]
-        self._otfs = self._compute_otfs(np.arange(self._min_offset, max_offset + 1) * dz_um)
+        if otfs is None:
+            otfs = self._compute_otfs(np.arange(self._min_offset, max_offset + 1) * dz_um)
+        self.otfs = otfs
         self._image_cache: dict[int, np.ndarray] = {}
 
     @property
@@ -163,8 +172,13 @@ class WidefieldImager:
     @property
     def cache_memory_mb(self) -> float:
         """Memory held by the cached specimen spectra, OTFs and images."""
+        return self.own_memory_mb + self.otfs.nbytes / 1e6
+
+    @property
+    def own_memory_mb(self) -> float:
+        """Memory of the specimen spectra and cached images (OTFs excluded, they may be shared)."""
         image_bytes = sum(image.nbytes for image in self._image_cache.values())
-        return (self._specimen_spectra.nbytes + self._otfs.nbytes + image_bytes) / 1e6
+        return (self._specimen_spectra.nbytes + image_bytes) / 1e6
 
     @property
     def fully_prefetched(self) -> bool:
@@ -205,12 +219,12 @@ class WidefieldImager:
         exact = len(beads) <= EXACT_BEAD_LIMIT
         volume = rasterize(specimen, pixel_nm, size, self.z_planes_um, include_beads=not exact)
         spectra = np.fft.rfft2(volume).astype(np.complex64)
-        for bead in beads if exact else ():
-            plane_position = bead.position_um[2] / s.z_step_um - self._plane_lattice[0]
-            first, weights = cubic_weights(plane_position)
-            spectrum = bead_spectrum(bead, pixel_nm, size)
-            for offset, weight in enumerate(weights):
-                spectra[first + offset] += weight * spectrum
+        if exact and beads:
+            plane_weights = np.zeros((len(beads), spectra.shape[0]))
+            for i, bead in enumerate(beads):
+                first, weights = cubic_weights(bead.position_um[2] / s.z_step_um - self._plane_lattice[0])
+                plane_weights[i, first:first + len(weights)] = weights
+            add_bead_spectra(spectra, beads, plane_weights, pixel_nm)
         if s.subpixels_per_axis > 1:
             spectra *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
         return spectra
@@ -240,7 +254,7 @@ class WidefieldImager:
         """Image with focus exactly on lattice position k (memoized)."""
         if k not in self._image_cache:
             start = self._plane_lattice[0] - k - self._min_offset
-            otfs = self._otfs[start:start + self._plane_lattice.size]  # defocus z_j - z_f
+            otfs = self.otfs[start:start + self._plane_lattice.size]  # defocus z_j - z_f
             spectrum = np.einsum("jab,jab->ab", self._specimen_spectra, otfs)
             padded = np.fft.irfft2(spectrum, s=(self.setup.internal_padded_size_px,) * 2)
             self._image_cache[k] = self._to_camera_pixels(padded).astype(np.float32)
@@ -264,8 +278,10 @@ class WidefieldImager:
 
 
 class ImagerCache:
-    """Keeps imagers for recently used objectives (and specimens), so that
-    switching back to an objective is instant instead of repeating setup.
+    """Keeps imagers for recently used objectives, specimens and stage
+    positions, so that switching back is instant instead of repeating setup.
+    Imagers that differ only in stage position share one set of OTFs, so a
+    new stage position only re-renders the specimen (the slow OTFs are reused).
 
     The least recently used imager is dropped when the total memory exceeds
     `memory_budget_mb`; the imager currently in use is always kept.
@@ -280,19 +296,25 @@ class ImagerCache:
         setup: ImagingSetup,
         specimen: Specimen,
         focus_range_um: tuple[float, float] | None = None,
+        stage_xy_um: tuple[float, float] = (0.0, 0.0),
     ) -> WidefieldImager:
         """Return the cached imager for these settings, creating it if needed."""
-        key = (setup, specimen, focus_range_um)
+        key = (setup, specimen, focus_range_um, stage_xy_um)
         if key in self._imagers:
             self._imagers.move_to_end(key)
         else:
-            self._imagers[key] = WidefieldImager(setup, specimen, focus_range_um)
+            donor = next((im for k, im in self._imagers.items() if k[:3] == key[:3]), None)
+            otfs = donor.otfs if donor is not None else None
+            self._imagers[key] = WidefieldImager(setup, specimen, focus_range_um, stage_xy_um, otfs)
         self.enforce_budget()
         return self._imagers[key]
 
     @property
     def memory_mb(self) -> float:
-        return sum(imager.cache_memory_mb for imager in self._imagers.values())
+        """Total memory, counting shared OTF arrays once."""
+        imagers = self._imagers.values()
+        unique_otfs = {id(im.otfs): im.otfs.nbytes for im in imagers}
+        return (sum(im.own_memory_mb * 1e6 for im in imagers) + sum(unique_otfs.values())) / 1e6
 
     def enforce_budget(self) -> None:
         """Drop least recently used imagers until within the memory budget."""
