@@ -309,6 +309,14 @@ class ImagerCache:
         self.enforce_budget()
         return self._imagers[key]
 
+    def has(self, setup, specimen, focus_range_um=None, stage_xy_um=(0.0, 0.0)) -> bool:
+        """True if an imager for exactly these settings is cached (no setup needed)."""
+        return (setup, specimen, focus_range_um, stage_xy_um) in self._imagers
+
+    def has_otfs(self, setup, specimen, focus_range_um=None) -> bool:
+        """True if the OTFs for this setup are cached (a new stage position is then fast)."""
+        return any(key[:3] == (setup, specimen, focus_range_um) for key in self._imagers)
+
     @property
     def memory_mb(self) -> float:
         """Total memory, counting shared OTF arrays once."""

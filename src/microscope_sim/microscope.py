@@ -77,15 +77,38 @@ class VirtualMicroscope:
             self._specimens[name] = SPECIMEN_FACTORIES[name]()
         return self._specimens[name]
 
-    def imager(self, settings: AcquisitionSettings) -> WidefieldImager:
-        """Cached image-formation engine for this specimen and objective."""
+    def _imager_key(self, settings: AcquisitionSettings) -> tuple:
+        """(setup, stage position) identifying the imager for these settings."""
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
             self.fluorophore.emission_wavelength_nm,
             camera_pixel_size_um=self.camera.pixel_size_um,
         )
-        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
+        return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
+
+    def imager(self, settings: AcquisitionSettings) -> WidefieldImager:
+        """Cached image-formation engine for this specimen, objective and stage position."""
+        setup, stage_um = self._imager_key(settings)
         return self._imagers.get(setup, self.specimen(settings.specimen_name), FOCUS_RANGE_UM, stage_um)
+
+    def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
+        """Which slow preparation the next frame needs, so the UI can explain the wait.
+
+        'startup' (very first image), 'specimen' (new sample generated),
+        'objective' (optics of this objective computed: first use only),
+        'stage' (specimen re-rendered at a new stage position), or None (fast).
+        """
+        if len(self._imagers) == 0:
+            return "startup"
+        if settings.specimen_name not in self._specimens:
+            return "specimen"
+        setup, stage_um = self._imager_key(settings)
+        specimen = self._specimens[settings.specimen_name]
+        if not self._imagers.has_otfs(setup, specimen, FOCUS_RANGE_UM):
+            return "objective"
+        if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):
+            return "stage"
+        return None
 
     def photons_per_fluorophore(self, settings: AcquisitionSettings) -> float:
         return photons_per_fluorophore(

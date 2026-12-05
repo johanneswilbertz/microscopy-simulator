@@ -1,0 +1,53 @@
+# Tests the simulator and builds the browser (WebAssembly) version.
+#
+# - Every pull request and every push to main: run pytest, then build site/
+#   and keep it as a downloadable artifact (Actions run page -> Artifacts).
+# - Push to main with the repository variable DEPLOY_PAGES = true: also publish
+#   site/ to GitHub Pages (Settings -> Pages -> Source: GitHub Actions).
+name: Build and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install the project
+        run: python -m pip install -e ".[dev]"
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Build the browser version
+        run: python scripts/build_web.py
+      - name: Keep the site as a build artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

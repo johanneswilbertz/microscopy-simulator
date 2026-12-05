@@ -1,3 +1,12 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "anywidget==0.11.0",
+#     "numpy",
+#     "pillow",
+#     "scipy",
+# ]
+# ///
 """Interactive widefield fluorescence microscope (marimo app).
 
 Run locally from the repository root:
@@ -7,12 +16,24 @@ Run locally from the repository root:
 This file only wires UI controls to the physics engine (src/microscope_sim)
 and displays the result. All physics lives in the engine; all tooltip texts
 live in microscope_sim/didactic_help.py.
+
+In the browser (WebAssembly build, see scripts/build_web.py) marimo installs
+the packages listed in the header above, plus our own engine, which the
+export bundles from src/ ([tool.marimo.runtime] pythonpath in pyproject.toml).
 """
 
 import marimo
 
 __generated_with = "0.26.1"
 app = marimo.App(width="full", app_title="Widefield Microscope Simulator")
+
+
+@app.cell
+def _():
+    import sys
+
+    in_browser = sys.platform == "emscripten"  # True in the WebAssembly build
+    return (in_browser,)
 
 
 @app.cell
@@ -29,7 +50,7 @@ def _():
 
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
-    from microscope_sim.didactic_help import HELP
+    from microscope_sim.didactic_help import HELP, WAIT_MESSAGES
     from microscope_sim.display import auto_contrast_limits, full_range_limits, to_display_rgb
     from microscope_sim.microscope import (
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
@@ -37,7 +58,7 @@ def _():
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
 
     return (
-        AcquisitionSettings, HELP, Image, SPECIMEN_FACTORIES, VirtualMicroscope, anywidget,
+        AcquisitionSettings, HELP, Image, SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, anywidget,
         auto_contrast_limits, base64, field_of_view_um, full_range_limits, html, io,
         is_saturated, mo, np, pixel_size_at_sample_nm, presets, snap_stage_um,
         to_display_rgb, traitlets,
@@ -45,8 +66,9 @@ def _():
 
 
 @app.cell
-def _(VirtualMicroscope):
-    microscope = VirtualMicroscope(seed=0)
+def _(VirtualMicroscope, in_browser):
+    # Browser tabs have less memory: keep fewer objectives/stage positions cached.
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0 if in_browser else 800.0)
     return (microscope,)
 
 
@@ -181,9 +203,17 @@ def _(AcquisitionSettings, controls, stage_view):
 
 
 @app.cell
-def _(microscope, mo, settings):
-    with mo.status.spinner(title="Preparing the image..."):
+def _(WAIT_MESSAGES, microscope, mo, settings):
+    # Explain slow steps (startup, first use of an objective, new specimen or
+    # stage position); fast updates show no message.
+    _reason = microscope.pending_preparation(settings)
+    if _reason is None:
         frame_adu = microscope.acquire(settings)
+    else:
+        _title, _explanation = WAIT_MESSAGES[_reason]
+        _names = {"objective": settings.objective_name, "specimen": settings.specimen_name}
+        with mo.status.spinner(title=_title.format(**_names), subtitle=_explanation.format(**_names)):
+            frame_adu = microscope.acquire(settings)
     return (frame_adu,)
 
 

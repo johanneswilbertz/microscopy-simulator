@@ -173,6 +173,15 @@ Start the interactive microscope locally (opens in your web browser):
 .venv\Scripts\marimo run app\microscope_app.py
 ```
 
+Build and preview the browser (WebAssembly) version that students use:
+
+```
+.venv\Scripts\python scripts\build_web.py
+.venv\Scripts\python -m http.server --bind 127.0.0.1 -d site 8000
+```
+
+Then open http://127.0.0.1:8000. GitHub Actions runs the tests and this build for every pull request; publishing to GitHub Pages is switched on with the repository variable `DEPLOY_PAGES = true`.
+
 ---
 
 ## Contributing (project rules)

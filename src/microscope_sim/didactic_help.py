@@ -104,3 +104,28 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Turn hints off once you know the controls.",
     ),
 }
+
+
+# Messages shown while the simulator prepares something slow. Keys match
+# VirtualMicroscope.pending_preparation(); "{objective}" and "{specimen}" are
+# filled in by the app. (title, explanation)
+WAIT_MESSAGES: dict[str, tuple[str, str]] = {
+    "startup": (
+        "Microscope starting up...",
+        "Generating the specimen and computing the optics of the first objective. "
+        "This takes about half a minute, once.",
+    ),
+    "specimen": (
+        "Placing a new specimen on the stage...",
+        "Generating the 3D sample and computing its image. This takes a few seconds, once per specimen.",
+    ),
+    "objective": (
+        "Objective is changing to {objective}...",
+        "Computing how this objective blurs light at every focus depth (its 3D point spread "
+        "function). This takes 10-20 s on first use; switching back later is instant.",
+    ),
+    "stage": (
+        "Moving the stage...",
+        "Bringing a new region of the slide into view.",
+    ),
+}

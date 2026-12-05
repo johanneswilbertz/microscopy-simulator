@@ -74,3 +74,18 @@ def test_stage_position_changes_the_view(microscope):
     here = microscope.acquire(_settings(laser_power_mw=1.0)).astype(float)
     there = microscope.acquire(_settings(laser_power_mw=1.0, stage_xy_um=(60.0, 0.0))).astype(float)
     assert np.corrcoef(here.ravel(), there.ravel())[0, 1] < 0.5
+
+
+def test_pending_preparation_explains_slow_steps():
+    from microscope_sim.didactic_help import WAIT_MESSAGES
+    fresh = VirtualMicroscope(seed=0)
+    settings = _settings(objective_name="10x / 0.30 Dry")
+    assert fresh.pending_preparation(settings) == "startup"
+    fresh.acquire(settings)
+    assert fresh.pending_preparation(_settings(objective_name="10x / 0.30 Dry", focus_um=3.0)) is None
+    assert fresh.pending_preparation(_settings(objective_name="10x / 0.30 Dry", stage_xy_um=(50.0, 0.0))) == "stage"
+    assert fresh.pending_preparation(_settings(objective_name="40x / 0.75 Dry")) == "objective"
+    assert fresh.pending_preparation(_settings(specimen_name=BEADS)) == "specimen"
+    for reason in ("startup", "specimen", "objective", "stage"):
+        title, explanation = WAIT_MESSAGES[reason]
+        assert title.format(objective="x", specimen="y") and explanation
