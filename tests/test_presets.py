@@ -38,3 +38,21 @@ def test_presets_are_immutable():
     objective = next(iter(OBJECTIVES.values()))
     with pytest.raises(dataclasses.FrozenInstanceError):
         objective.numerical_aperture = 2.0
+
+
+def test_camera_preset_is_physical():
+    from microscope_sim.presets import SCMOS_CAMERA as cam
+    assert cam.max_adu == 65535
+    # The full well maps above the 16-bit range, so saturated pixels read exactly 65,535.
+    assert cam.full_well_e / cam.gain_e_per_adu + cam.offset_adu > cam.max_adu
+    assert 0 < cam.quantum_efficiency <= 1 and cam.read_noise_e > 0
+
+
+def test_camera_rejects_invalid_values():
+    from dataclasses import replace
+
+    from microscope_sim.presets import SCMOS_CAMERA
+    with pytest.raises(ValueError):
+        replace(SCMOS_CAMERA, quantum_efficiency=1.5)
+    with pytest.raises(ValueError):
+        replace(SCMOS_CAMERA, gain_e_per_adu=0.0)

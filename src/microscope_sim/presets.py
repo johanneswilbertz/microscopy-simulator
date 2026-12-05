@@ -76,5 +76,81 @@ OBJECTIVES: dict[str, Objective] = {
 # Physical pixel size of a typical scientific CMOS (sCMOS) camera sensor.
 CAMERA_PIXEL_SIZE_UM: float = 6.5
 
+
+@dataclass(frozen=True)
+class Camera:
+    """A digital scientific camera (detector chain: photons -> electrons -> ADU).
+
+    - quantum_efficiency: fraction of arriving photons that free an electron.
+    - read_noise_e: Gaussian noise (rms electrons) added when a pixel is read out.
+    - full_well_e: electrons a pixel can hold before it saturates.
+    - gain_e_per_adu: electrons per digital count (analog-to-digital unit).
+    - offset_adu: constant added so that noise around zero is not cut off.
+    - bit_depth: the digitizer delivers values 0 .. 2**bit_depth - 1.
+    Dark current is omitted: in a cooled sCMOS it is < 0.1 e/pixel/s, invisible
+    at microscopy exposure times.
+    """
+
+    name: str
+    pixel_size_um: float
+    quantum_efficiency: float
+    read_noise_e: float
+    full_well_e: float
+    gain_e_per_adu: float
+    offset_adu: int
+    bit_depth: int
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.quantum_efficiency <= 1.0:
+            raise ValueError(f"QE must be in (0, 1], got {self.quantum_efficiency}")
+        if min(self.pixel_size_um, self.full_well_e, self.gain_e_per_adu) <= 0:
+            raise ValueError("Pixel size, full well and gain must be positive")
+
+    @property
+    def max_adu(self) -> int:
+        """Largest digital value the camera can output (e.g. 65535 for 16 bit)."""
+        return 2**self.bit_depth - 1
+
+
+# Typical values for a modern front-illuminated sCMOS camera.
+SCMOS_CAMERA = Camera(
+    name="sCMOS (16-bit)",
+    pixel_size_um=CAMERA_PIXEL_SIZE_UM,
+    quantum_efficiency=0.80,
+    read_noise_e=1.6,
+    full_well_e=30_000.0,
+    # 0.45 e/ADU maps the full well (30,000 e) slightly above 65,535 ADU, so a
+    # full pixel always reads exactly 65,535: saturation is unambiguous.
+    gain_e_per_adu=0.45,
+    offset_adu=100,
+    bit_depth=16,
+)
+
+
+# --- Fluorophores and light path ------------------------------------------
+
+@dataclass(frozen=True)
+class Fluorophore:
+    """Photophysics of one fluorescent dye or protein (peak values)."""
+
+    name: str
+    excitation_wavelength_nm: float
+    emission_wavelength_nm: float
+    extinction_coefficient_per_m_cm: float  # molar absorption at the excitation peak
+    quantum_yield: float  # emitted photons per absorbed photon
+
+
+EGFP = Fluorophore("EGFP", 488.0, 507.0, extinction_coefficient_per_m_cm=56_000.0, quantum_yield=0.60)
+
+FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (EGFP,)}
+
+# Fraction of collected emission that reaches the camera (dichroic, emission
+# filter, tube lens, glass surfaces). Typical widefield values are 0.4 - 0.6.
+EMISSION_PATH_TRANSMISSION: float = 0.5
+
+PLANCK_CONSTANT_J_S: float = 6.626e-34
+SPEED_OF_LIGHT_M_S: float = 2.998e8
+AVOGADRO_PER_MOL: float = 6.022e23
+
 # Simulation grid size in XY (see CLAUDE.md: keep at 512 x 512 for speed).
 IMAGE_SIZE_PX: int = 512
