@@ -169,3 +169,28 @@ def test_cell_culture_cells_vary_in_size_and_orientation():
     bodies = cell_culture(seed=2).ellipsoids[::2]
     assert np.std([b.semi_axes_um[0] for b in bodies]) > 1.0
     assert np.std([b.angle_deg for b in bodies]) > 30.0
+
+
+# --- Stage movement and batched bead spectra ----------------------------------
+
+def test_translated_moves_everything_in_xy_only():
+    cell = cultured_cell(seed=1)
+    moved = cell.translated(5.0, -2.0)
+    assert moved.z_range_um == cell.z_range_um
+    np.testing.assert_allclose(
+        np.subtract(moved.ellipsoids[0].center_um, cell.ellipsoids[0].center_um), (5.0, -2.0, 0.0)
+    )
+    np.testing.assert_allclose(
+        np.subtract(moved.beads[3].position_um, cell.beads[3].position_um), (5.0, -2.0, 0.0)
+    )
+
+
+def test_add_bead_spectra_matches_single_bead_spectra():
+    from microscope_sim.specimens import add_bead_spectra
+    beads = [Bead((0.31, -0.52, 0.0), 100.0), Bead((-1.07, 0.44, 0.0), 250.0), Bead((40.0, 0.0, 0.0), 9.0)]
+    weights = np.array([[1.0, 0.0], [0.25, 0.75], [1.0, 0.0]])
+    batched = np.zeros((2, 32, 17), dtype=np.complex64)
+    add_bead_spectra(batched, beads, weights, PIXEL_63X_NM)
+    single = [bead_spectrum(b, PIXEL_63X_NM, 32) for b in beads]
+    expected = np.stack([single[0] + 0.25 * single[1] + single[2], 0.75 * single[1]])
+    np.testing.assert_allclose(batched, expected, atol=1e-3)

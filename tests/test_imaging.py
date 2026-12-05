@@ -250,3 +250,21 @@ def test_focus_drag_step_is_under_100_ms_at_full_size(full_size_63x_imager):
         imager.image_at(3.0 + (step + 0.3) * dz_um)
         durations_s.append(time.perf_counter() - start)
     assert np.median(durations_s) < 0.100
+
+
+# --- Stage movement --------------------------------------------------------
+
+def test_moving_the_stage_shifts_the_image_and_shares_otfs():
+    """Shift invariance: moving the stage by whole pixels shifts the image the opposite way."""
+    from microscope_sim.imaging import ImagerCache
+    from microscope_sim.specimens import cultured_cell
+    setup = ImagingSetup(OBJECTIVES["40x / 0.75 Dry"], 520.0, image_size_px=128, padding_px=32)
+    cell = cultured_cell(seed=1)
+    cache = ImagerCache()
+    centered = cache.get(setup, cell, (1.0, 2.0))
+    shift_px = 10
+    moved = cache.get(setup, cell, (1.0, 2.0), stage_xy_um=(shift_px * setup.pixel_size_nm / 1000, 0.0))
+    assert moved.otfs is centered.otfs and len(cache) == 2
+    a, b = centered.image_at(1.5), moved.image_at(1.5)
+    np.testing.assert_allclose(b[:, : -shift_px - 20], a[:, shift_px : -20], rtol=0.02, atol=0.02 * a.max())
+    assert cache.memory_mb < centered.cache_memory_mb + moved.cache_memory_mb  # OTFs counted once

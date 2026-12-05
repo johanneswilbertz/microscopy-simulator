@@ -1,0 +1,106 @@
+"""Didactic tooltip texts for every UI control (plain data, no logic, no UI code).
+
+Educators can edit these texts freely. Each entry answers three questions:
+  physics:    what the control does physically,
+  image:      how it changes the image,
+  trade_offs: key trade-offs or common beginner pitfalls.
+The dictionary key must match the control's id in the app (a test enforces this).
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class HelpEntry:
+    label: str
+    physics: str
+    image: str
+    trade_offs: str
+
+
+HELP: dict[str, HelpEntry] = {
+    "specimen": HelpEntry(
+        label="Specimen",
+        physics="Chooses the sample on the stage. Cultured cells are 3-5 µm thick domes with a "
+        "nucleus and bright vesicles; the bead slide carries tiny fluorescent beads on the coverslip.",
+        image="Beads are smaller than the resolution limit, so each one shows the microscope's "
+        "point spread function (PSF). Cells show how thick samples produce out-of-focus haze.",
+        trade_offs="Use beads to judge resolution and focus; use cells to see why widefield images "
+        "of thick samples look blurry even when 'in focus'.",
+    ),
+    "objective": HelpEntry(
+        label="Objective",
+        physics="Magnification (M) sets how large the sample appears on the camera; numerical "
+        "aperture (NA = n sin θ) sets the cone of light collected and the resolution, ~0.61 λ/NA.",
+        image="Higher NA gives sharper detail, a thinner in-focus layer and much more collected light. "
+        "Higher M shows a smaller field of view with finer pixels.",
+        trade_offs="At the same laser power, a higher-M objective concentrates the light on a smaller "
+        "area (M²): brighter, but more bleaching. Oil objectives (NA > 1) need immersion oil and "
+        "have a working distance of only ~0.14 mm.",
+    ),
+    "focus_um": HelpEntry(
+        label="Focus (µm)",
+        physics="Moves the focal plane through the sample; 0 µm is the coverslip surface. A widefield "
+        "microscope collects light from all planes at once, not only the focal plane.",
+        image="Structures in the focal plane are sharp; everything above and below adds blurred haze. "
+        "High-NA objectives have a much thinner in-focus layer than low-NA ones.",
+        trade_offs="Beginners often stop at the first 'sharp-ish' view. Focus through the whole cell: "
+        "vesicles at different heights become sharp at different focus positions.",
+    ),
+    "laser_power_mw": HelpEntry(
+        label="Excitation power (mW)",
+        physics="Light power reaching the sample, spread over the field of view. Each fluorophore "
+        "emits in proportion to the irradiance (power per area).",
+        image="More power gives a brighter image and relatively less noise, until pixels saturate.",
+        trade_offs="Signal grows with power x exposure, but so does the light dose: photobleaching and "
+        "phototoxicity. Use the lowest power that gives enough signal-to-noise.",
+    ),
+    "exposure_ms": HelpEntry(
+        label="Exposure time (ms)",
+        physics="How long the camera collects photons for one frame.",
+        image="Longer exposure collects more photons: brighter, less grainy images. Shot noise grows "
+        "only as the square root of the signal, so the signal-to-noise ratio improves as √N.",
+        trade_offs="Long exposures blur moving samples, slow down acquisition and increase the light "
+        "dose (bleaching). Too long and bright structures saturate (check with the Hi/Lo LUT).",
+    ),
+    "binning": HelpEntry(
+        label="Camera binning",
+        physics="2 x 2 binning adds the signal of four neighbouring pixels into one bigger pixel.",
+        image="Four times the signal per pixel and a smoother image, but half as many pixels per axis "
+        "(blockier, lower resolution).",
+        trade_offs="Useful for very dim samples or faster imaging. Each original pixel still adds "
+        "its read noise, and fine details below two binned pixels are lost (Nyquist sampling).",
+    ),
+    "display_range": HelpEntry(
+        label="Display range",
+        physics="Maps the camera's 0-65,535 grey levels to the 256 levels of the screen. "
+        "This changes only the display, never the recorded data.",
+        image="'Raw 16-bit' shows the full camera range: dim data look almost black. 'Auto contrast' "
+        "stretches the darkest to brightest pixels over the screen range.",
+        trade_offs="Auto contrast can make a noisy, nearly empty image look bright, and hides "
+        "saturation. Judge exposure from the numbers (max ADU) and the Hi/Lo LUT, not the display.",
+    ),
+    "hilo_lut": HelpEntry(
+        label="Hi/Lo LUT",
+        physics="Colours pixels at the camera's maximum value (65,535 = saturated) red and pixels at "
+        "zero blue.",
+        image="Red pixels have lost information: their true brightness is unknown.",
+        trade_offs="Saturated pixels ruin intensity measurements and make objects look bigger. "
+        "Reduce exposure or power until no red remains in structures you want to measure.",
+    ),
+    "stage_view": HelpEntry(
+        label="XY stage (drag the image)",
+        physics="Dragging moves the motorized stage, so a different part of the slide lies under "
+        "the objective. The image moves with the sample, as when you use the stage joystick.",
+        image="New cells come into view. At high magnification the same mouse movement moves the "
+        "stage much less, because the field of view is smaller.",
+        trade_offs="Find interesting regions at low magnification first, then switch to a high-NA "
+        "objective. Every new position is exposed to light: survey quickly and with low power.",
+    ),
+    "didactic_hints": HelpEntry(
+        label="Didactic hints",
+        physics="Shows or hides these explanations when you hover over a control.",
+        image="No effect on the image.",
+        trade_offs="Turn hints off once you know the controls.",
+    ),
+}

@@ -11,6 +11,9 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy",
     "scipy",
+    "pillow",
+    "marimo",
+    "anywidget",
 ]
 
 [project.optional-dependencies]

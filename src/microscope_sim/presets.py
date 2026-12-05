@@ -154,3 +154,21 @@ AVOGADRO_PER_MOL: float = 6.022e23
 
 # Simulation grid size in XY (see CLAUDE.md: keep at 512 x 512 for speed).
 IMAGE_SIZE_PX: int = 512
+
+
+# --- Control ranges for the interactive UI ---------------------------------
+
+# Focus range shared by all objectives (from 3 um below the coverslip surface
+# to 3.5 um above the tallest cells), so the focus does not jump on switching.
+FOCUS_RANGE_UM: tuple[float, float] = (-3.0, 8.0)
+FOCUS_STEP_UM: float = 0.05
+
+# The stage can move the field center up to this far from the slide center (X and Y).
+STAGE_LIMIT_UM: float = 200.0
+
+# Roughly logarithmic steps: light levels span several orders of magnitude.
+LASER_POWER_STEPS_MW: tuple[float, ...] = (
+    0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0,
+)
+EXPOSURE_STEPS_MS: tuple[float, ...] = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
+BINNING_OPTIONS: tuple[int, ...] = (1, 2)

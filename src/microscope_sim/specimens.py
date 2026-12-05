@@ -11,7 +11,7 @@ pixel. Z plane j is centered at z_planes_um[j] and collects the material in
 its slab z_j +/- dz / 2.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -90,6 +90,16 @@ class Specimen:
             lows.append(low_um)
             highs.append(high_um)
         return min(lows), max(highs)
+
+    def translated(self, dx_um: float, dy_um: float) -> "Specimen":
+        """The same specimen moved by (dx, dy) in the sample plane (a stage movement)."""
+        def shift(p):
+            return (p[0] + dx_um, p[1] + dy_um, p[2])
+        return Specimen(
+            self.name,
+            tuple(replace(b, position_um=shift(b.position_um)) for b in self.beads),
+            tuple(replace(e, center_um=shift(e.center_um)) for e in self.ellipsoids),
+        )
 
 
 # --- Specimen generators ---------------------------------------------------
@@ -328,3 +338,24 @@ def bead_spectrum(
     ramp_y = np.exp(-2j * np.pi * np.fft.fftfreq(size_px) * y_px)
     ramp_x = np.exp(-2j * np.pi * np.fft.rfftfreq(size_px) * x_px)
     return (bead.fluorophores * np.outer(ramp_y, ramp_x)).astype(np.complex64)
+
+
+def add_bead_spectra(
+    spectra: np.ndarray, beads: list[Bead], plane_weights: np.ndarray, pixel_size_nm: float
+) -> None:
+    """Add many beads to plane spectra at once (same model as `bead_spectrum`).
+
+    spectra[j] += sum_b w_bj A_b ramp_y,b (outer) ramp_x,b, evaluated as one
+    matrix product per plane: (ramp_y^T * w_j) @ ramp_x. `plane_weights` has
+    shape (n_beads, n_planes). Beads outside the grid contribute nothing.
+    """
+    size_px = spectra.shape[1]
+    pixel_um, center = pixel_size_nm / 1000.0, size_px // 2
+    positions = np.array([b.position_um[:2] for b in beads]).reshape(-1, 2) / pixel_um + center
+    inside = np.all((positions >= 0) & (positions <= size_px - 1), axis=1)
+    amplitudes = np.array([b.fluorophores for b in beads]) * inside
+    ramp_y = np.exp(-2j * np.pi * np.outer(positions[:, 1], np.fft.fftfreq(size_px))).astype(np.complex64)
+    ramp_x = np.exp(-2j * np.pi * np.outer(positions[:, 0], np.fft.rfftfreq(size_px))).astype(np.complex64)
+    for j in np.flatnonzero(np.any(plane_weights != 0, axis=0)):
+        weights = (plane_weights[:, j] * amplitudes).astype(np.complex64)
+        spectra[j] += (ramp_y.T * weights) @ ramp_x

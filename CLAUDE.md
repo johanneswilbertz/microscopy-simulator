@@ -28,7 +28,7 @@ Students often treat a microscope like a simple digital camera. Every feature mu
 
 ## Deployment & Dependencies
 - The app must run entirely in the student's browser (Marimo `html-wasm` export hosted on GitHub Pages). Students install nothing.
-- Allowed runtime packages: `numpy`, `scipy`, `pillow`, `marimo`. Anything else must be Pyodide-compatible and approved by the user first.
+- Allowed runtime packages: `numpy`, `scipy`, `pillow`, `marimo`, `anywidget` (approved for mouse-drag stage panning). Anything else must be Pyodide-compatible and approved by the user first.
 - Development-only tools (e.g. `pytest`, `playwright`) do not ship to the browser, but still require user approval before they are added.
 
 ## Performance & Simulation Standards

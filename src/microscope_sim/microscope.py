@@ -1,0 +1,118 @@
+"""The virtual microscope: one entry point that turns acquisition settings into a camera frame.
+
+Pipeline per frame (each step documented in its own module):
+    specimen (specimens.py) -> widefield image at the focus (imaging.py)
+    -> photons per pixel (photon_budget.py) -> noisy 16-bit frame (camera.py)
+
+Slow work (specimen rasterization, OTFs) happens once per specimen and
+objective and is cached (imaging.ImagerCache). Everything after the cached
+focus images is recomputed on every slider move and takes ~20-40 ms.
+"""
+
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from .camera import acquire_frame
+from .imaging import ImagerCache, ImagingSetup, WidefieldImager
+from .photon_budget import (
+    fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2, photons_per_fluorophore,
+)
+from .presets import (
+    EGFP, FOCUS_RANGE_UM, IMAGE_SIZE_PX, OBJECTIVES, SCMOS_CAMERA, STAGE_LIMIT_UM, Camera, Fluorophore,
+)
+from .specimens import Specimen, bead_slide, cell_culture
+
+SPECIMEN_FACTORIES = {
+    "Cultured cells (U2OS-like, ~50 % confluent)": lambda: cell_culture(seed=1),
+    "Fluorescent beads (sub-resolution)": lambda: bead_slide(250, field_um=340.0, seed=1),
+}
+
+
+@dataclass(frozen=True)
+class AcquisitionSettings:
+    """Everything the student chooses for one camera frame."""
+
+    specimen_name: str
+    objective_name: str
+    focus_um: float
+    laser_power_mw: float
+    exposure_ms: float
+    binning: int = 1
+    stage_xy_um: tuple[float, float] = (0.0, 0.0)  # specimen point at the field center
+
+
+def snap_stage_um(stage_xy_um: tuple[float, float], pixel_size_um: float) -> tuple[float, float]:
+    """Clamp the stage to its travel range and round to whole camera pixels at the sample.
+
+    Rounding keeps the specimen on the same pixel grid, so revisiting a stage
+    position reuses the cached images; a shift below one pixel is invisible.
+    """
+    def snap(v_um):
+        clamped_um = min(max(v_um, -STAGE_LIMIT_UM), STAGE_LIMIT_UM)
+        return round(clamped_um / pixel_size_um) * pixel_size_um
+    return snap(stage_xy_um[0]), snap(stage_xy_um[1])
+
+
+class VirtualMicroscope:
+    """Holds the caches and the noise generator; `acquire` records one frame."""
+
+    def __init__(
+        self,
+        fluorophore: Fluorophore = EGFP,
+        camera: Camera = SCMOS_CAMERA,
+        seed: int = 0,
+        memory_budget_mb: float = 800.0,
+    ) -> None:
+        self.fluorophore = fluorophore
+        self.camera = camera
+        self._rng = np.random.default_rng(seed)  # new noise every frame, reproducible sequence
+        self._imagers = ImagerCache(memory_budget_mb)
+        self._specimens: dict[str, Specimen] = {}
+
+    def specimen(self, name: str) -> Specimen:
+        """The specimen with this name (generated once, then reused)."""
+        if name not in self._specimens:
+            self._specimens[name] = SPECIMEN_FACTORIES[name]()
+        return self._specimens[name]
+
+    def imager(self, settings: AcquisitionSettings) -> WidefieldImager:
+        """Cached image-formation engine for this specimen and objective."""
+        setup = ImagingSetup(
+            OBJECTIVES[settings.objective_name],
+            self.fluorophore.emission_wavelength_nm,
+            camera_pixel_size_um=self.camera.pixel_size_um,
+        )
+        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
+        return self._imagers.get(setup, self.specimen(settings.specimen_name), FOCUS_RANGE_UM, stage_um)
+
+    def photons_per_fluorophore(self, settings: AcquisitionSettings) -> float:
+        return photons_per_fluorophore(
+            self.fluorophore, OBJECTIVES[settings.objective_name], settings.laser_power_mw,
+            settings.exposure_ms, self.camera.pixel_size_um, IMAGE_SIZE_PX,
+        )
+
+    def irradiance_w_per_cm2(self, settings: AcquisitionSettings) -> float:
+        """Excitation irradiance at the specimen (shown to the student)."""
+        magnification = OBJECTIVES[settings.objective_name].magnification
+        area_um2 = fov_area_um2(magnification, self.camera.pixel_size_um, IMAGE_SIZE_PX)
+        return irradiance_w_per_cm2(irradiance_mw_per_um2(settings.laser_power_mw, area_um2))
+
+    def acquire(self, settings: AcquisitionSettings) -> np.ndarray:
+        """Record one noisy 16-bit camera frame (uint16 ADU)."""
+        image = self.imager(settings).image_at(settings.focus_um)
+        mean_photons = image * self.photons_per_fluorophore(settings)
+        return acquire_frame(mean_photons, self.camera, self._rng, settings.binning)
+
+    def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
+        """Precompute focus images near the current focus for up to `time_budget_ms`.
+
+        Call while the student is idle. Returns True when nothing is left to do.
+        """
+        imager = self.imager(settings)
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        while time.perf_counter() < deadline_s:
+            if imager.prefetch(settings.focus_um, max_planes=1) == 0:
+                return True
+        return imager.fully_prefetched
