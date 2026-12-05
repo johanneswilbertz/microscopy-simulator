@@ -71,6 +71,10 @@ def relative_fluorescence_brightness(numerical_aperture: float, magnification: f
     collects the emission (collection efficiency ~ NA^2). The 1/M^2 term
     spreads the light over a larger image. Arbitrary units: only ratios
     between objectives are meaningful.
+
+    This classic rule assumes a lamp of constant radiance (Koehler
+    illumination). The simulator's laser/LED model, with a fixed power at
+    the sample, is in `photon_budget.py`.
     """
     return numerical_aperture**4 / magnification**2
 

@@ -1,0 +1,134 @@
+"""Photon budget (radiometry): how many photons from the specimen reach the camera.
+
+Physical model (epi-fluorescence widefield, laser/LED with a fixed output power)
+------------------------------------------------------------------------------
+1. Irradiance. `laser_power_mw` is the total excitation power arriving at the
+   specimen plane, spread uniformly over the field of view (field stop matched
+   to the camera):
+
+       fov_area_um2           = (N_px * camera_pixel_size_um / M)^2      ~ 1 / M^2
+       irradiance_mw_per_um2  = laser_power_mw / fov_area_um2            ~ M^2
+
+   Going from 10x to 63x at fixed power concentrates the light (63/10)^2 =
+   39.69-fold. The same local irradiance x exposure time (the light dose)
+   will drive photobleaching in a later phase.
+2. Excitation rate of one fluorophore (linear regime: ground-state depletion
+   needs ~kW/cm^2, far above widefield irradiances):
+
+       k_exc = sigma * irradiance / (h c / lambda_exc),   sigma = 1000 ln(10) epsilon / N_A
+
+3. Emission: k_em = k_exc * quantum_yield.
+4. Collection efficiency: the exact solid-angle fraction of an isotropic
+   emitter inside the objective's cone (half-angle theta, sin theta = NA / n):
+
+       eta = Omega / (4 pi) = (1 - cos theta) / 2 = (1 - sqrt(1 - (NA / n)^2)) / 2
+
+   The small-angle approximation eta ~ NA^2 / (4 n^2) is within 3 % at NA 0.3
+   but underestimates NA 1.4 / oil by ~30 %, so it is not used. Dipole
+   orientation and interface effects are ignored.
+5. Emission-path transmission T (filters, dichroic, tube lens).
+
+Photons per fluorophore per exposure:
+       N_fluor = k_exc * QY * eta * T * t_exposure                  ~ M^2 * eta
+
+Photons per camera pixel from a uniform fluorescent layer (fluorophores/um^2):
+       pixel_area_um2 = (camera_pixel_size_um / M)^2                ~ 1 / M^2
+       N_pixel = density * pixel_area_um2 * N_fluor                 ~ eta
+The M^2 from concentrated excitation and the 1/M^2 from the smaller
+object-space pixel cancel: at fixed laser power, an extended uniform sample
+is brighter per pixel only through the collection efficiency eta. A point
+source (single molecule, small vesicle) gains the full M^2 * eta.
+
+This differs from the classic lamp rule B ~ NA^4 / M^2
+(`optics.relative_fluorescence_brightness`), which assumes a source of
+constant radiance whose power at the sample changes with the objective.
+
+Because the image already distributes each fluorophore's light over the
+camera pixels (imaging.py: total = 1 per fluorophore), multiplying an image
+by `photons_per_fluorophore` gives the mean photons per pixel.
+"""
+
+import math
+
+from .presets import (
+    AVOGADRO_PER_MOL, EMISSION_PATH_TRANSMISSION, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
+    Fluorophore, Objective,
+)
+
+UM2_PER_CM2 = 1.0e8
+W_PER_MW = 1.0e-3
+
+
+def fov_area_um2(magnification: float, camera_pixel_size_um: float, image_size_px: int) -> float:
+    """Illuminated specimen area = camera field of view: (N_px * p_camera / M)^2."""
+    return (image_size_px * camera_pixel_size_um / magnification) ** 2
+
+
+def object_pixel_area_um2(magnification: float, camera_pixel_size_um: float) -> float:
+    """Specimen area seen by one camera pixel: (p_camera / M)^2."""
+    return (camera_pixel_size_um / magnification) ** 2
+
+
+def irradiance_mw_per_um2(laser_power_mw: float, fov_area_um2: float) -> float:
+    """Excitation irradiance at the specimen: P / A_fov."""
+    return laser_power_mw / fov_area_um2
+
+
+def irradiance_w_per_cm2(irradiance_mw_per_um2: float) -> float:
+    """Unit conversion to the W/cm^2 usually quoted in the literature (1 mW/um^2 = 1e5 W/cm^2)."""
+    return irradiance_mw_per_um2 * W_PER_MW * UM2_PER_CM2
+
+
+def absorption_cross_section_cm2(extinction_coefficient_per_m_cm: float) -> float:
+    """sigma = 1000 ln(10) epsilon / N_A  (the factor 1000 converts litres to cm^3)."""
+    return 1000.0 * math.log(10.0) * extinction_coefficient_per_m_cm / AVOGADRO_PER_MOL
+
+
+def excitation_rate_per_s(irradiance_mw_per_um2: float, fluorophore: Fluorophore) -> float:
+    """Absorbed photons per second for one fluorophore: k = sigma E / (h c / lambda)."""
+    photon_energy_j = PLANCK_CONSTANT_J_S * SPEED_OF_LIGHT_M_S / (fluorophore.excitation_wavelength_nm * 1e-9)
+    sigma_cm2 = absorption_cross_section_cm2(fluorophore.extinction_coefficient_per_m_cm)
+    return sigma_cm2 * irradiance_w_per_cm2(irradiance_mw_per_um2) / photon_energy_j
+
+
+def collection_efficiency(numerical_aperture: float, refractive_index: float) -> float:
+    """Exact solid-angle fraction collected: (1 - sqrt(1 - (NA/n)^2)) / 2."""
+    return 0.5 * (1.0 - math.sqrt(1.0 - (numerical_aperture / refractive_index) ** 2))
+
+
+def photons_per_fluorophore(
+    fluorophore: Fluorophore,
+    objective: Objective,
+    laser_power_mw: float,
+    exposure_ms: float,
+    camera_pixel_size_um: float,
+    image_size_px: int,
+) -> float:
+    """Mean photons from one fluorophore reaching the camera per exposure.
+
+    N_fluor = k_exc(P / A_fov) * QY * eta(NA, n) * T * t_exposure   (steps 1-5).
+    """
+    area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
+    k_exc = excitation_rate_per_s(irradiance_mw_per_um2(laser_power_mw, area_um2), fluorophore)
+    eta = collection_efficiency(objective.numerical_aperture, objective.immersion.refractive_index)
+    return k_exc * fluorophore.quantum_yield * eta * EMISSION_PATH_TRANSMISSION * exposure_ms * 1.0e-3
+
+
+def photons_per_pixel_uniform_layer(
+    fluorophores_per_um2: float,
+    fluorophore: Fluorophore,
+    objective: Objective,
+    laser_power_mw: float,
+    exposure_ms: float,
+    camera_pixel_size_um: float,
+    image_size_px: int,
+) -> float:
+    """Mean photons per camera pixel from a uniform in-focus layer:
+
+    N_pixel = density * (p_camera / M)^2 * N_fluor   (the M^2 factors cancel).
+    """
+    pixel_area_um2 = object_pixel_area_um2(objective.magnification, camera_pixel_size_um)
+    n_fluor = photons_per_fluorophore(
+        fluorophore, objective, laser_power_mw, exposure_ms, camera_pixel_size_um, image_size_px
+    )
+    return fluorophores_per_um2 * pixel_area_um2 * n_fluor

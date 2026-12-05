@@ -14,7 +14,7 @@ rejects the light from planes above and below focus.
 
 Units: image pixels hold *fluorophore-equivalents*. The light of one
 fluorophore, summed over the whole image plane, equals 1. Phase 4 converts
-this into detected photons (excitation, collection efficiency, camera QE).
+this into photons (photon_budget.py) and camera counts (camera.py).
 Images are kept strictly linear (two sources add up exactly), so tiny
 negative ripples from interpolation (< 0.5 % of the maximum) are not
 clipped here; the camera model clips once, when photons are counted.
