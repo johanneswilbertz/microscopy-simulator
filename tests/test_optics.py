@@ -140,3 +140,24 @@ def test_high_na_presets_satisfy_rayleigh_nyquist_sampling(objective):
     d_nm = optics.lateral_resolution_nm(GFP_EMISSION_NM, objective.numerical_aperture)
     pixel_nm = optics.pixel_size_at_sample_nm(CAMERA_PIXEL_SIZE_UM, objective.magnification)
     assert pixel_nm <= d_nm / 2
+
+
+# --- Axial Nyquist sampling ------------------------------------------------
+
+def test_axial_nyquist_step_known_value_63x_oil():
+    # 520 / (2 * (1.518 - sqrt(1.518^2 - 1.4^2))) = 520 / (2 * 0.93121) = 279.21 nm
+    assert optics.axial_nyquist_step_um(520.0, 1.4, 1.518) == pytest.approx(0.27921, rel=1e-4)
+
+
+def test_axial_nyquist_step_approaches_paraxial_limit_at_low_na():
+    # For small NA: dz -> lambda n / NA^2
+    step_um = optics.axial_nyquist_step_um(520.0, 0.05, 1.0)
+    assert step_um == pytest.approx(0.520 / 0.05**2, rel=1e-3)
+
+
+def test_axial_nyquist_step_shrinks_with_na():
+    steps = [
+        optics.axial_nyquist_step_um(520.0, o.numerical_aperture, o.immersion.refractive_index)
+        for o in sorted(OBJECTIVES.values(), key=lambda o: o.numerical_aperture)
+    ]
+    assert steps == sorted(steps, reverse=True)
