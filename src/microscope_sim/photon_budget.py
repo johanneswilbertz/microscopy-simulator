@@ -50,9 +50,10 @@ by `photons_per_fluorophore` gives the mean photons per pixel.
 
 import math
 
+from .aberrations import effective_numerical_aperture
 from .presets import (
     AVOGADRO_PER_MOL, EMISSION_PATH_TRANSMISSION, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
-    Fluorophore, Objective,
+    Fluorophore, ImmersionMedium, Objective,
 )
 
 UM2_PER_CM2 = 1.0e8
@@ -103,14 +104,19 @@ def photons_per_fluorophore(
     exposure_ms: float,
     camera_pixel_size_um: float,
     image_size_px: int,
+    lens_medium: ImmersionMedium | None = None,
 ) -> float:
     """Mean photons from one fluorophore reaching the camera per exposure.
 
-    N_fluor = k_exc(P / A_fov) * QY * eta(NA, n) * T * t_exposure   (steps 1-5).
+    N_fluor = k_exc(P / A_fov) * QY * eta(NA_eff, n) * T * t_exposure   (steps 1-5).
+    `lens_medium` (None = design medium): with a lower-index medium under the
+    lens, rays beyond the critical angle are lost, so eta uses
+    NA_eff = min(NA, n_medium) (aberrations.py) in the specimen's medium n.
     """
     area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
     k_exc = excitation_rate_per_s(irradiance_mw_per_um2(laser_power_mw, area_um2), fluorophore)
-    eta = collection_efficiency(objective.numerical_aperture, objective.immersion.refractive_index)
+    na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)
+    eta = collection_efficiency(na_eff, objective.immersion.refractive_index)
     return k_exc * fluorophore.quantum_yield * eta * EMISSION_PATH_TRANSMISSION * exposure_ms * 1.0e-3
 
 

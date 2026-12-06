@@ -38,6 +38,18 @@ HELP: dict[str, HelpEntry] = {
         "area (M²): brighter, but more bleaching. Oil objectives (NA > 1) need immersion oil and "
         "have a working distance of only ~0.14 mm.",
     ),
+    "immersion": HelpEntry(
+        label="Immersion medium",
+        physics="The liquid placed between coverslip and lens. Oil (n = 1.52) matches the glass, so "
+        "steep light rays pass straight into an oil objective; an NA above 1.0 only exists with oil "
+        "or water. Long-distance dry lenses (10x) never touch the drop.",
+        image="Right medium: sharp and bright. Oil objective without oil: steep rays are totally "
+        "reflected at the glass (usable NA <= 1.0) and the rest is badly aberrated - a dim, "
+        "mushy blur that no focusing can fix.",
+        trade_offs="Apply oil before swinging in an oil lens. Turning a dry 40x into the oil drop "
+        "gets oil on its front lens and blurs the image - clean it (choose 'None'). Never use "
+        "water under an oil lens.",
+    ),
     "focus_um": HelpEntry(
         label="Focus (µm)",
         physics="Moves the focal plane through the sample; 0 µm is the coverslip surface. A widefield "
@@ -124,8 +136,27 @@ WAIT_MESSAGES: dict[str, tuple[str, str]] = {
         "Computing how this objective blurs light at every focus depth (its 3D point spread "
         "function). This takes 10-20 s on first use; switching back later is instant.",
     ),
+    "immersion": (
+        "Changing the immersion medium...",
+        "Recomputing how light passes from the coverslip through the new medium into the lens. "
+        "This takes 10-20 s the first time.",
+    ),
     "stage": (
         "Moving the stage...",
         "Bringing a new region of the slide into view.",
     ),
+}
+
+
+# Warnings shown above the image when the immersion medium is wrong. Keys match
+# aberrations.immersion_status(); "{na_eff}" and "{rms_waves}" are filled in.
+IMMERSION_WARNINGS: dict[str, str] = {
+    "missing": "No immersion oil under this oil objective! Light steeper than the critical angle "
+    "is lost (usable NA {na_eff:.2f}) and the rest suffers {rms_waves:.0f} waves of spherical "
+    "aberration: the image is dim and blurred however you focus. Apply immersion oil.",
+    "wrong_liquid": "Wrong immersion liquid for this objective (usable NA {na_eff:.2f}, "
+    "{rms_waves:.0f} waves of spherical aberration). Use the medium written on the objective.",
+    "liquid_on_dry_lens": "This dry objective dips into the immersion liquid: {rms_waves:.1f} waves "
+    "of spherical aberration blur the image, and oil on a dry lens must be cleaned off. "
+    "Remove the drop (choose 'None') when using dry objectives.",
 }

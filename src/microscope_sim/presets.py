@@ -57,6 +57,10 @@ OIL = ImmersionMedium(name="Immersion oil", refractive_index=1.518)
 
 IMMERSION_MEDIA: dict[str, ImmersionMedium] = {m.name: m for m in (AIR, WATER, OIL)}
 
+# A drop of water or oil on the coverslip only reaches lenses whose working
+# distance is shorter than this; long-distance (low-magnification) lenses stay dry.
+MAX_IMMERSION_BRIDGE_MM: float = 1.0
+
 
 # --- Objectives ------------------------------------------------------------
 

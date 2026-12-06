@@ -17,8 +17,9 @@ Model assumptions
   `radial_psf` later without changing its interface.
 - **Uniform pupil.** No apodization (e.g. the aplanatic sqrt(cos theta)
   factor) and a perfectly circular, evenly filled aperture.
-- **No aberrations.** Specimen and immersion medium are index-matched.
-  Spherical aberration from a missing immersion medium is added in Phase 7.
+- **Aberrations** only from a wrong or missing immersion medium
+  (aberrations.py), as an extra phase over the pupil; otherwise the
+  specimen and immersion medium are index-matched.
 - **Monochromatic.** The PSF is computed at a single emission wavelength.
 - **Pixel integration.** Camera pixels collect all light falling on their
   area, modeled by `oversample x oversample` Gauss-Legendre quadrature per
@@ -26,12 +27,13 @@ Model assumptions
   the strict Nyquist limit lambda / (4 NA) ~ 93 nm.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import numpy as np
 from scipy.special import j0
 
-from microscope_sim.presets import IMAGE_SIZE_PX, Objective
+from microscope_sim.aberrations import effective_numerical_aperture, mismatch_pupil_phase
+from microscope_sim.presets import IMAGE_SIZE_PX, ImmersionMedium, Objective
 
 _RADIUS_CHUNK = 1024  # radii per Bessel-matrix block, limits peak memory
 
@@ -43,6 +45,7 @@ def _pupil_sample_count(
     numerical_aperture: float,
     refractive_index: float,
     samples_per_cycle: int,
+    aberration_cycles: float = 0.0,
 ) -> int:
     """Number of pupil samples needed to resolve the integrand's oscillations.
 
@@ -54,7 +57,7 @@ def _pupil_sample_count(
     bessel_cycles = numerical_aperture * max_r_nm / wavelength_nm
     cos_min = np.sqrt(refractive_index**2 - numerical_aperture**2)
     defocus_cycles = max_abs_z_um * 1000.0 * (refractive_index - cos_min) / wavelength_nm
-    return int(64 + samples_per_cycle * np.ceil(bessel_cycles + defocus_cycles))
+    return int(64 + samples_per_cycle * np.ceil(bessel_cycles + defocus_cycles + aberration_cycles))
 
 
 def radial_psf(
@@ -64,13 +67,18 @@ def radial_psf(
     numerical_aperture: float,
     refractive_index: float,
     samples_per_cycle: int = 16,
+    pupil_phase_rad: Callable[[np.ndarray], np.ndarray] | None = None,
+    aberration_cycles: float = 0.0,
 ) -> np.ndarray:
     """Widefield PSF intensity versus radius r and defocus z.
 
-    Scalar Debye diffraction integral for an aberration-free objective:
+    Scalar Debye diffraction integral:
 
         h(r, z) = | 2 * integral_0^1  J0(k NA r rho)
-                    * exp(i k z sqrt(n^2 - NA^2 rho^2)) * rho  d rho |^2
+                    * exp(i k z sqrt(n^2 - NA^2 rho^2) + i W(rho)) * rho  d rho |^2
+
+    W(rho) is an optional aberration phase (`pupil_phase_rad`, radians;
+    `aberration_cycles` = its peak-to-peak range in waves, for sampling).
 
     with k = 2 pi / lambda (vacuum wavelength) and rho the normalized pupil
     radius. Normalized so that h(0, 0) = 1. At z = 0 it reduces to the Airy
@@ -84,10 +92,12 @@ def radial_psf(
 
     n_rho = _pupil_sample_count(
         r_nm.max(), np.abs(z_nm).max() / 1000.0, wavelength_nm,
-        numerical_aperture, refractive_index, samples_per_cycle,
+        numerical_aperture, refractive_index, samples_per_cycle, aberration_cycles,
     )
     rho = (np.arange(n_rho) + 0.5) / n_rho  # midpoint rule on (0, 1)
     weights = 2.0 * rho / n_rho
+    if pupil_phase_rad is not None:
+        weights = weights * np.exp(1j * pupil_phase_rad(rho))
     n_cos_theta = np.sqrt(refractive_index**2 - (numerical_aperture * rho) ** 2)
     defocus_phase = np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
 
@@ -107,7 +117,9 @@ def psf_plane_energy_nm2(wavelength_nm: float, numerical_aperture: float) -> flo
     Derived from the in-focus Airy pattern, using
     integral_0^inf [2 J1(v)/v]^2 v dv = 2. Defocus multiplies the pupil by a
     pure phase factor, so by Parseval's theorem E is identical for every z:
-    defocus spreads light out but neither creates nor destroys it.
+    defocus spreads light out but neither creates nor destroys it. The same
+    holds for an aberration phase W(rho); pass the effective NA when part of
+    the aperture is lost.
     """
     return wavelength_nm**2 / (np.pi * numerical_aperture**2)
 
@@ -141,6 +153,7 @@ def iter_psf_planes(
     z_um: np.ndarray,
     size_px: int = IMAGE_SIZE_PX,
     oversample: int = 3,
+    lens_medium: ImmersionMedium | None = None,
 ) -> Iterator[np.ndarray]:
     """Yield pixel-integrated PSF planes (size_px x size_px), one per z_um.
 
@@ -148,9 +161,15 @@ def iter_psf_planes(
     many defocus values without holding the whole 3D stack in memory. The
     radial profiles for all planes are computed together, which shares the
     expensive Bessel-function evaluation between planes.
+
+    `lens_medium` is the medium actually between lens and coverslip (None =
+    the design medium). A mismatch lowers the usable NA and adds spherical
+    aberration (aberrations.py).
     """
     z_um = np.atleast_1d(np.asarray(z_um, dtype=float))
-    na = objective.numerical_aperture
+    lens_medium = lens_medium or objective.immersion
+    na = effective_numerical_aperture(objective, lens_medium)
+    pupil_phase, aberration_cycles = mismatch_pupil_phase(objective, lens_medium, wavelength_nm)
     r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
 
     # Linear interpolation slightly overshoots near the dark rings; this step
@@ -160,7 +179,8 @@ def iter_psf_planes(
     if r_fine_nm[-1] < r_sub_nm.max():
         raise RuntimeError("Radial PSF grid does not reach the grid corners")
     profiles = radial_psf(
-        r_fine_nm, z_um, wavelength_nm, na, objective.immersion.refractive_index
+        r_fine_nm, z_um, wavelength_nm, na, objective.immersion.refractive_index,
+        pupil_phase_rad=pupil_phase, aberration_cycles=aberration_cycles,
     )
 
     pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
@@ -179,6 +199,7 @@ def psf_3d(
     z_um: np.ndarray,
     size_px: int = IMAGE_SIZE_PX,
     oversample: int = 3,
+    lens_medium: ImmersionMedium | None = None,
 ) -> np.ndarray:
     """Pixel-integrated widefield PSF on a grid of shape (n_z, size_px, size_px).
 
@@ -193,5 +214,5 @@ def psf_3d(
     when light spreads beyond the field of view. Planes are never
     renormalized individually.
     """
-    planes = iter_psf_planes(objective, wavelength_nm, pixel_size_nm, z_um, size_px, oversample)
+    planes = iter_psf_planes(objective, wavelength_nm, pixel_size_nm, z_um, size_px, oversample, lens_medium)
     return np.stack(list(planes))

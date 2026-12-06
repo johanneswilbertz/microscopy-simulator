@@ -11,7 +11,7 @@
 
 Run locally from the repository root:
 
-    .venv\\Scripts\\marimo run app\\microscope_app.py
+    .venv\\Scripts\\marimo run app\\microscope_app.py --no-sandbox
 
 This file only wires UI controls to the physics engine (src/microscope_sim)
 and displays the result. All physics lives in the engine; all tooltip texts
@@ -50,7 +50,7 @@ def _():
 
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
-    from microscope_sim.didactic_help import HELP, WAIT_MESSAGES
+    from microscope_sim.didactic_help import HELP, IMMERSION_WARNINGS, WAIT_MESSAGES
     from microscope_sim.display import auto_contrast_limits, full_range_limits, to_display_rgb
     from microscope_sim.microscope import (
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
@@ -58,7 +58,8 @@ def _():
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
 
     return (
-        AcquisitionSettings, HELP, Image, SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, anywidget,
+        AcquisitionSettings, HELP, IMMERSION_WARNINGS, Image, SPECIMEN_FACTORIES, VirtualMicroscope,
+        WAIT_MESSAGES, anywidget,
         auto_contrast_limits, base64, field_of_view_um, full_range_limits, html, io,
         is_saturated, mo, np, pixel_size_at_sample_nm, presets, snap_stage_um,
         to_display_rgb, traitlets,
@@ -157,6 +158,10 @@ def _(HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
         "objective": mo.ui.dropdown(
             options=list(presets.OBJECTIVES), value="40x / 0.75 Dry", label=HELP["objective"].label,
         ),
+        "immersion": mo.ui.dropdown(
+            options={"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"},
+            value="None (air)", label=HELP["immersion"].label,
+        ),
         "focus_um": mo.ui.slider(
             start=presets.FOCUS_RANGE_UM[0], stop=presets.FOCUS_RANGE_UM[1], step=presets.FOCUS_STEP_UM,
             value=1.5, show_value=True, full_width=True, label=HELP["focus_um"].label,
@@ -198,6 +203,7 @@ def _(AcquisitionSettings, controls, stage_view):
         exposure_ms=float(controls["exposure_ms"].value),
         binning=int(controls["binning"].value),
         stage_xy_um=tuple(float(v) for v in stage_view.widget.stage_um),
+        immersion_name=controls["immersion"].value,
     )
     return (settings,)
 
@@ -261,6 +267,8 @@ def _(
 | Photons per fluorophore | {microscope.photons_per_fluorophore(settings):.3g} per exposure |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
+| Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
+| Spherical aberration | {microscope.rms_aberration_waves(settings):.1f} waves rms |
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """
     )
@@ -300,14 +308,27 @@ def _(HELP, controls, html, mo):
 
 
 @app.cell
-def _(help_css, hints_on, mo, panel, readout, stage_view, with_help):
+def _(
+    IMMERSION_WARNINGS, help_css, hints_on, microscope, mo, panel, readout, settings,
+    stage_view, with_help,
+):
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
+    # Warnings follow the didactic-hints switch: with hints off, students must
+    # recognize a missing immersion medium from the image alone.
+    _status = microscope.immersion_status(settings)
+    _warning = "" if _status == "ok" or not hints_on else mo.callout(
+        mo.md(IMMERSION_WARNINGS[_status].format(
+            na_eff=microscope.effective_numerical_aperture(settings),
+            rms_waves=microscope.rms_aberration_waves(settings),
+        )),
+        kind="warn",
+    ).text
     mo.Html(
         help_css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
         + '<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">'
         + f'<div style="flex:0 0 320px;max-width:320px">{panel.text}</div>'
-        + f'<div style="flex:0 0 auto">{_drag_hint.text}{stage_view.text}{readout.text}</div>'
+        + f'<div style="flex:0 0 auto;max-width:512px">{_warning}{_drag_hint.text}{stage_view.text}{readout.text}</div>'
         + "</div>"
     )
     return
