@@ -2,6 +2,8 @@
 
 An interactive, browser-based simulator of a modern widefield light microscope, built for teaching. Students open it from a web link and need to install nothing.
 
+**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (the first start takes about half a minute while Python loads into the browser).
+
 > **Status:** early development. The features below are the planned scope; see the [Roadmap](#project-roadmap) for progress. The full specification is in [docs/SPEC.md](docs/SPEC.md).
 
 ---
@@ -143,7 +145,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 - [x] Image formation: first specimen, focal slices with out-of-focus blur
 - [x] Camera & detector physics: photon budget, shot/read noise, 16-bit, binning, Hi/Lo LUT
 - [x] First interactive Marimo UI with didactic tooltips
-- [ ] Browser deployment to GitHub Pages (WebAssembly)
+- [x] Browser deployment to GitHub Pages (WebAssembly)
 - [ ] Immersion media, aberrations, parfocality & working distance
 - [ ] Fluorescence channels, spectra, multi-channel & bleed-through
 - [ ] Photobleaching & phototoxicity
