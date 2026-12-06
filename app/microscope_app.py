@@ -50,7 +50,8 @@ def _():
 
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
-    from microscope_sim.didactic_help import HELP, IMMERSION_WARNINGS, WAIT_MESSAGES
+    from microscope_sim.didactic_help import FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, WAIT_MESSAGES
+    from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.display import auto_contrast_limits, full_range_limits, to_display_rgb
     from microscope_sim.microscope import (
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
@@ -58,9 +59,9 @@ def _():
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
 
     return (
-        AcquisitionSettings, HELP, IMMERSION_WARNINGS, Image, SPECIMEN_FACTORIES, VirtualMicroscope,
+        AcquisitionSettings, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image, SPECIMEN_FACTORIES, VirtualMicroscope,
         WAIT_MESSAGES, anywidget,
-        auto_contrast_limits, base64, field_of_view_um, full_range_limits, html, io,
+        auto_contrast_limits, base64, contact_focus_position_um, field_of_view_um, full_range_limits, html, io,
         is_saturated, mo, np, pixel_size_at_sample_nm, presets, snap_stage_um,
         to_display_rgb, traitlets,
     )
@@ -174,7 +175,116 @@ def _(anywidget, traitlets):
 
 
 @app.cell
-def _(HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
+def _(anywidget, traitlets):
+    class FocusDrive(anywidget.AnyWidget):
+        """Coarse and fine focus knobs turning one shared focus drive.
+
+        Like on a real stand, both knobs move the same position, so the fine
+        knob never runs out of travel. Turn a knob by dragging up/down, with
+        the mouse wheel or the arrow keys. The newest position is sent to
+        Python whenever the previous frame is done (`ack`), so fast turning
+        never builds up a backlog. The drive stops at `limit_um`, where the
+        objective touches the coverslip.
+        """
+
+        _esm = r"""
+        function render({ model, el }) {
+          let position = model.get("position_um");
+          let waiting = false, timer = null;
+          const turns = [];
+          const wrap = document.createElement("div");
+          wrap.style.cssText = "display:flex;align-items:center;gap:16px;user-select:none;font:13px sans-serif";
+          const readout = document.createElement("div");
+          readout.style.cssText = "min-width:96px;font-variant-numeric:tabular-nums;line-height:1.4";
+          const show = () => {
+            readout.innerHTML = `<b>${position >= 0 ? "+" : ""}${position.toFixed(2)} µm</b>` +
+              '<br><span style="color:#6b7280">focus position</span>';
+            turns.forEach((turn) => turn());
+          };
+          const send = () => {  // one request in flight; always the newest position
+            if (waiting || position === model.get("position_um")) return;
+            waiting = true;
+            clearTimeout(timer);
+            timer = setTimeout(() => { waiting = false; send(); }, 10000);  // never get stuck
+            model.set("position_um", position);
+            model.save_changes();
+          };
+          const move = (delta_um) => {
+            const [low, high] = model.get("travel_um");
+            const top = Math.min(high, model.get("limit_um"));  // the lens touches the coverslip
+            position = Math.round(Math.max(low, Math.min(top, position + delta_um)) * 100) / 100;
+            show();
+            send();
+          };
+          const knob = (label, size_px, [um_per_px, um_per_step], um_per_turn) => {
+            const box = document.createElement("div");
+            box.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:3px";
+            const dial = document.createElement("div");
+            dial.tabIndex = 0;
+            dial.title = `${label}: drag up/down, scroll, or arrow keys`;
+            dial.style.cssText = `width:${size_px}px;height:${size_px}px;border-radius:50%;position:relative;` +
+              "cursor:ns-resize;touch-action:none;border:2px solid #4b5563;" +
+              "background:repeating-conic-gradient(#9ca3af 0 6deg,#d1d5db 6deg 12deg)";
+            const mark = document.createElement("div");
+            mark.style.cssText = `position:absolute;left:50%;top:2px;width:4px;height:${size_px / 2 - 2}px;` +
+              "margin-left:-2px;background:#dc2626;border-radius:2px;transform-origin:50% 100%";
+            dial.append(mark);
+            const caption = document.createElement("div");
+            caption.textContent = label;
+            caption.style.color = "#374151";
+            box.append(dial, caption);
+            turns.push(() => { mark.style.transform = `rotate(${(position / um_per_turn) * 360}deg)`; });
+            let last_y = null;
+            dial.addEventListener("pointerdown", (e) => {
+              last_y = e.clientY;
+              dial.setPointerCapture(e.pointerId);
+              dial.focus();
+            });
+            dial.addEventListener("pointermove", (e) => {
+              if (last_y === null) return;
+              move((last_y - e.clientY) * um_per_px);  // drag up = objective toward the sample
+              last_y = e.clientY;
+            });
+            const end = () => { last_y = null; };
+            dial.addEventListener("pointerup", end);
+            dial.addEventListener("pointercancel", end);
+            dial.addEventListener("wheel", (e) => {
+              e.preventDefault();
+              const notches = e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100;
+              move(-notches * um_per_step);
+            }, { passive: false });
+            dial.addEventListener("keydown", (e) => {
+              const direction = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+              if (direction) { e.preventDefault(); move(direction * um_per_step); }
+            });
+            return box;
+          };
+          wrap.append(
+            knob("Coarse", 58, model.get("coarse_um"), 200),
+            knob("Fine", 42, model.get("fine_um"), 20),
+            readout,
+          );
+          el.append(wrap);
+          show();
+          model.on("change:ack", () => { waiting = false; clearTimeout(timer); send(); });
+          model.on("change:limit_um", () => {  // e.g. switched to a lens with a shorter working distance
+            if (position > model.get("limit_um")) { position = model.get("limit_um"); show(); send(); }
+          });
+        }
+        export default { render };
+        """
+        position_um = traitlets.Float(1.5).tag(sync=True)
+        limit_um = traitlets.Float(1.0e9).tag(sync=True)
+        travel_um = traitlets.List([-1000.0, 1000.0]).tag(sync=True)
+        coarse_um = traitlets.List([2.0, 20.0]).tag(sync=True)  # (um per px dragged, um per notch/key)
+        fine_um = traitlets.List([0.05, 0.25]).tag(sync=True)
+        ack = traitlets.Int(0).tag(sync=True)
+
+    return (FocusDrive,)
+
+
+@app.cell
+def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
     # Every student control lives in this dictionary; its key must have an entry
     # in HELP. mo.ui.dictionary (not a plain dict) is required: marimo only
     # re-runs dependent cells for controls it can track.
@@ -190,10 +300,6 @@ def _(HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
         "immersion": mo.ui.dropdown(
             options={"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"},
             value="None (air)", label=HELP["immersion"].label,
-        ),
-        "focus_um": mo.ui.slider(
-            start=presets.FOCUS_RANGE_UM[0], stop=presets.FOCUS_RANGE_UM[1], step=presets.FOCUS_STEP_UM,
-            value=1.5, show_value=True, full_width=True, label=HELP["focus_um"].label,
         ),
         "laser_power_mw": mo.ui.slider(
             steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
@@ -216,18 +322,23 @@ def _(HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
     })
     # The camera image doubles as the XY stage control (drag to move).
     stage_view = mo.ui.anywidget(StageView(stage_limit_um=presets.STAGE_LIMIT_UM))
+    # Coarse and fine knobs on one focus drive (a pair of sliders cannot share one value).
+    focus_drive = mo.ui.anywidget(FocusDrive(
+        position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
+        coarse_um=list(presets.COARSE_FOCUS_SENSITIVITY_UM), fine_um=list(presets.FINE_FOCUS_SENSITIVITY_UM),
+    ))
     # Not a student control: an invisible timer that lets the app precompute
     # focus positions while the student is idle (browsers have no threads here).
     idle_timer = mo.ui.refresh(options=["1s"], default_interval="1s")
-    return controls, idle_timer, raw_range_label, stage_view
+    return controls, focus_drive, idle_timer, raw_range_label, stage_view
 
 
 @app.cell
-def _(AcquisitionSettings, controls, stage_view):
+def _(AcquisitionSettings, controls, focus_drive, stage_view):
     settings = AcquisitionSettings(
         specimen_name=controls["specimen"].value,
         objective_name=controls["objective"].value,
-        focus_um=float(controls["focus_um"].value),
+        focus_um=float(focus_drive.widget.position_um),
         laser_power_mw=float(controls["laser_power_mw"].value),
         exposure_ms=float(controls["exposure_ms"].value),
         binning=int(controls["binning"].value),
@@ -254,9 +365,9 @@ def _(WAIT_MESSAGES, microscope, mo, settings):
 
 @app.cell
 def _(
-    Image, auto_contrast_limits, base64, controls, frame_adu, full_range_limits, io,
-    microscope, pixel_size_at_sample_nm, presets, raw_range_label, settings, stage_view,
-    to_display_rgb,
+    Image, auto_contrast_limits, base64, contact_focus_position_um, controls, focus_drive, frame_adu,
+    full_range_limits, io, microscope, pixel_size_at_sample_nm, presets, raw_range_label, settings,
+    stage_view, to_display_rgb,
 ):
     camera = microscope.camera
     if controls["display_range"].value == raw_range_label:
@@ -270,6 +381,10 @@ def _(
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
     stage_view.widget.um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
     stage_view.widget.image_src = "data:image/png;base64," + base64.b64encode(_png.getvalue()).decode()
+    # The focus knobs stop where this objective touches the coverslip; `ack` tells
+    # them the frame is done, so they may send the next focus position.
+    focus_drive.widget.limit_um = contact_focus_position_um(presets.OBJECTIVES[settings.objective_name])
+    focus_drive.widget.ack = focus_drive.widget.ack + 1
     return black_adu, white_adu
 
 
@@ -298,6 +413,7 @@ def _(
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
 | Spherical aberration | {microscope.rms_aberration_waves(settings):.1f} waves rms |
+| Lens-coverslip gap | {microscope.lens_gap_um(settings):,.1f} µm (working distance {_objective.working_distance_mm:g} mm) |
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """
     )
@@ -305,7 +421,7 @@ def _(
 
 
 @app.cell
-def _(HELP, controls, html, mo):
+def _(HELP, controls, focus_drive, html, mo):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
     help_css = """<style>
@@ -332,14 +448,16 @@ def _(HELP, controls, html, mo):
         return mo.Html(f'<div class="ms-help">{element.text}<div class="ms-card">{card}</div></div>')
 
     hints_on = controls["didactic_hints"].value
-    panel = mo.vstack([with_help(key, element, hints_on) for key, element in controls.items()], gap=1.1)
+    _items = [with_help(key, element, hints_on) for key, element in controls.items()]
+    _items.insert(list(controls).index("immersion") + 1, with_help("focus_drive", focus_drive, hints_on))
+    panel = mo.vstack(_items, gap=1.1)
     return help_css, hints_on, panel, with_help
 
 
 @app.cell
 def _(
-    IMMERSION_WARNINGS, help_css, hints_on, microscope, mo, panel, readout, settings,
-    stage_view, with_help,
+    FOCUS_WARNINGS, IMMERSION_WARNINGS, help_css, hints_on, microscope, mo, panel, presets, readout,
+    settings, stage_view, with_help,
 ):
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
     # Warnings follow the didactic-hints switch: with hints off, students must
@@ -352,6 +470,12 @@ def _(
         )),
         kind="warn",
     ).text
+    # A lens hitting the coverslip is always reported: on a real microscope you feel and hear it.
+    if microscope.lens_touching(settings):
+        _objective = presets.OBJECTIVES[settings.objective_name]
+        _warning = mo.callout(mo.md(FOCUS_WARNINGS["lens_touching"].format(
+            objective=_objective.name, working_distance_mm=_objective.working_distance_mm,
+        )), kind="danger").text + _warning
     mo.Html(
         help_css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'

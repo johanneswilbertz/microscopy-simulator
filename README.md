@@ -45,7 +45,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] First interactive Marimo UI with didactic tooltips and mouse-drag stage
 - [x] Browser deployment to GitHub Pages (WebAssembly)
 - [x] Immersion media: missing or wrong immersion, usable NA, spherical aberration
-- [ ] Parfocality, working distance, coarse & fine focus
+- [x] Parfocality, working distance, coarse & fine focus
 - [ ] Fluorescence channels, spectra, multi-channel & bleed-through
 - [ ] Photobleaching & phototoxicity
 - [ ] $Z$-stacks & deconvolution
@@ -88,6 +88,13 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
   - **Total internal reflection** limits the usable aperture to $\text{NA}_\text{eff} = \min(\text{NA}, n_\text{medium})$, so an oil objective without oil collects less light and resolves less.
   - **Spherical aberration** comes from the optical path difference through the gap, $t\,(\sqrt{n_\text{act}^2 - s^2} - \sqrt{n_\text{des}^2 - s^2})$, with $s = n\sin\theta$. The least-squares piston and defocus are removed, because the student can refocus. The result is ~10 waves rms for a 63x/1.40 oil lens in air, against < 0.07 waves for a diffraction-limited lens.
 
+### Focus drive, parfocality & working distance *(implemented)*
+
+- **One focus drive, two knobs:** coarse and fine focus move the same position, as on a real stand, over ±1 mm of travel.
+- **Parfocality:** each objective has a small residual focus error (+2, 0, −0.8, +0.6 µm for 10x/40x/63x/100x). This is invisible at 10x (depth of field ~8 µm) but needs a fine-focus touch-up at 63x (~0.5 µm).
+- **Working distance:** the lens–coverslip gap is $\text{WD} - z$. At gap 0 the objective stops and a warning appears. The 63x lens (0.14 mm) can hit the coverslip; the 10x lens (16 mm) cannot.
+- **Far defocus:** beyond the detailed range (−3 to +8 µm), the edge image is blurred by the geometric defocus disk, radius $|\Delta z|\,\text{NA}/\sqrt{n^2-\text{NA}^2}$. Light is conserved, and the image fades to an even glow.
+
 ### Photon budget & camera *(implemented)*
 
 - **Irradiance** = laser power / illuminated field area, so it rises with $M^2$ at higher magnification.
@@ -102,7 +109,6 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 - **Photobleaching & phototoxicity:** fluorescence fading with cumulative light dose across exposures and $Z$-stacks; stress phenotypes in live samples.
 - **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
 - **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
-- **Parfocality & working distance:** focus approximately kept between objectives, and a warning before a lens hits the coverslip.
 
 ### Specimens & labels
 

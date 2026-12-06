@@ -18,7 +18,12 @@ from .aberrations import (
     effective_numerical_aperture, immersion_status, is_matched, medium_at_lens, rms_aberration_waves,
 )
 from .camera import acquire_frame
+from .focus import (
+    blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
+    split_defocus_um,
+)
 from .imaging import ImagerCache, ImagingSetup, WidefieldImager
+from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
     fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2, photons_per_fluorophore,
 )
@@ -40,7 +45,7 @@ class AcquisitionSettings:
 
     specimen_name: str
     objective_name: str
-    focus_um: float
+    focus_um: float  # focus position = coarse + fine knob (focus.py); 0 = coverslip in focus
     laser_power_mw: float
     exposure_ms: float
     binning: int = 1
@@ -141,6 +146,33 @@ class VirtualMicroscope:
             return "stage"
         return None
 
+    def focus_position_um(self, settings: AcquisitionSettings) -> float:
+        """Focus position actually reached: the objective stops at the coverslip."""
+        return limit_focus_position(OBJECTIVES[settings.objective_name], settings.focus_um)[0]
+
+    def lens_touching(self, settings: AcquisitionSettings) -> bool:
+        """True if the student drove the objective into the coverslip."""
+        return limit_focus_position(OBJECTIVES[settings.objective_name], settings.focus_um)[1]
+
+    def lens_gap_um(self, settings: AcquisitionSettings) -> float:
+        """Free distance between front lens and coverslip (shown to the student)."""
+        return lens_gap_um(OBJECTIVES[settings.objective_name], self.focus_position_um(settings))
+
+    def optical_image(self, settings: AcquisitionSettings) -> np.ndarray:
+        """Widefield image (fluorophore-equivalents per pixel) at the plane in focus.
+
+        Inside FOCUS_RANGE_UM it comes from the detailed imager; beyond, the
+        edge image gets the extra geometric defocus blur (focus.py).
+        """
+        objective = OBJECTIVES[settings.objective_name]
+        z_um = focal_plane_um(objective, self.focus_position_um(settings))
+        edge_um, extra_um = split_defocus_um(z_um)
+        image = self.imager(settings).image_at(edge_um)
+        if extra_um == 0.0:
+            return image
+        pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, objective.magnification) / 1000.0
+        return blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / pixel_um)
+
     def photons_per_fluorophore(self, settings: AcquisitionSettings) -> float:
         return photons_per_fluorophore(
             self.fluorophore, OBJECTIVES[settings.objective_name], settings.laser_power_mw,
@@ -155,8 +187,7 @@ class VirtualMicroscope:
 
     def acquire(self, settings: AcquisitionSettings) -> np.ndarray:
         """Record one noisy 16-bit camera frame (uint16 ADU)."""
-        image = self.imager(settings).image_at(settings.focus_um)
-        mean_photons = image * self.photons_per_fluorophore(settings)
+        mean_photons = self.optical_image(settings) * self.photons_per_fluorophore(settings)
         return acquire_frame(mean_photons, self.camera, self._rng, settings.binning)
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
@@ -165,8 +196,10 @@ class VirtualMicroscope:
         Call while the student is idle. Returns True when nothing is left to do.
         """
         imager = self.imager(settings)
+        objective = OBJECTIVES[settings.objective_name]
+        near_um = split_defocus_um(focal_plane_um(objective, self.focus_position_um(settings)))[0]
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         while time.perf_counter() < deadline_s:
-            if imager.prefetch(settings.focus_um, max_planes=1) == 0:
+            if imager.prefetch(near_um, max_planes=1) == 0:
                 return True
         return imager.fully_prefetched

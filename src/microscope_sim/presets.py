@@ -27,6 +27,10 @@ class Objective:
     The numerical aperture is NA = n * sin(theta), where n is the refractive
     index of the immersion medium and theta is the half-angle of the cone of
     light the lens collects. Because sin(theta) <= 1, NA can never exceed n.
+
+    Objectives of one set are "parfocal": after switching, the same specimen
+    plane is (nearly) in focus. `parfocal_error_um` is the small residual
+    focus offset of this lens, which a quick touch of the fine focus fixes.
     """
 
     name: str
@@ -34,6 +38,7 @@ class Objective:
     numerical_aperture: float
     immersion: ImmersionMedium
     working_distance_mm: float
+    parfocal_error_um: float = 0.0
 
     def __post_init__(self) -> None:
         if self.magnification <= 0:
@@ -67,10 +72,12 @@ MAX_IMMERSION_BRIDGE_MM: float = 1.0
 OBJECTIVES: dict[str, Objective] = {
     obj.name: obj
     for obj in (
-        Objective("10x / 0.30 Dry", 10.0, 0.30, AIR, working_distance_mm=16.0),
-        Objective("40x / 0.75 Dry", 40.0, 0.75, AIR, working_distance_mm=0.66),
-        Objective("63x / 1.40 Oil", 63.0, 1.40, OIL, working_distance_mm=0.14),
-        Objective("100x / 1.45 Oil", 100.0, 1.45, OIL, working_distance_mm=0.13),
+        # Parfocal errors: a few um at most, invisible at 10x (depth of field
+        # ~8 um) but enough to need a fine-focus touch-up at 63x and 100x.
+        Objective("10x / 0.30 Dry", 10.0, 0.30, AIR, working_distance_mm=16.0, parfocal_error_um=2.0),
+        Objective("40x / 0.75 Dry", 40.0, 0.75, AIR, working_distance_mm=0.66, parfocal_error_um=0.0),
+        Objective("63x / 1.40 Oil", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8),
+        Objective("100x / 1.45 Oil", 100.0, 1.45, OIL, working_distance_mm=0.13, parfocal_error_um=0.6),
     )
 }
 
@@ -162,10 +169,19 @@ IMAGE_SIZE_PX: int = 512
 
 # --- Control ranges for the interactive UI ---------------------------------
 
-# Focus range shared by all objectives (from 3 um below the coverslip surface
-# to 3.5 um above the tallest cells), so the focus does not jump on switching.
+# Focal-plane range simulated in full detail (from 3 um below the coverslip
+# surface to 3.5 um above the tallest cells). Further out, the image is the
+# edge image with extra geometric defocus blur (focus.blur_far_defocus).
 FOCUS_RANGE_UM: tuple[float, float] = (-3.0, 8.0)
-FOCUS_STEP_UM: float = 0.05
+
+# Focus drive: like on a real stand, the coarse and fine knobs turn the same
+# drive, so the fine knob works over the whole travel. Focus position 0 = the
+# coverslip surface in focus (up to the objective's parfocal error);
+# positive = objective closer to the sample.
+FOCUS_TRAVEL_UM: tuple[float, float] = (-1000.0, 1000.0)
+# Knob sensitivity: (um per pixel dragged, um per mouse-wheel notch or arrow key).
+COARSE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (2.0, 20.0)
+FINE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (0.05, 0.25)
 
 # The stage can move the field center up to this far from the slide center (X and Y).
 STAGE_LIMIT_UM: float = 200.0
