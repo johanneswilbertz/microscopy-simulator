@@ -89,3 +89,15 @@ def test_pending_preparation_explains_slow_steps():
     for reason in ("startup", "specimen", "objective", "stage"):
         title, explanation = WAIT_MESSAGES[reason]
         assert title.format(objective="x", specimen="y") and explanation
+
+
+def test_immersion_changes_are_explained_and_cached_separately():
+    fresh = VirtualMicroscope(seed=0)
+    settings = _settings(objective_name="63x / 1.40 Oil", immersion_name="Immersion oil")
+    fresh.acquire(settings)
+    no_oil = _settings(objective_name="63x / 1.40 Oil", immersion_name="Air")
+    assert fresh.pending_preparation(no_oil) == "immersion"
+    assert fresh.immersion_status(no_oil) == "missing"
+    assert fresh.effective_numerical_aperture(no_oil) == 1.0
+    # 10x never touches the drop: no new optics needed
+    assert fresh.lens_medium(_settings(objective_name="10x / 0.30 Dry", immersion_name="Immersion oil")) is None

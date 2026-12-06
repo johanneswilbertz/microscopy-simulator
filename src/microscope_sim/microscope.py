@@ -14,13 +14,17 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .aberrations import (
+    effective_numerical_aperture, immersion_status, is_matched, medium_at_lens, rms_aberration_waves,
+)
 from .camera import acquire_frame
 from .imaging import ImagerCache, ImagingSetup, WidefieldImager
 from .photon_budget import (
     fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2, photons_per_fluorophore,
 )
 from .presets import (
-    EGFP, FOCUS_RANGE_UM, IMAGE_SIZE_PX, OBJECTIVES, SCMOS_CAMERA, STAGE_LIMIT_UM, Camera, Fluorophore,
+    EGFP, FOCUS_RANGE_UM, IMAGE_SIZE_PX, IMMERSION_MEDIA, OBJECTIVES, SCMOS_CAMERA, STAGE_LIMIT_UM,
+    Camera, Fluorophore, ImmersionMedium,
 )
 from .specimens import Specimen, bead_slide, cell_culture
 
@@ -41,6 +45,7 @@ class AcquisitionSettings:
     exposure_ms: float
     binning: int = 1
     stage_xy_um: tuple[float, float] = (0.0, 0.0)  # specimen point at the field center
+    immersion_name: str | None = None  # medium applied on the coverslip; None = the right one
 
 
 def snap_stage_um(stage_xy_um: tuple[float, float], pixel_size_um: float) -> tuple[float, float]:
@@ -77,12 +82,36 @@ class VirtualMicroscope:
             self._specimens[name] = SPECIMEN_FACTORIES[name]()
         return self._specimens[name]
 
+    def lens_medium(self, settings: AcquisitionSettings) -> ImmersionMedium | None:
+        """Medium actually under the lens if it differs from the design medium, else None."""
+        if settings.immersion_name is None:
+            return None
+        objective = OBJECTIVES[settings.objective_name]
+        medium = medium_at_lens(objective, IMMERSION_MEDIA[settings.immersion_name])
+        return None if is_matched(objective, medium) else medium
+
+    def immersion_status(self, settings: AcquisitionSettings) -> str:
+        """'ok', 'missing', 'wrong_liquid' or 'liquid_on_dry_lens' (aberrations.immersion_status)."""
+        if settings.immersion_name is None:
+            return "ok"
+        return immersion_status(OBJECTIVES[settings.objective_name], IMMERSION_MEDIA[settings.immersion_name])
+
+    def effective_numerical_aperture(self, settings: AcquisitionSettings) -> float:
+        objective = OBJECTIVES[settings.objective_name]
+        return effective_numerical_aperture(objective, self.lens_medium(settings) or objective.immersion)
+
+    def rms_aberration_waves(self, settings: AcquisitionSettings) -> float:
+        objective = OBJECTIVES[settings.objective_name]
+        medium = self.lens_medium(settings) or objective.immersion
+        return rms_aberration_waves(objective, medium, self.fluorophore.emission_wavelength_nm)
+
     def _imager_key(self, settings: AcquisitionSettings) -> tuple:
         """(setup, stage position) identifying the imager for these settings."""
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
             self.fluorophore.emission_wavelength_nm,
             camera_pixel_size_um=self.camera.pixel_size_um,
+            lens_medium=self.lens_medium(settings),
         )
         return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
 
@@ -96,6 +125,7 @@ class VirtualMicroscope:
 
         'startup' (very first image), 'specimen' (new sample generated),
         'objective' (optics of this objective computed: first use only),
+        'immersion' (optics recomputed for a different medium under the lens),
         'stage' (specimen re-rendered at a new stage position), or None (fast).
         """
         if len(self._imagers) == 0:
@@ -105,7 +135,8 @@ class VirtualMicroscope:
         setup, stage_um = self._imager_key(settings)
         specimen = self._specimens[settings.specimen_name]
         if not self._imagers.has_otfs(setup, specimen, FOCUS_RANGE_UM):
-            return "objective"
+            same_lens = any(other.objective == setup.objective for other in self._imagers.setups())
+            return "immersion" if same_lens else "objective"
         if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):
             return "stage"
         return None
@@ -113,7 +144,7 @@ class VirtualMicroscope:
     def photons_per_fluorophore(self, settings: AcquisitionSettings) -> float:
         return photons_per_fluorophore(
             self.fluorophore, OBJECTIVES[settings.objective_name], settings.laser_power_mw,
-            settings.exposure_ms, self.camera.pixel_size_um, IMAGE_SIZE_PX,
+            settings.exposure_ms, self.camera.pixel_size_um, IMAGE_SIZE_PX, self.lens_medium(settings),
         )
 
     def irradiance_w_per_cm2(self, settings: AcquisitionSettings) -> float:

@@ -170,7 +170,7 @@ py -3.13 -m venv .venv
 Start the interactive microscope locally (opens in your web browser):
 
 ```
-.venv\Scripts\marimo run app\microscope_app.py
+.venv\Scripts\marimo run app\microscope_app.py --no-sandbox
 ```
 
 Build and preview the browser (WebAssembly) version that students use:

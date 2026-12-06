@@ -49,8 +49,9 @@ Sampling
   pixels on every side, so blur from just outside the field of view enters
   the image. The convolution is circular on this padded grid: light leaving
   one edge re-enters at the opposite edge of the padded region.
-- OTFs are real-valued: the aberration-free PSF is mirror-symmetric in x
-  and y, so its Fourier transform has no imaginary part. Storing only the
+- OTFs are real-valued: the PSF is mirror-symmetric in x and y (also with
+  the rotationally symmetric spherical aberration of an immersion
+  mismatch), so its Fourier transform has no imaginary part. Storing only the
   real part halves memory.
 """
 
@@ -61,7 +62,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from microscope_sim import optics
-from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, Objective
+from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import iter_psf_planes
 from microscope_sim.sampling import cubic_weights
 from microscope_sim.specimens import Specimen, add_bead_spectra, rasterize
@@ -81,6 +82,7 @@ class ImagingSetup:
     image_size_px: int = IMAGE_SIZE_PX
     padding_px: int = 64
     axial_oversampling: float = 2.0
+    lens_medium: ImmersionMedium | None = None  # medium under the lens; None = design medium
 
     @property
     def pixel_size_nm(self) -> float:
@@ -235,7 +237,8 @@ class WidefieldImager:
         size = s.internal_padded_size_px
         otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
         planes = iter_psf_planes(
-            s.objective, s.emission_wavelength_nm, s.internal_pixel_size_nm, defocus_um, size_px=size
+            s.objective, s.emission_wavelength_nm, s.internal_pixel_size_nm, defocus_um, size_px=size,
+            lens_medium=s.lens_medium,
         )
         for i, psf_plane in enumerate(planes):
             centered = np.fft.ifftshift(psf_plane)  # PSF center -> index (0, 0)
@@ -308,6 +311,10 @@ class ImagerCache:
             self._imagers[key] = WidefieldImager(setup, specimen, focus_range_um, stage_xy_um, otfs)
         self.enforce_budget()
         return self._imagers[key]
+
+    def setups(self) -> list[ImagingSetup]:
+        """Setups of all cached imagers."""
+        return [key[0] for key in self._imagers]
 
     def has(self, setup, specimen, focus_range_um=None, stage_xy_um=(0.0, 0.0)) -> bool:
         """True if an imager for exactly these settings is cached (no setup needed)."""
