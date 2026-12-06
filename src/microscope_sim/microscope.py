@@ -33,7 +33,8 @@ from .presets import (
     EGFP, FILTER_CUBES, FLUOROPHORES, FOCUS_RANGE_UM, IMAGE_SIZE_PX, IMMERSION_MEDIA, OBJECTIVES,
     SCMOS_CAMERA, STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
-from .specimens import Specimen, bead_slide, cell_culture
+from .specimens import Specimen, bead_slide
+from .cells import cell_culture
 
 SPECIMEN_FACTORIES = {
     "Cultured cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),

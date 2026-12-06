@@ -4,8 +4,10 @@ import numpy as np
 import pytest
 
 from microscope_sim.specimens import (
-    Bead, Ellipsoid, Specimen, bead_slide, bead_spectrum, cell_culture, cultured_cell, rasterize,
+    Bead, Ellipsoid, Specimen, bead_slide, bead_spectrum, rasterize,
 )
+from microscope_sim.blobs import Blob
+from microscope_sim.cells import DAPI_PER_2N, cell_culture, cultured_cell
 
 PIXEL_63X_NM = 6500.0 / 63.0
 PIXEL_10X_NM = 650.0
@@ -115,23 +117,46 @@ def test_generators_are_deterministic_for_a_seed():
     assert cultured_cell(seed=3) != cultured_cell(seed=4)
 
 
+def _footprint_um2(blob, step_um=0.25):
+    """Area (um^2) of a blob's irregular outline, counted on a fine grid."""
+    r = blob.max_radius_um
+    offsets = np.arange(-r, r + step_um, step_um)
+    dx, dy = np.meshgrid(offsets, offsets)
+    return (blob.normalized_radius(dx, dy) < 1.0).sum() * step_um**2
+
+
+def _coverage(blobs, field_um, step_um=0.5):
+    """Fraction of a square field covered by the blobs' outlines (overlaps counted once)."""
+    grid_um = np.arange(-field_um / 2, field_um / 2, step_um)
+    x, y = np.meshgrid(grid_um, grid_um)
+    covered = np.zeros_like(x, dtype=bool)
+    for blob in blobs:
+        covered |= blob.normalized_radius(x - blob.center_um[0], y - blob.center_um[1]) < 1.0
+    return covered.mean()
+
+
+def _bodies(specimen):
+    return [b for b in specimen.blobs if b.label == "mCherry"]
+
+
+def _nuclei(specimen):
+    return [b for b in specimen.blobs if b.label == "DAPI"]
+
+
 def test_cultured_cell_matches_published_u2os_size():
-    """Spread area ~1,100-1,300 um^2, volume between ~2,400 (measured) and
-    ~4,000 um^3 (estimate), nucleus ~150 um^2 projected and 66-500 um^3."""
+    """Spread area ~1,300 +/- 400 um^2, a few um tall, nucleus ~100-250 um^2
+    projected; vesicles lie inside the cell but outside the nucleus."""
     cell = cultured_cell(seed=1)
     z_low_um, z_high_um = cell.z_range_um
     assert z_low_um == pytest.approx(0.0, abs=1e-9)  # flat base on the coverslip
-    assert 3.0 <= z_high_um <= 4.5
-    body, nucleus = cell.ellipsoids
-    assert 1000 <= np.pi * body.semi_axes_um[0] * body.semi_axes_um[1] <= 1400
-    assert 2400 <= body.volume_um3 <= 4000
-    assert 120 <= np.pi * nucleus.semi_axes_um[0] * nucleus.semi_axes_um[1] <= 200
-    assert 66 <= nucleus.volume_um3 <= 500
+    assert 3.0 <= z_high_um <= 6.0
+    body, nucleus = cell.blobs
+    assert 700 <= _footprint_um2(body) <= 2200
+    assert 80 <= _footprint_um2(nucleus) <= 250
     assert z_low_um < nucleus.z_extent_um[0] and nucleus.z_extent_um[1] < z_high_um
-    for vesicle in cell.beads:
-        offset_body = np.subtract(vesicle.position_um, body.center_um) / body.semi_axes_um
-        offset_nucleus = np.subtract(vesicle.position_um, nucleus.center_um) / nucleus.semi_axes_um
-        assert np.sum(offset_body**2) <= 1.0 < np.sum(offset_nucleus**2)
+    xy = np.array([v.position_um[:2] for v in cell.beads])
+    assert np.all(body.normalized_radius(*(xy - body.center_um).T) < 1.0)
+    assert np.all(nucleus.normalized_radius(*(xy - nucleus.center_um).T) > 1.0)
 
 
 def test_bead_slide_lies_in_one_plane_within_field():
@@ -142,33 +167,69 @@ def test_bead_slide_lies_in_one_plane_within_field():
 
 
 def test_cell_culture_reaches_target_confluency():
-    """About half of the coverslip is covered by cells (overlaps counted once)."""
+    """About half of the coverslip is covered by cells. Only the ~70 % of cells
+    that express mCherry have a visible body, so their bodies cover ~35 %."""
     culture = cell_culture(seed=2, field_um=200.0, confluency=0.5)
-    grid_um = np.arange(-100, 100, 0.5)
-    x, y = np.meshgrid(grid_um, grid_um)
-    covered = np.zeros_like(x, dtype=bool)
-    for body in culture.ellipsoids[::2]:  # bodies and nuclei alternate
-        a, b, _ = body.semi_axes_um
-        theta = np.radians(body.angle_deg)
-        dx, dy = x - body.center_um[0], y - body.center_um[1]
-        u, v = np.cos(theta) * dx + np.sin(theta) * dy, -np.sin(theta) * dx + np.cos(theta) * dy
-        covered |= (u / a) ** 2 + (v / b) ** 2 <= 1
-    assert 0.40 <= covered.mean() <= 0.55
+    assert 0.25 <= _coverage(_bodies(culture), 200.0) <= 0.45
 
 
 def test_cell_culture_fills_every_part_of_the_field():
-    culture = cell_culture(seed=2)
-    centers = np.array([body.center_um[:2] for body in culture.ellipsoids[::2]])
+    centers = np.array([n.center_um for n in _nuclei(cell_culture(seed=2))])
     for sx in (-1, 1):
         for sy in (-1, 1):
             in_quadrant = (np.sign(centers[:, 0]) == sx) & (np.sign(centers[:, 1]) == sy)
             assert in_quadrant.sum() > 10
 
 
-def test_cell_culture_cells_vary_in_size_and_orientation():
-    bodies = cell_culture(seed=2).ellipsoids[::2]
-    assert np.std([b.semi_axes_um[0] for b in bodies]) > 1.0
-    assert np.std([b.angle_deg for b in bodies]) > 30.0
+def test_cell_culture_cells_vary_in_size_shape_and_orientation():
+    culture = cell_culture(seed=2)
+    spread = [b for b in _bodies(culture) if b.profile == "cell"]
+    areas = np.array([_footprint_um2(b, step_um=0.5) for b in spread])
+    assert np.std(np.log(areas)) > 0.15  # sizes differ by tens of percent
+    assert np.std([b.angle_deg for b in spread]) > 30.0
+    assert all(b.harmonics for b in spread)  # irregular, not perfectly oval
+    assert len({b.harmonics for b in spread}) == len(spread)  # every outline is different
+
+
+def test_cell_cycle_population():
+    """~5 % of cells are in mitosis; DAPI per interphase nucleus spans 2N to 4N."""
+    culture = cell_culture(seed=1)
+    nuclei = _nuclei(culture)
+    plates = [e for e in culture.ellipsoids if e.label == "DAPI"]
+    mitotic_low, mitotic_high = len(plates) / 2, len(plates)  # anaphase cells have two plates
+    assert 0.02 <= mitotic_low / (mitotic_low + len(nuclei))
+    assert mitotic_high / (mitotic_high + len(nuclei)) <= 0.10
+    dna = np.array([n.density_per_um3 * 2 / 3 * np.pi * np.prod(n.semi_axes_um) * n.height_um for n in nuclei])
+    ploidy = 2 * dna / DAPI_PER_2N
+    assert ploidy.min() == pytest.approx(2.0, rel=1e-6) and ploidy.max() == pytest.approx(4.0, rel=1e-6)
+    assert 0.3 <= np.mean(ploidy < 2.01) <= 0.7  # G1 is the largest group
+
+
+def test_nuclei_have_nucleoli_and_grainy_chromatin():
+    for nucleus in _nuclei(cell_culture(seed=1)):
+        factors = [f for *_, f in nucleus.spots]
+        assert 1 <= sum(f < 1.0 for f in factors) <= 4  # DAPI-poor nucleoli
+        assert nucleus.texture and nucleus.rim_boost > 0
+
+
+def test_transient_transfection_leaves_some_cells_dark():
+    """~30 % of cells do not express mCherry; the others vary ~10-fold."""
+    culture = cell_culture(seed=1)
+    interphase_bodies = [b for b in _bodies(culture) if b.profile == "cell"]
+    dark_fraction = 1 - len(interphase_bodies) / len(_nuclei(culture))
+    assert 0.15 <= dark_fraction <= 0.45
+    densities = np.array([b.density_per_um3 for b in interphase_bodies])
+    assert np.percentile(densities, 90) / np.percentile(densities, 10) > 4
+
+
+def test_lens_blob_conserves_fluorophores():
+    """An untextured lens blob holds density x (2/3) pi a b h, also on the coarse 10x grid."""
+    nucleus = Blob((0.4, -0.3), (6.0, 4.5), 25.0, 0.4, 3.0, 1000.0, "DAPI")
+    expected = 1000.0 * 2 / 3 * np.pi * 6.0 * 4.5 * 3.0
+    for pixel_nm, dz_um in [(PIXEL_63X_NM, 0.14), (PIXEL_10X_NM, 2.82)]:
+        size_px = int(16_000 / pixel_nm) + 8
+        volume = rasterize(Specimen("n", blobs=(nucleus,)), pixel_nm, size_px, _planes(0.4, 3.4, dz_um))
+        assert volume.sum(dtype=np.float64) == pytest.approx(expected, rel=0.03)
 
 
 # --- Stage movement and batched bead spectra ----------------------------------
@@ -177,9 +238,7 @@ def test_translated_moves_everything_in_xy_only():
     cell = cultured_cell(seed=1)
     moved = cell.translated(5.0, -2.0)
     assert moved.z_range_um == cell.z_range_um
-    np.testing.assert_allclose(
-        np.subtract(moved.ellipsoids[0].center_um, cell.ellipsoids[0].center_um), (5.0, -2.0, 0.0)
-    )
+    np.testing.assert_allclose(np.subtract(moved.blobs[0].center_um, cell.blobs[0].center_um), (5.0, -2.0))
     np.testing.assert_allclose(
         np.subtract(moved.beads[3].position_um, cell.beads[3].position_um), (5.0, -2.0, 0.0)
     )
@@ -194,3 +253,28 @@ def test_add_bead_spectra_matches_single_bead_spectra():
     single = [bead_spectrum(b, PIXEL_63X_NM, 32) for b in beads]
     expected = np.stack([single[0] + 0.25 * single[1] + single[2], 0.75 * single[1]])
     np.testing.assert_allclose(batched, expected, atol=1e-3)
+
+
+def test_mcherry_is_mostly_cytoplasmic():
+    """In the plane through the middle of the nucleus, mCherry inside the nucleus
+    is only 15-35 % of the cytoplasm right next to it."""
+    body, nucleus = cultured_cell(seed=1).blobs
+    mid_um = nucleus.z_base_um + nucleus.height_um / 2
+    volume = rasterize(Specimen("c", blobs=(body,)), PIXEL_63X_NM, 900, np.array([mid_um - 0.07, mid_um, mid_um + 0.07]))[1]
+    coords_um = (np.arange(900) - 450) * PIXEL_63X_NM / 1000
+    x, y = np.meshgrid(coords_um, coords_um)
+    rho = nucleus.normalized_radius(x - nucleus.center_um[0], y - nucleus.center_um[1])
+    inside, collar = volume[rho < 0.7].mean(), volume[(rho > 1.15) & (rho < 1.4)].mean()
+    assert inside / collar == pytest.approx(body.excluded_factor, rel=0.35)
+
+
+def test_texture_has_no_preferred_direction():
+    """The stain texture is isotropic: no straight stripes (an earlier plane-wave texture had them)."""
+    from microscope_sim.blobs import _texture_field
+    field = _texture_field(7, 30.0, ((0.4, 0.1), (1.2, 0.1), (4.0, 0.1)), 0.1)
+    power = np.abs(np.fft.fftshift(np.fft.fft2(field - field.mean()))) ** 2
+    ky, kx = np.indices(power.shape) - np.array(power.shape)[:, None, None] // 2
+    angle = np.degrees(np.arctan2(ky, kx)) % 180
+    ring = (np.hypot(kx, ky) > 3) & (np.hypot(kx, ky) < 40)
+    per_sector = [power[ring & (angle >= a) & (angle < a + 15)].mean() for a in range(0, 180, 15)]
+    assert max(per_sector) / min(per_sector) < 3.0  # random scatter ~1.5-2; stripes give >> 10

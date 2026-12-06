@@ -19,7 +19,7 @@ from microscope_sim.display import auto_contrast_limits, full_range_limits, to_d
 from microscope_sim.imaging import ImagingSetup, WidefieldImager
 from microscope_sim.photon_budget import photons_per_fluorophore
 from microscope_sim.presets import EGFP, OBJECTIVES, SCMOS_CAMERA
-from microscope_sim.specimens import cell_culture
+from microscope_sim.cells import cell_culture
 from png_utils import write_png_rgb
 
 OUTPUT_DIR = Path("output")

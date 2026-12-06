@@ -21,8 +21,9 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Chooses the sample on the stage. Cultured cells are 3-5 µm thick domes stained in three "
-        "colors: DAPI (nucleus, blue), EGFP (vesicles, green), mCherry (cytoplasm, red). Each bead on "
+        physics="Chooses the sample on the stage. Cultured cells are flat, irregular cells (thickest over the "
+        "nucleus) in three colors: DAPI (nucleus, blue), EGFP (vesicles, green), mCherry (cytoplasm, red; "
+        "transfected, so some cells stay dark). A few cells are rounded up in mitosis. Each bead on "
         "the bead slide carries all three dyes.",
         image="Beads are smaller than the resolution limit, so each one shows the microscope's "
         "point spread function (PSF). Cells show how thick samples produce out-of-focus haze.",

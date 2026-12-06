@@ -410,7 +410,11 @@ def _(
     _x_um, _y_um = snap_stage_um(settings.stage_xy_um, _pixel_nm / 1000.0)
 
     def _photon_text(n):
-        return "0" if n == 0 else ("<0.01" if n < 0.01 else f"{n:.3g}")
+        # Show small but real signals (e.g. DAPI at 10x, ~0.002) as numbers; only
+        # values the simulator ignores as invisible (< 1e-4) are summarized.
+        if n == 0:
+            return "0"
+        return "<0.0001" if n < 1e-4 else (f"{n:.2g}" if n < 0.01 else f"{n:.3g}")
 
     readout = mo.md(
         f"""

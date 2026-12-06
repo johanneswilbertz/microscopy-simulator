@@ -23,7 +23,8 @@ import numpy as np
 
 from microscope_sim.imaging import ImagingSetup, WidefieldImager
 from microscope_sim.presets import OBJECTIVES
-from microscope_sim.specimens import cell_culture, rasterize
+from microscope_sim.specimens import rasterize
+from microscope_sim.cells import cell_culture
 from png_utils import to_gray_rgb, write_png_rgb
 
 WAVELENGTH_NM = 520.0

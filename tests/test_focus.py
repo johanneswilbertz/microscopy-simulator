@@ -90,9 +90,17 @@ def _settings(focus_um, objective="63x / 1.40 Oil"):
 
 
 def test_far_out_of_focus_image_keeps_its_light_but_loses_contrast(microscope):
+    """The extra blur beyond the detailed range moves light around but loses none.
+
+    (Compared with the image at the edge of the detailed range: between sharp
+    focus and that edge, light from cells near the field border can spread out
+    of the camera field, as on a real microscope.)"""
+    objective = OBJECTIVES["63x / 1.40 Oil"]
     sharp = microscope.mean_photon_image(_settings(1.5))
+    edge = microscope.mean_photon_image(_settings(FOCUS_RANGE_UM[1] - objective.parfocal_error_um))
     far = microscope.mean_photon_image(_settings(100.0))
-    assert far.sum() == pytest.approx(sharp.sum(), rel=0.02)
+    assert far.sum() == pytest.approx(edge.sum(), rel=1e-3)
+    assert far.sum() == pytest.approx(sharp.sum(), rel=0.1)
     assert far.std() / far.mean() < 0.01 < sharp.std() / sharp.mean()
 
 
