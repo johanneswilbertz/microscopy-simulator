@@ -8,7 +8,8 @@ import pytest
 from microscope_sim.imaging import EXACT_BEAD_LIMIT, ImagerCache, ImagingSetup, WidefieldImager
 from microscope_sim.presets import OBJECTIVES
 from microscope_sim.psf import psf_3d, psf_plane_energy_nm2, radial_psf
-from microscope_sim.specimens import Bead, Ellipsoid, Specimen, bead_slide, cell_culture, cultured_cell
+from microscope_sim.specimens import Bead, Ellipsoid, Specimen, bead_slide
+from microscope_sim.cells import cell_culture, cultured_cell
 
 WAVELENGTH_NM = 520.0
 OIL_63X = OBJECTIVES["63x / 1.40 Oil"]
@@ -257,7 +258,6 @@ def test_focus_drag_step_is_under_100_ms_at_full_size(full_size_63x_imager):
 def test_moving_the_stage_shifts_the_image_and_shares_otfs():
     """Shift invariance: moving the stage by whole pixels shifts the image the opposite way."""
     from microscope_sim.imaging import ImagerCache
-    from microscope_sim.specimens import cultured_cell
     setup = ImagingSetup(OBJECTIVES["40x / 0.75 Dry"], 520.0, image_size_px=128, padding_px=32)
     cell = cultured_cell(seed=1)
     cache = ImagerCache()

@@ -1,0 +1,92 @@
+"""Fluorophore spectra, laser lines and filter cubes: how much of each dye a channel sees.
+
+Physical model
+--------------
+A dye's signal in one camera image is the product of two spectral overlaps:
+
+1. Excitation: each laser line that is switched on *and* passes the cube's
+   excitation filter excites the dye in proportion to its relative absorption
+   at that wavelength, a(lambda) = epsilon(lambda) / epsilon_peak.
+2. Emission: the fraction of the dye's emission spectrum that falls inside
+   the cube's emission band(s), F = integral(S_em * T) / integral(S_em).
+
+Bleed-through (crosstalk) is simply this product for the "wrong" dye: e.g.
+the long red tail of EGFP emission passing a red emission filter, or 488 nm
+light weakly exciting mCherry. Nothing extra has to be simulated.
+
+Spectral shapes are smooth approximations (presets.Fluorophore): a two-sided
+Gaussian around the peak, and for emission an added vibronic shoulder on the
+red side (amplitude 0.35, offset and width 1.2 x the red sigma). This is
+accurate to a few percent of the peak, enough for realistic bleed-through
+levels; exact measured spectra would change nothing visible.
+"""
+
+from functools import lru_cache
+
+import numpy as np
+
+from .presets import FILTER_PASSBAND_TRANSMISSION, FilterCube, Fluorophore
+
+SHOULDER_AMPLITUDE = 0.35
+SHOULDER_SCALE = 1.2  # offset and width of the shoulder, in units of the red sigma
+_GRID_NM = np.arange(300.0, 900.0, 0.25)  # integration grid covering all dyes
+
+
+def _two_sided_gaussian(wavelength_nm, peak_nm: float, sigma_blue_nm: float, sigma_red_nm: float):
+    """1 at the peak; Gaussian fall-off with a different width on each side."""
+    wavelength_nm = np.asarray(wavelength_nm, dtype=float)
+    sigma_nm = np.where(wavelength_nm < peak_nm, sigma_blue_nm, sigma_red_nm)
+    return np.exp(-0.5 * ((wavelength_nm - peak_nm) / sigma_nm) ** 2)
+
+
+def relative_excitation(fluorophore: Fluorophore, wavelength_nm: float) -> float:
+    """Absorption relative to the peak (1 at the excitation maximum)."""
+    return float(_two_sided_gaussian(
+        wavelength_nm, fluorophore.excitation_wavelength_nm,
+        fluorophore.excitation_sigma_blue_nm, fluorophore.excitation_sigma_red_nm,
+    ))
+
+
+def _unshifted_emission(fluorophore: Fluorophore, wavelength_nm, peak_nm: float) -> np.ndarray:
+    """Main peak at `peak_nm` plus the red vibronic shoulder."""
+    sigma_red_nm = fluorophore.emission_sigma_red_nm
+    main = _two_sided_gaussian(wavelength_nm, peak_nm, fluorophore.emission_sigma_blue_nm, sigma_red_nm)
+    shoulder_nm = peak_nm + SHOULDER_SCALE * sigma_red_nm
+    width_nm = SHOULDER_SCALE * sigma_red_nm
+    return main + SHOULDER_AMPLITUDE * np.exp(-0.5 * ((np.asarray(wavelength_nm) - shoulder_nm) / width_nm) ** 2)
+
+
+@lru_cache(maxsize=None)
+def _shoulder_shift_nm(fluorophore: Fluorophore) -> float:
+    """How far the shoulder pulls the maximum to the red (undone so the peak is where published)."""
+    peak_nm = fluorophore.emission_wavelength_nm
+    fine_nm = np.arange(peak_nm - 20.0, peak_nm + 40.0, 0.01)
+    return float(fine_nm[np.argmax(_unshifted_emission(fluorophore, fine_nm, peak_nm))] - peak_nm)
+
+
+def emission_spectrum(fluorophore: Fluorophore, wavelength_nm) -> np.ndarray:
+    """Emission intensity (arbitrary units) with its maximum at the published emission peak."""
+    shifted_peak_nm = fluorophore.emission_wavelength_nm - _shoulder_shift_nm(fluorophore)
+    return _unshifted_emission(fluorophore, wavelength_nm, shifted_peak_nm)
+
+
+def _in_bands(wavelength_nm, bands_nm: tuple[tuple[float, float], ...]):
+    """True where the wavelength lies inside any (center, full width) band."""
+    wavelength_nm = np.asarray(wavelength_nm, dtype=float)
+    inside = np.zeros(wavelength_nm.shape, dtype=bool)
+    for center_nm, width_nm in bands_nm:
+        inside |= np.abs(wavelength_nm - center_nm) <= width_nm / 2.0
+    return inside
+
+
+@lru_cache(maxsize=None)
+def emission_fraction(fluorophore: Fluorophore, cube: FilterCube) -> float:
+    """Fraction of the dye's emitted photons passing the emission filter (incl. its transmission)."""
+    spectrum = emission_spectrum(fluorophore, _GRID_NM)
+    passed = spectrum * _in_bands(_GRID_NM, cube.emission_bands_nm)
+    return float(FILTER_PASSBAND_TRANSMISSION * passed.sum() / spectrum.sum())
+
+
+def usable_laser_lines_nm(cube: FilterCube, lasers_on_nm: tuple[float, ...]) -> tuple[float, ...]:
+    """Laser lines that are on and pass the cube's excitation filter."""
+    return tuple(nm for nm in lasers_on_nm if _in_bands(nm, cube.excitation_bands_nm))

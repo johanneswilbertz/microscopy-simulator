@@ -16,6 +16,7 @@ from functools import cached_property
 
 import numpy as np
 
+from microscope_sim.blobs import Blob
 from microscope_sim.sampling import cubic_weights
 
 
@@ -25,6 +26,7 @@ class Bead:
 
     position_um: tuple[float, float, float]  # (x, y, z)
     fluorophores: float
+    label: str = "EGFP"  # dye name (presets.FLUOROPHORES)
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class Ellipsoid:
     fluorophores_per_um3: float
     angle_deg: float = 0.0
     upper_half_only: bool = False
+    label: str = "EGFP"  # dye name (presets.FLUOROPHORES)
 
     @property
     def volume_um3(self) -> float:
@@ -75,26 +78,42 @@ class Ellipsoid:
 
 @dataclass(frozen=True)
 class Specimen:
-    """A fluorescent specimen built from beads and ellipsoids."""
+    """A fluorescent specimen built from beads, ellipsoids and irregular blobs (blobs.py)."""
 
     name: str
     beads: tuple[Bead, ...] = ()
     ellipsoids: tuple[Ellipsoid, ...] = ()
+    blobs: tuple[Blob, ...] = ()
 
     @cached_property
     def _hash(self) -> int:
-        return hash((self.name, self.beads, self.ellipsoids))
+        return hash((self.name, self.beads, self.ellipsoids, self.blobs))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
         return self._hash
 
     @property
+    def labels(self) -> tuple[str, ...]:
+        """Dyes present in the specimen, in a fixed order."""
+        objects = (*self.beads, *self.ellipsoids, *self.blobs)
+        return tuple(sorted({o.label for o in objects}))
+
+    def only(self, label: str) -> "Specimen":
+        """The part of the specimen stained with one dye (each dye is imaged with its own PSF)."""
+        return Specimen(
+            f"{self.name} [{label}]",
+            tuple(b for b in self.beads if b.label == label),
+            tuple(e for e in self.ellipsoids if e.label == label),
+            tuple(b for b in self.blobs if b.label == label),
+        )
+
+    @property
     def z_range_um(self) -> tuple[float, float]:
         """Lowest and highest Z reached by any part of the specimen."""
         lows = [b.position_um[2] for b in self.beads]
         highs = list(lows)
-        for e in self.ellipsoids:
+        for e in (*self.ellipsoids, *self.blobs):
             low_um, high_um = e.z_extent_um
             lows.append(low_um)
             highs.append(high_um)
@@ -108,113 +127,25 @@ class Specimen:
             self.name,
             tuple(replace(b, position_um=shift(b.position_um)) for b in self.beads),
             tuple(replace(e, center_um=shift(e.center_um)) for e in self.ellipsoids),
+            tuple(b.translated(dx_um, dy_um) for b in self.blobs),
         )
 
 
 # --- Specimen generators ---------------------------------------------------
 
 def bead_slide(
-    n_beads: int, field_um: float, seed: int, z_um: float = 0.0, fluorophores: float = 2000.0
+    n_beads: int, field_um: float, seed: int, z_um: float = 0.0, fluorophores: float = 2000.0,
+    labels: tuple[str, ...] = ("EGFP",),
 ) -> Specimen:
-    """Sub-resolution beads scattered on one plane: the standard PSF test sample."""
+    """Sub-resolution beads scattered on one plane: the standard PSF test sample.
+
+    With several labels, every bead carries all dyes (like multi-color
+    calibration beads), so all channels show the same points.
+    """
     rng = np.random.default_rng(seed)
     xy_um = rng.uniform(-field_um / 2, field_um / 2, size=(n_beads, 2))
-    beads = tuple(Bead((float(x), float(y), z_um), fluorophores) for x, y in xy_um)
+    beads = tuple(Bead((float(x), float(y), z_um), fluorophores, label) for x, y in xy_um for label in labels)
     return Specimen(name="Fluorescent bead slide", beads=beads)
-
-
-# Typical U2OS geometry on glass, from published values:
-# - spread area 1,070 +/- 410 um^2 (40 kPa gel) and 1,280 +/- 380 um^2 (glass)
-#   (bioRxiv 10.1101/2025.09.22.677759)
-# - suspended diameter 16-17 um, i.e. ~2,400 um^3 (BioNumbers 108908);
-#   ~4,000 um^3 is a rougher spherical estimate (BioNumbers 108088)
-# - nuclear projected area ~150 um^2 (U2OS YAP/TAZ reference value) and
-#   cultured-cell nuclear volume 283 um^3, range 66-500 (BioNumbers 100442)
-# Model: dome 48 x 32 um, 3.75 um high -> ~1,200 um^2, ~3,000 um^3;
-# nucleus 16 x 12 x 3 um -> ~150 um^2, ~300 um^3.
-U2OS_SEMI_AXES_UM = (24.0, 16.0, 3.75)  # dome: 48 x 32 um footprint, 3.75 um peak height
-NUCLEUS_FRACTION = (0.33, 0.375, 0.4)  # nucleus semi-axes relative to the cell
-
-
-def _make_cell(
-    rng: np.random.Generator,
-    center_xy_um: tuple[float, float],
-    semi_axes_um: tuple[float, float, float],
-    angle_deg: float,
-    n_vesicles: int,
-) -> tuple[list[Ellipsoid], list[Bead]]:
-    """One adherent cell spread on the coverslip (z = 0).
-
-    The cell body is a dome with a flat base (dim cytoplasm). The flattened
-    nucleus (bright) sits slightly off-center just above the glass, and
-    bright vesicles are scattered through the cytoplasm.
-    """
-    a, b, h = semi_axes_um
-    body = Ellipsoid((*center_xy_um, 0.0), semi_axes_um, 20.0, angle_deg, upper_half_only=True)
-    nucleus_semi = tuple(f * s for f, s in zip(NUCLEUS_FRACTION, semi_axes_um))
-    nucleus_x, nucleus_y = body.to_stage(*(rng.uniform(-0.1, 0.1, size=2) * (a, b)))
-    nucleus_z = 0.1 * h + nucleus_semi[2]  # bottom just above the coverslip
-    nucleus = Ellipsoid((float(nucleus_x), float(nucleus_y), nucleus_z), nucleus_semi, 200.0, angle_deg)
-    vesicles = []
-    while len(vesicles) < n_vesicles:
-        x_local, y_local = rng.uniform(-1, 1, size=2) * (a, b)
-        x, y = body.to_stage(x_local, y_local)
-        point = (float(x), float(y), float(rng.uniform(0.0, h)))
-        if _inside(body, point) and not _inside(nucleus, point):
-            vesicles.append(Bead(point, fluorophores=3000.0))
-    return [body, nucleus], vesicles
-
-
-def cultured_cell(seed: int, n_vesicles: int = 40) -> Specimen:
-    """A single U2OS-sized adherent cell centered on the stage."""
-    rng = np.random.default_rng(seed)
-    ellipsoids, vesicles = _make_cell(rng, (0.0, 0.0), U2OS_SEMI_AXES_UM, 0.0, n_vesicles)
-    return Specimen(name="Cultured cell", beads=tuple(vesicles), ellipsoids=tuple(ellipsoids))
-
-
-def cell_culture(
-    seed: int, field_um: float = 450.0, confluency: float = 0.5, vesicles_per_cell: int = 40
-) -> Specimen:
-    """U2OS-like adherent cells of varied size, shape and orientation covering
-    about `confluency` of a square coverslip region `field_um` wide, centered
-    on the stage. The default region is larger than the 10x field of view, so
-    every objective sees a fully populated field. Cells may overlap slightly.
-
-    Each cell's footprint axes vary by 0.7-1.3x (spread area varies by about
-    +/- 35 %, as measured for U2OS) and its height between 3 and 4.5 µm.
-    """
-    rng = np.random.default_rng(seed)
-    target_area_um2 = confluency * field_um**2
-    covered_um2, centers, radii = 0.0, [], []
-    ellipsoids, vesicles = [], []
-    a0, b0, _ = U2OS_SEMI_AXES_UM
-    for _ in range(100_000):
-        if covered_um2 >= target_area_um2:
-            break
-        semi_axes = (a0 * rng.uniform(0.7, 1.3), b0 * rng.uniform(0.7, 1.3), rng.uniform(3.0, 4.5))
-        radius = float(np.sqrt(semi_axes[0] * semi_axes[1]))
-        center = rng.uniform(-field_um / 2, field_um / 2, size=2)
-        if centers and np.min(np.hypot(*(np.array(centers) - center).T) - 0.8 * (np.array(radii) + radius)) < 0:
-            continue  # would overlap a neighbor too much
-        cell_ellipsoids, cell_vesicles = _make_cell(
-            rng, (float(center[0]), float(center[1])), semi_axes, rng.uniform(0, 180), vesicles_per_cell
-        )
-        ellipsoids += cell_ellipsoids
-        vesicles += cell_vesicles
-        centers.append(center)
-        radii.append(radius)
-        covered_um2 += np.pi * semi_axes[0] * semi_axes[1]
-    return Specimen(name="Cell culture", beads=tuple(vesicles), ellipsoids=tuple(ellipsoids))
-
-
-def _inside(ellipsoid: Ellipsoid, point_um: tuple[float, float, float]) -> bool:
-    """Whether a stage-coordinate point lies inside the (rotated) ellipsoid."""
-    dx, dy, dz = np.subtract(point_um, ellipsoid.center_um)
-    cos_t, sin_t = np.cos(np.radians(ellipsoid.angle_deg)), np.sin(np.radians(ellipsoid.angle_deg))
-    if ellipsoid.upper_half_only and dz < 0:
-        return False
-    local = (cos_t * dx + sin_t * dy, -sin_t * dx + cos_t * dy, dz)
-    return float(np.sum((np.array(local) / ellipsoid.semi_axes_um) ** 2)) <= 1.0
 
 
 # --- Rasterization ---------------------------------------------------------
@@ -263,6 +194,8 @@ def rasterize(
     for ellipsoid in specimen.ellipsoids:
         if _overlaps_grid(ellipsoid, grid):
             _deposit_ellipsoid(volume, ellipsoid, grid)
+    for blob in specimen.blobs:
+        _deposit_blob(volume, blob, grid)
     if include_beads:
         for bead in specimen.beads:
             _deposit_bead(volume, bead, grid)
@@ -319,17 +252,75 @@ def _deposit_ellipsoid(volume: np.ndarray, ellipsoid: Ellipsoid, grid: _Grid) ->
     z_low_um = np.full_like(half_length_um, cz) if ellipsoid.upper_half_only else cz - half_length_um
     z_high_um = cz + half_length_um
 
-    amount_per_um = ellipsoid.fluorophores_per_um3 * grid.pixel_um**2
-    target = volume[:, y_px[0]:y_px[-1] + 1, x_px[0]:x_px[-1] + 1]
-    inside = half_length_um > 0  # pixels the ellipsoid covers at all
+    amount_per_um = np.full_like(half_length_um, ellipsoid.fluorophores_per_um3 * grid.pixel_um**2)
+    _deposit_columns(volume[:, y_px[0]:y_px[-1] + 1, x_px[0]:x_px[-1] + 1], z_low_um, z_high_um, amount_per_um, grid)
+
+
+def _deposit_columns(target, z_low_um, z_high_um, amount_per_um, grid: _Grid) -> None:
+    """Add material spread uniformly along each pixel's column [z_low, z_high].
+
+    Each plane j receives amount per um x the length of the column inside its
+    slab [z_j - dz/2, z_j + dz/2], so the Z integral is exact.
+    """
+    inside = z_high_um > z_low_um  # pixels the object covers at all
     if not inside.any():
         return
     j_first = max(0, int(np.floor((z_low_um[inside].min() - grid.z0_um) / grid.dz_um + 0.5)))
     j_last = min(grid.n_z - 1, int(np.floor((z_high_um[inside].max() - grid.z0_um) / grid.dz_um + 0.5)))
-    for j in range(j_first, j_last + 1):  # only the slabs the ellipsoid reaches
+    top_um = np.where(inside, z_high_um, -np.inf)
+    row_top_um, col_top_um = top_um.max(axis=1), top_um.max(axis=0)
+    for j in range(j_first, j_last + 1):  # only the slabs the object reaches
         slab_low_um = grid.z0_um + (j - 0.5) * grid.dz_um
-        overlap_um = np.minimum(z_high_um, slab_low_um + grid.dz_um) - np.maximum(z_low_um, slab_low_um)
-        target[j] += amount_per_um * np.clip(overlap_um, 0.0, None)
+        rows, cols = np.flatnonzero(row_top_um > slab_low_um), np.flatnonzero(col_top_um > slab_low_um)
+        if rows.size == 0 or cols.size == 0:
+            break  # no column reaches this slab, so none reaches higher ones either
+        box = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))  # tall part only
+        overlap_um = np.minimum(z_high_um[box], slab_low_um + grid.dz_um) - np.maximum(z_low_um[box], slab_low_um)
+        target[j][box] += amount_per_um[box] * np.clip(overlap_um, 0.0, None)
+
+
+def _deposit_blob(volume: np.ndarray, blob: Blob, grid: _Grid) -> None:
+    """Irregular textured compartment: outline, height and density at pixel centers (blobs.py)."""
+    center, radius_um = grid.size_px // 2, blob.max_radius_um
+    cx, cy = blob.center_um
+
+    def pixel_range(c_um):
+        first = max(0, int(np.floor((c_um - radius_um) / grid.pixel_um)) + center)
+        return np.arange(first, min(grid.size_px, int(np.ceil((c_um + radius_um) / grid.pixel_um)) + center + 1))
+    x_px, y_px = pixel_range(cx), pixel_range(cy)
+    if x_px.size == 0 or y_px.size == 0:
+        return
+    x_um, y_um = (x_px - center) * grid.pixel_um - cx, (y_px - center) * grid.pixel_um - cy
+    dx, dy = np.meshgrid(x_um, y_um)
+    rho = blob.normalized_radius(dx, dy)
+    rows, cols = np.flatnonzero((rho < 1).any(axis=1)), np.flatnonzero((rho < 1).any(axis=0))
+    if rows.size == 0:
+        return
+    rows, cols = slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1)  # crop to the outline
+    x_px, y_px, x_um, y_um = x_px[cols], y_px[rows], x_um[cols], y_um[rows]
+    dx, dy, rho = dx[rows, cols], dy[rows, cols], rho[rows, cols]
+    z_low_um, z_high_um = blob.column_um(dx, dy, rho)
+    amount_per_um = blob.density(x_um, y_um, rho, grid.pixel_um) * grid.pixel_um**2
+    target = volume[:, y_px[0]:y_px[-1] + 1, x_px[0]:x_px[-1] + 1]
+    _deposit_columns(target, z_low_um, z_high_um, amount_per_um, grid)
+    if blob.excluded is not None and blob.excluded_factor != 1.0:
+        _remove_excluded(target, blob, dx, dy, z_low_um, z_high_um, amount_per_um, grid)
+
+
+def _remove_excluded(target, blob: Blob, dx_um, dy_um, z_low_um, z_high_um, amount_per_um, grid: _Grid) -> None:
+    """Take (1 - factor) of the stain back out where the column passes through the
+    excluded compartment (e.g. a cytoplasmic dye inside the nucleus)."""
+    inner = blob.excluded
+    ex, ey = inner.center_um
+    rho = inner.normalized_radius(dx_um - ex, dy_um - ey)
+    if not (rho < 1).any():
+        return
+    inner_low_um, inner_high_um = inner.column_um(dx_um - ex, dy_um - ey, rho)
+    inner_low_um = np.maximum(inner_low_um, z_low_um)  # only where the cell itself has stain
+    inner_high_um = np.minimum(inner_high_um, z_high_um)
+    inner_high_um = np.where(inner_high_um > inner_low_um, inner_high_um, inner_low_um)
+    _deposit_columns(target, inner_low_um, inner_high_um, -(1.0 - blob.excluded_factor) * amount_per_um, grid)
+    np.clip(target, 0.0, None, out=target)  # round-off only
 
 
 def bead_spectrum(

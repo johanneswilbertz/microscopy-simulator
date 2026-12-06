@@ -36,7 +36,7 @@ def test_more_light_gives_more_signal(microscope):
 
 
 def test_imager_is_cached_per_objective(microscope):
-    assert microscope.imager(_settings()) is microscope.imager(_settings(focus_um=3.0))
+    assert microscope.imager(_settings(), "EGFP") is microscope.imager(_settings(focus_um=3.0), "EGFP")
     assert microscope.specimen(CELLS) is microscope.specimen(CELLS)
 
 
@@ -86,7 +86,10 @@ def test_pending_preparation_explains_slow_steps():
     assert fresh.pending_preparation(_settings(objective_name="10x / 0.30 Dry", stage_xy_um=(50.0, 0.0))) == "stage"
     assert fresh.pending_preparation(_settings(objective_name="40x / 0.75 Dry")) == "objective"
     assert fresh.pending_preparation(_settings(specimen_name=BEADS)) == "specimen"
-    for reason in ("startup", "specimen", "objective", "stage"):
+    assert fresh.pending_preparation(_settings(
+        objective_name="10x / 0.30 Dry", filter_cube_name="DAPI (405 / 450-50)", lasers_on_nm=(405.0,),
+    )) == "color"
+    for reason in ("startup", "specimen", "objective", "color", "stage"):
         title, explanation = WAIT_MESSAGES[reason]
         assert title.format(objective="x", specimen="y") and explanation
 
