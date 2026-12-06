@@ -1,114 +1,124 @@
-# Widefield Light Microscopy Simulator
+# Widefield Fluorescence Microscopy Simulator
 
-An interactive, browser-based simulator of a modern widefield light microscope, built for teaching. Students open it from a web link and need to install nothing.
+A virtual fluorescence microscope that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, and see exactly what a real camera would record, including the blur, the noise and the mistakes.
 
-**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (the first start takes about half a minute while Python loads into the browser).
+**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads).
 
-> **Status:** early development. The features below are the planned scope; see the [Roadmap](#project-roadmap) for progress. The full specification is in [docs/SPEC.md](docs/SPEC.md).
-
----
-
-## Project Overview & Educational Goals
-
-Beginners often treat a microscope like a simple digital camera. This simulator produces physically grounded synthetic images of 3D specimens, so students can learn by experimenting, safely and without booking time on a real instrument. Every choice they make has a visible consequence in the image.
-
-The simulator aims to teach:
-
-- **Physical principles:** diffraction, the point spread function (PSF), numerical aperture, resolution, and why widefield images of thick samples contain out-of-focus haze.
-- **Practical settings:** focusing, choosing an objective and immersion medium, locating cells in transmitted light, selecting excitation lines and filters, and setting light power and exposure time.
-- **Optical trade-offs:** resolution vs. field of view, signal vs. photobleaching and phototoxicity, speed vs. signal-to-noise ratio, and sequential vs. simultaneous multi-channel imaging.
-
-**Built-in teaching aids:**
-
-- Every control has a hover info card explaining what it does physically, how it changes the image, and common beginner pitfalls.
-- Instructors can switch these hints off for practical assessments with a **"Didactic Hints: On / Off"** toggle.
-- **Guided challenges** set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
+> **Status:** in active development. Focus, objectives, immersion media, the camera and stage navigation work today; multi-channel imaging, photobleaching and $Z$-stacks are next. See the [Roadmap](#project-roadmap).
 
 ---
 
-## Simulated Microscope Parameters
+## Why This Simulator? (The Gap It Fills)
 
-### Focus ($Z$-position) & Out-of-Focus Blur
+Many students treat a microscope like a phone camera: point, click, done. In reality, every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture.
 
-- Coarse and fine focus controls (`z_position_um`) move the focal plane through the specimen.
-- A realistic widefield 3D PSF blurs light from above and below the focal plane into the image, so thick samples look hazy.
-  - The PSF uses scalar Debye diffraction theory, which stays accurate at high NA without the low-NA (paraxial) shortcut.
-  - It ignores polarization (it is not a vectorial model), so at NA 1.4 the focal spot comes out roughly 5–10% narrower than real.
-  - Light is conserved exactly at every focus position, and each camera pixel collects all the light falling on its area.
-- An optional **deconvolution / clearing** toggle compares raw and processed widefield data.
-- The depth of field scales with the objective's NA, the wavelength, and the immersion medium.
+Learning this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Existing free online resources help only partly:
 
-### Objectives, Magnification & Hardware Constraints
+- **Tutorial applets** usually explain one topic at a time (a filter cube, a single 2D image) with fixed, disconnected examples.
+- **Virtual slide viewers** let you browse scanned slides, mostly 2D brightfield or histology, but you can't change how the image was taken.
+- **Research software** for computing microscope optics is accurate but needs programming or command-line skills.
 
-| Objective | Immersion | Typical NA |
-|-----------|-----------|------------|
-| 10x       | Dry (air, $n = 1.00$)   | 0.30 |
-| 40x       | Dry (air, $n = 1.00$)   | 0.75 |
-| 63x       | Oil ($n \approx 1.518$) | 1.40 |
-| 100x      | Oil ($n \approx 1.518$) | 1.40–1.45 |
+**This simulator joins these pieces into one fluorescence sandbox:**
 
-Each objective is linked to:
+- **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
+- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, and a dim, smeared image when the immersion oil is missing. Coming next: $Z$-stacks, photobleaching and bleed-through between color channels.
+- **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
+- **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
-- **Numerical aperture (NA):** $\text{NA} = n \sin\theta$.
-- **Lateral resolution limit (Rayleigh criterion):** $d = 0.61\lambda / \text{NA}$.
-- **Light-gathering efficiency:** epifluorescence brightness scales as $\text{NA}^4$ (more precisely $\text{NA}^4 / M^2$ per image area).
-- **Field of view** that shrinks with magnification, with a live µm scale bar.
-- **Immersion media:** forgetting the oil on an oil objective produces severe spherical aberration, a dim image, and lost resolution.
-- **Parfocality & working distance:** focus is approximately kept when switching objectives, and the simulator warns you before a short-working-distance lens hits the coverslip.
+## What Students Learn
 
-### Illumination & Contrast Modes
+- **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
+- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, and setting light power and exposure time.
+- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, and (coming) one color at a time vs. all at once.
 
-- **Transmitted light:** brightfield, phase contrast, and DIC for finding transparent, unstained specimens before switching on fluorescence. A **condenser aperture** control shows the contrast-vs.-resolution trade-off.
-- **Fluorescence excitation:** laser/LED lines at **405, 488, 561, and 640 nm**, matched to fluorophore excitation and emission spectra and to filter sets.
-
-### Single & Multi-Channel Acquisition
-
-- Single-channel and multi-channel imaging with false-color overlays.
-- **Sequential** acquisition (one line at a time) compared with **simultaneous** acquisition (all lines at once).
-- Realistic **spectral bleed-through (crosstalk)** from overlapping emission filters or excessive excitation power.
-
-### Illumination Power, Exposure Time & Camera Physics
-
-- Independent controls for light source power (`laser_power_mw`) and camera exposure (`exposure_ms`).
-- **Noise & SNR:** Poisson photon shot noise and camera read noise make low-signal images look grainy.
-- **Photobleaching & phototoxicity:** fluorescence fades with cumulative light dose across exposures and $Z$-stacks, and live samples show stress phenotypes such as cell rounding and blebbing.
-- **Detector controls:** 1x1 vs. 2x2 binning, raw 16-bit intensities vs. display contrast stretching, and a **Hi/Lo saturation LUT** that marks clipped pixels in red.
-
-### $Z$-Stack Acquisition
-
-- Automated volumetric stepping over a user-defined $Z$-range and step size (`z_step_um`).
-- Cumulative photobleaching through the stack, with guidance on Nyquist sampling in $Z$.
-
-### Stage Navigation & Export
-
-- XY stage navigation with a low-magnification **slide mini-map**, so students don't get lost at high magnification.
-- A **Download Snapshot + Metadata (PNG/JSON)** button exports the image together with the exact microscope settings for lab assignments on an LMS (Canvas, Moodle).
+Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
 
 ---
 
-## Model Organisms & Stainings
+## Project Roadmap
 
-### Planned procedural 3D specimens
+- [x] Project setup: package structure, dependencies, pytest
+- [x] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
+- [x] Core 3D widefield PSF engine
+- [x] Image formation: first specimen, focal slices with out-of-focus blur
+- [x] Camera & detector physics: photon budget, shot/read noise, 16-bit, binning, Hi/Lo LUT
+- [x] First interactive Marimo UI with didactic tooltips and mouse-drag stage
+- [x] Browser deployment to GitHub Pages (WebAssembly)
+- [x] Immersion media: missing or wrong immersion, usable NA, spherical aberration
+- [ ] Parfocality, working distance, coarse & fine focus
+- [ ] Fluorescence channels, spectra, multi-channel & bleed-through
+- [ ] Photobleaching & phototoxicity
+- [ ] $Z$-stacks & deconvolution
+- [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
+- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), mitochondria and cytoskeleton for cultured cells
+- [ ] Slide mini-map
+- [ ] Snapshot + metadata export
+- [ ] Guided challenges
+- [ ] End-to-end browser tests
 
-- **Mammalian cultured cells:** flat adherent cells of varied size and orientation at about 50% confluency, so every field of view contains many cells. Each cell has a nucleus, cytoplasm, and vesicles; mitochondria and cytoskeleton are planned.
-- ***C. elegans*:** a thin, transparent whole organism with autofluorescent gut granules.
-- **Zebrafish embryos:** thick tissue with autofluorescent yolk, where out-of-focus blur dominates.
-- ***Arabidopsis*:** plant tissue (e.g. root tip or leaf) with cell walls and chlorophyll autofluorescence.
+---
 
-Animal and plant tissue specimens fully cover the field of view at every magnification, as they would on a real slide.
+## For Microscopy Specialists & Educators (Technical Details)
 
-### Planned labels
+This section describes the physical models, so you can judge what the images do and do not represent. The full specification is in [docs/SPEC.md](docs/SPEC.md).
 
-| Label | Target | Excitation line |
-|-------|--------|-----------------|
-| DAPI / Hoechst        | DNA (nuclei)  | 405 nm |
-| GFP / Alexa Fluor 488 | Proteins / antibodies | 488 nm |
+The guiding rule: model physics wherever the effect is **visible** to a student; simplify where a more exact model would change nothing a human can see. Every simplification is documented in the code.
+
+### Image formation & 3D widefield PSF *(implemented)*
+
+- The PSF uses **scalar Debye diffraction theory**, which stays accurate at high NA without the paraxial shortcut. It ignores polarization (not a vectorial model), so at NA 1.4 the focal spot comes out roughly 5–10 % narrower than real.
+- The widefield image at focus $z_f$ sums **every** specimen plane, each blurred by the PSF for its distance from focus:
+  $I(x,y;z_f) = \sum_j F_j(x,y) \ast h(x,y;\,z_j - z_f)$.
+  This is computed in Fourier space and produces the out-of-focus haze of thick samples.
+- Light is conserved exactly at every focus position, and each camera pixel integrates all the light falling on its area (no point sampling).
+- Planes are sampled at twice the axial Nyquist rate; focus positions in between are interpolated with cubic weights.
+
+### Objectives, NA & immersion media *(implemented)*
+
+| Objective | Immersion | NA | Working distance |
+|-----------|-----------|----|------------------|
+| 10x       | Air ($n = 1.00$)   | 0.30 | 16 mm   |
+| 40x       | Air ($n = 1.00$)   | 0.75 | 0.66 mm |
+| 63x       | Oil ($n = 1.518$)  | 1.40 | 0.14 mm |
+| 100x      | Oil ($n = 1.518$)  | 1.45 | 0.13 mm |
+
+- **Resolution** follows from the PSF itself; the readout uses the Rayleigh criterion $d = 0.61\,\lambda / \text{NA}$.
+- **Immersion mismatch:**
+  - **Which medium reaches the lens:** a drop of water or oil bridges gaps up to ~1 mm. A 10x lens stays in air whatever is on the coverslip; a 40x dry lens dips into a drop.
+  - **Total internal reflection** limits the usable aperture to $\text{NA}_\text{eff} = \min(\text{NA}, n_\text{medium})$, so an oil objective without oil collects less light and resolves less.
+  - **Spherical aberration** comes from the optical path difference through the gap, $t\,(\sqrt{n_\text{act}^2 - s^2} - \sqrt{n_\text{des}^2 - s^2})$, with $s = n\sin\theta$. The least-squares piston and defocus are removed, because the student can refocus. The result is ~10 waves rms for a 63x/1.40 oil lens in air, against < 0.07 waves for a diffraction-limited lens.
+
+### Photon budget & camera *(implemented)*
+
+- **Irradiance** = laser power / illuminated field area, so it rises with $M^2$ at higher magnification.
+- **Excitation** uses the fluorophore's absorption cross-section (from its extinction coefficient) and quantum yield. Preset: EGFP, 488 nm excitation, 507 nm emission.
+- **Collection** uses the exact solid-angle fraction $\eta = \tfrac{1}{2}\left(1 - \sqrt{1 - (\text{NA}/n)^2}\right)$ rather than the $\text{NA}^2$ approximation, times the emission-path transmission.
+- **Camera (sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning.
+- **Display:** auto-contrast (0.1–99.9 percentile) or raw 16-bit range, and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
+
+### Planned models
+
+- **Multi-channel imaging:** excitation lines at 405 / 488 / 561 / 640 nm, fluorophore spectra and filter sets, sequential vs. simultaneous acquisition, and spectral bleed-through computed from spectral overlap.
+- **Photobleaching & phototoxicity:** fluorescence fading with cumulative light dose across exposures and $Z$-stacks; stress phenotypes in live samples.
+- **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
+- **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
+- **Parfocality & working distance:** focus approximately kept between objectives, and a warning before a lens hits the coverslip.
+
+### Specimens & labels
+
+Specimens are procedural 3D volumes, reproducible from a seed:
+
+- **Available:** adherent cultured cells (U2OS-like, ~50 % confluent, with nuclei, cytoplasm and vesicles) and a slide of sub-resolution fluorescent beads.
+- **Planned:** mitochondria and cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
+
+| Planned label | Target | Excitation line |
+|---------------|--------|-----------------|
+| DAPI / Hoechst            | DNA (nuclei)          | 405 nm |
+| GFP / Alexa Fluor 488     | Proteins / antibodies | 488 nm |
 | mCherry / Alexa Fluor 568 | Proteins / antibodies | 561 nm |
 | MitoTracker (red / deep red variants) | Mitochondria | 561 / 640 nm |
 
----
-
-## Architecture & Tech Stack
+### Architecture
 
 The project is split into three layers. Lower layers never depend on higher ones:
 
@@ -120,42 +130,25 @@ The project is split into three layers. Lower layers never depend on higher ones
   Physics engine                  Educational text
   (src/microscope_sim/)           (src/microscope_sim/didactic_help.py)
   NumPy / SciPy, no UI imports    tooltip & hint copy as plain data
-  • presets.py
-  • optics, 3D PSF, image formation
-  • procedural 3D specimens
-  • detector, noise, photobleaching
-  • export (PNG + JSON metadata)
+  • presets.py (hardware, fluorophores, constants)
+  • psf.py, aberrations.py, imaging.py
+  • specimens.py
+  • photon_budget.py, camera.py, display.py
 ```
 
-- **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo`, and `anywidget` (mouse interaction), all of which run in the browser through Pyodide/WebAssembly.
-- **Zero-install deployment:** the Marimo app is exported as static HTML/WebAssembly and hosted on GitHub Pages, so no server is involved and the whole class can use it at once.
-- **Performance:** a `512 × 512` XY grid. The 3D specimen is computed once when the sample changes. Focal slices, blur, and noise are computed on each slider move, with a target of < 100 ms.
-- **Code conventions:** physical units in variable names (`wavelength_nm`, `z_um`), typed dataclasses for hardware and settings, and seeded random number generators so results are reproducible.
-- **Verification:**
-  - **pytest** unit tests check physical invariants, such as resolution scaling, intensity linearity, shot-noise statistics, and photobleaching decay.
-  - **Playwright** end-to-end tests exercise the web UI in a real browser.
+- **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo` and `anywidget` (mouse interaction). All run in the browser through Pyodide/WebAssembly.
+- **Zero-install deployment:** the Marimo app is exported as static HTML/WebAssembly and hosted on GitHub Pages. No server is involved, so a whole class can use it at once.
+- **Performance:** a `512 × 512` image grid. Slow work (specimen rendering, optical transfer functions) runs once per specimen, objective and stage position, and is cached. Focus, light power and exposure changes only redo the fast steps, taking ~0.1–0.3 s in the browser.
+- **Readable code:** physical units in variable names (`wavelength_nm`, `z_um`), typed dataclasses for hardware and settings, and seeded random number generators so results are reproducible. Educators can edit all explanation text in one file ([didactic_help.py](src/microscope_sim/didactic_help.py)) without touching code.
+- **Verification:** `pytest` tests check physical invariants:
+  - resolution scaling with NA and wavelength;
+  - energy conservation through focus;
+  - intensity linearity;
+  - shot-noise statistics and saturation;
+  - $M^2$ irradiance scaling;
+  - aberration magnitudes.
 
----
-
-## Project Roadmap
-
-- [x] Project setup: package structure, dependencies, pytest
-- [x] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
-- [x] Core 3D widefield PSF engine
-- [x] Image formation: first specimen, focal slices with out-of-focus blur
-- [x] Camera & detector physics: photon budget, shot/read noise, 16-bit, binning, Hi/Lo LUT
-- [x] First interactive Marimo UI with didactic tooltips
-- [x] Browser deployment to GitHub Pages (WebAssembly)
-- [ ] Immersion media, aberrations, parfocality & working distance
-- [ ] Fluorescence channels, spectra, multi-channel & bleed-through
-- [ ] Photobleaching & phototoxicity
-- [ ] $Z$-stacks & deconvolution
-- [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
-- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), mitochondria and cytoskeleton for cultured cells
-- [ ] Stage navigation & slide mini-map
-- [ ] Snapshot + metadata export
-- [ ] Guided challenges
-- [ ] End-to-end browser tests (Playwright)
+  A further test fails if any UI control lacks a help entry. Every pull request runs the tests and the browser build on GitHub Actions.
 
 ---
 
