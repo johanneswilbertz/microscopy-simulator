@@ -50,14 +50,15 @@ HELP: dict[str, HelpEntry] = {
         "gets oil on its front lens and blurs the image - clean it (choose 'None'). Never use "
         "water under an oil lens.",
     ),
-    "focus_um": HelpEntry(
-        label="Focus (µm)",
-        physics="Moves the focal plane through the sample; 0 µm is the coverslip surface. A widefield "
-        "microscope collects light from all planes at once, not only the focal plane.",
-        image="Structures in the focal plane are sharp; everything above and below adds blurred haze. "
-        "High-NA objectives have a much thinner in-focus layer than low-NA ones.",
-        trade_offs="Beginners often stop at the first 'sharp-ish' view. Focus through the whole cell: "
-        "vesicles at different heights become sharp at different focus positions.",
+    "focus_drive": HelpEntry(
+        label="Focus",
+        physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
+        "(drag up/down, scroll, or arrow keys). Turning up brings the lens closer to the sample.",
+        image="The focal plane is sharp; planes above and below add blurred haze. Far from focus "
+        "there is only a faint, even glow - the light is spread out, not gone.",
+        trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
+        "fine focus after switching objectives. With a short working distance (63x: 0.14 mm) the "
+        "coarse knob can hit the coverslip - watch the 'Lens-coverslip gap' readout.",
     ),
     "laser_power_mw": HelpEntry(
         label="Excitation power (mW)",
@@ -150,6 +151,13 @@ WAIT_MESSAGES: dict[str, tuple[str, str]] = {
 
 # Warnings shown above the image when the immersion medium is wrong. Keys match
 # aberrations.immersion_status(); "{na_eff}" and "{rms_waves}" are filled in.
+# Shown whatever the hints setting: on a real microscope you would feel and hear it.
+FOCUS_WARNINGS: dict[str, str] = {
+    "lens_touching": "Crunch! The objective is pressing against the coverslip and cannot move further "
+    "({objective}, working distance {working_distance_mm:.2f} mm). On a real microscope this cracks "
+    "the coverslip or scratches the front lens. Turn the coarse focus back down.",
+}
+
 IMMERSION_WARNINGS: dict[str, str] = {
     "missing": "No immersion oil under this oil objective! Light steeper than the critical angle "
     "is lost (usable NA {na_eff:.2f}) and the rest suffers {rms_waves:.0f} waves of spherical "
