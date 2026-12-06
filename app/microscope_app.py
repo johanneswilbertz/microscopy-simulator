@@ -301,6 +301,13 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
             options={"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"},
             value="None (air)", label=HELP["immersion"].label,
         ),
+        "filter_cube": mo.ui.dropdown(
+            options=list(presets.FILTER_CUBES), value="GFP (488 / 525-50)", label=HELP["filter_cube"].label,
+        ),
+        "laser_lines": mo.ui.multiselect(
+            options={f"{nm:.0f} nm": nm for nm in presets.LASER_LINES_NM}, value=["488 nm"],
+            label=HELP["laser_lines"].label,
+        ),
         "laser_power_mw": mo.ui.slider(
             steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
             label=HELP["laser_power_mw"].label,
@@ -344,6 +351,8 @@ def _(AcquisitionSettings, controls, focus_drive, stage_view):
         binning=int(controls["binning"].value),
         stage_xy_um=tuple(float(v) for v in stage_view.widget.stage_um),
         immersion_name=controls["immersion"].value,
+        filter_cube_name=controls["filter_cube"].value,
+        lasers_on_nm=tuple(sorted(float(nm) for nm in controls["laser_lines"].value)),
     )
     return (settings,)
 
@@ -399,6 +408,10 @@ def _(
     _pixel_nm = pixel_size_at_sample_nm(_camera.pixel_size_um, _objective.magnification)
     _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, _camera.pixel_size_um, _objective.magnification)
     _x_um, _y_um = snap_stage_um(settings.stage_xy_um, _pixel_nm / 1000.0)
+
+    def _photon_text(n):
+        return "0" if n == 0 else ("<0.01" if n < 0.01 else f"{n:.3g}")
+
     readout = mo.md(
         f"""
 | Measurement | Value |
@@ -407,8 +420,8 @@ def _(
 | Saturated pixels | **{_saturated_percent:.2f} %** |
 | Camera offset (no light) | {_camera.offset_adu} ADU |
 | Display black / white | {black_adu:,.0f} / {white_adu:,.0f} ADU |
-| Irradiance at sample | {microscope.irradiance_w_per_cm2(settings):.2g} W/cm² |
-| Photons per fluorophore | {microscope.photons_per_fluorophore(settings):.3g} per exposure |
+| Irradiance per laser line | {microscope.irradiance_w_per_cm2(settings):.2g} W/cm² |
+| Photons per molecule | {" · ".join(f"{dye} {_photon_text(n)}" for dye, n in microscope.dye_photons(settings).items())} |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |

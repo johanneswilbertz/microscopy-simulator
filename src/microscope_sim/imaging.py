@@ -69,7 +69,12 @@ from microscope_sim.sampling import cubic_weights
 from microscope_sim.specimens import Specimen, add_bead_spectra, rasterize
 
 _CUBIC_MARGIN = 2  # extra lattice planes on each side for 4-point cubic weights
-MAX_UNDERSAMPLING = 1.2  # camera pixel may exceed strict Nyquist by this factor
+# The camera pixel may exceed strict Nyquist (lambda / 4 NA) by this factor
+# before sub-pixels are used. 1.3 keeps DAPI at 63x (103 nm pixels vs 82 nm
+# Nyquist) on the camera grid (4x less work): only the top ~20 % of spatial
+# frequencies alias, where the OTF passes < 5 % contrast - invisible, and a
+# real camera with these pixels aliases them the same way.
+MAX_UNDERSAMPLING = 1.3
 EXACT_BEAD_LIMIT = 300  # up to this many beads on the grid are placed exactly
 
 
@@ -288,7 +293,8 @@ class ImagerCache:
     new stage position only re-renders the specimen (the slow OTFs are reused).
 
     The least recently used imager is dropped when the total memory exceeds
-    `memory_budget_mb`; the imager currently in use is always kept.
+    `memory_budget_mb`; the `keep_recent` most recently used imagers (all
+    those needed for the current frame, e.g. one per dye) are always kept.
     """
 
     def __init__(self, memory_budget_mb: float = 800.0) -> None:
@@ -301,6 +307,7 @@ class ImagerCache:
         specimen: Specimen,
         focus_range_um: tuple[float, float] | None = None,
         stage_xy_um: tuple[float, float] = (0.0, 0.0),
+        keep_recent: int = 1,
     ) -> WidefieldImager:
         """Return the cached imager for these settings, creating it if needed."""
         key = (setup, specimen, focus_range_um, stage_xy_um)
@@ -310,7 +317,7 @@ class ImagerCache:
             donor = next((im for k, im in self._imagers.items() if k[:3] == key[:3]), None)
             otfs = donor.otfs if donor is not None else None
             self._imagers[key] = WidefieldImager(setup, specimen, focus_range_um, stage_xy_um, otfs)
-        self.enforce_budget()
+        self.enforce_budget(keep_recent)
         return self._imagers[key]
 
     def setups(self) -> list[ImagingSetup]:
@@ -332,9 +339,9 @@ class ImagerCache:
         unique_otfs = {id(im.otfs): im.otfs.nbytes for im in imagers}
         return (sum(im.own_memory_mb * 1e6 for im in imagers) + sum(unique_otfs.values())) / 1e6
 
-    def enforce_budget(self) -> None:
+    def enforce_budget(self, keep_recent: int = 1) -> None:
         """Drop least recently used imagers until within the memory budget."""
-        while len(self._imagers) > 1 and self.memory_mb > self.memory_budget_mb:
+        while len(self._imagers) > max(1, keep_recent) and self.memory_mb > self.memory_budget_mb:
             self._imagers.popitem(last=False)
 
     def __len__(self) -> int:

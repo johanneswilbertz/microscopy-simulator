@@ -142,21 +142,85 @@ SCMOS_CAMERA = Camera(
 
 @dataclass(frozen=True)
 class Fluorophore:
-    """Photophysics of one fluorescent dye or protein (peak values)."""
+    """Photophysics of one fluorescent dye or protein.
+
+    Spectra (spectra.py) are smooth skewed peaks: absorption falls off slowly
+    toward the blue and steeply toward the red; emission the other way round,
+    with a vibronic shoulder that gives the long red tail responsible for
+    much of the bleed-through. Widths are Gaussian sigmas on each side.
+    """
 
     name: str
-    excitation_wavelength_nm: float
-    emission_wavelength_nm: float
+    excitation_wavelength_nm: float  # absorption peak
+    emission_wavelength_nm: float  # emission peak
     extinction_coefficient_per_m_cm: float  # molar absorption at the excitation peak
     quantum_yield: float  # emitted photons per absorbed photon
+    excitation_sigma_blue_nm: float = 40.0
+    excitation_sigma_red_nm: float = 14.0
+    emission_sigma_blue_nm: float = 10.0
+    emission_sigma_red_nm: float = 30.0
 
 
-EGFP = Fluorophore("EGFP", 488.0, 507.0, extinction_coefficient_per_m_cm=56_000.0, quantum_yield=0.60)
+# Widths chosen to reproduce typical published spectra where it matters for
+# the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm,
+# EGFP ~0.1 at 405 nm, mCherry ~0.1 at 488 nm) and the emission tails.
+DAPI = Fluorophore(
+    "DAPI", 358.0, 461.0, extinction_coefficient_per_m_cm=27_000.0, quantum_yield=0.62,
+    excitation_sigma_blue_nm=25.0, excitation_sigma_red_nm=30.0,
+    emission_sigma_blue_nm=22.0, emission_sigma_red_nm=45.0,
+)
+EGFP = Fluorophore(
+    "EGFP", 488.0, 507.0, extinction_coefficient_per_m_cm=56_000.0, quantum_yield=0.60,
+    excitation_sigma_blue_nm=40.0, excitation_sigma_red_nm=14.0,
+    emission_sigma_blue_nm=10.0, emission_sigma_red_nm=30.0,
+)
+MCHERRY = Fluorophore(
+    "mCherry", 587.0, 610.0, extinction_coefficient_per_m_cm=72_000.0, quantum_yield=0.22,
+    excitation_sigma_blue_nm=45.0, excitation_sigma_red_nm=15.0,
+    emission_sigma_blue_nm=15.0, emission_sigma_red_nm=30.0,
+)
 
-FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (EGFP,)}
+FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, EGFP, MCHERRY)}
 
-# Fraction of collected emission that reaches the camera (dichroic, emission
-# filter, tube lens, glass surfaces). Typical widefield values are 0.4 - 0.6.
+
+@dataclass(frozen=True)
+class FilterCube:
+    """Excitation filter + dichroic + emission filter, as one turret position.
+
+    Bands are (center_nm, full_width_nm) with ideal edges: a laser line is
+    used only if it falls inside an excitation band; emitted light passes
+    only inside an emission band (blocking outside is complete).
+    """
+
+    name: str
+    excitation_bands_nm: tuple[tuple[float, float], ...]
+    emission_bands_nm: tuple[tuple[float, float], ...]
+
+
+FILTER_CUBES: dict[str, FilterCube] = {
+    cube.name: cube
+    for cube in (
+        FilterCube("DAPI (405 / 450-50)", ((405.0, 10.0),), ((450.0, 50.0),)),
+        FilterCube("GFP (488 / 525-50)", ((488.0, 10.0),), ((525.0, 50.0),)),
+        FilterCube("mCherry (561 / 610-60)", ((561.0, 14.0),), ((610.0, 60.0),)),
+        FilterCube("Cy5 (640 / 690-50)", ((640.0, 14.0),), ((690.0, 50.0),)),
+        # Multi-band cube: all four lines at once, four narrow emission windows.
+        FilterCube(
+            "Quad band (405/488/561/640)",
+            ((405.0, 10.0), (488.0, 10.0), (561.0, 14.0), (640.0, 14.0)),
+            ((440.0, 40.0), (521.0, 21.0), (607.0, 34.0), (700.0, 45.0)),
+        ),
+    )
+}
+
+# Laser lines of the light source (each can be switched on or off).
+LASER_LINES_NM: tuple[float, ...] = (405.0, 488.0, 561.0, 640.0)
+
+# Transmission of a filter inside its pass band (hard-coated interference filters).
+FILTER_PASSBAND_TRANSMISSION: float = 0.93
+# Emission path without the emission filter band (dichroic, tube lens, glass).
+OPTICS_TRANSMISSION: float = 0.8
+
 EMISSION_PATH_TRANSMISSION: float = 0.5
 
 PLANCK_CONSTANT_J_S: float = 6.626e-34

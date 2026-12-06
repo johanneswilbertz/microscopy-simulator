@@ -21,8 +21,9 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Chooses the sample on the stage. Cultured cells are 3-5 µm thick domes with a "
-        "nucleus and bright vesicles; the bead slide carries tiny fluorescent beads on the coverslip.",
+        physics="Chooses the sample on the stage. Cultured cells are 3-5 µm thick domes stained in three "
+        "colors: DAPI (nucleus, blue), EGFP (vesicles, green), mCherry (cytoplasm, red). Each bead on "
+        "the bead slide carries all three dyes.",
         image="Beads are smaller than the resolution limit, so each one shows the microscope's "
         "point spread function (PSF). Cells show how thick samples produce out-of-focus haze.",
         trade_offs="Use beads to judge resolution and focus; use cells to see why widefield images "
@@ -60,10 +61,28 @@ HELP: dict[str, HelpEntry] = {
         "fine focus after switching objectives. With a short working distance (63x: 0.14 mm) the "
         "coarse knob can hit the coverslip - watch the 'Lens-coverslip gap' readout.",
     ),
+    "filter_cube": HelpEntry(
+        label="Filter cube",
+        physics="Excitation filter, dichroic mirror and emission filter in one block. It decides which "
+        "laser lines reach the sample and which colors of emitted light reach the camera.",
+        image="Each cube shows the dye whose emission falls in its band. A dye whose emission tail "
+        "reaches into another band also shows up there, dimmer: bleed-through.",
+        trade_offs="Match cube and laser: a laser outside the cube's excitation band is blocked, giving "
+        "a dark image. The quad-band cube passes all lines at once - fast, but more bleed-through.",
+    ),
+    "laser_lines": HelpEntry(
+        label="Laser lines",
+        physics="Switches the 405, 488, 561 and 640 nm lasers on or off. A dye absorbs strongly near "
+        "its excitation peak and weakly further away (e.g. 488 nm still excites mCherry a little).",
+        image="Only lines that pass the filter cube light up the sample. Extra lines add signal from "
+        "other dyes (cross-excitation) to the same image.",
+        trade_offs="Switch on only the line you need: every extra line adds bleed-through and light "
+        "dose (bleaching) without improving the image of your dye.",
+    ),
     "laser_power_mw": HelpEntry(
         label="Excitation power (mW)",
-        physics="Light power reaching the sample, spread over the field of view. Each fluorophore "
-        "emits in proportion to the irradiance (power per area).",
+        physics="Light power of each laser line that is on, spread over the field of view. Each "
+        "fluorophore emits in proportion to the irradiance (power per area).",
         image="More power gives a brighter image and relatively less noise, until pixels saturate.",
         trade_offs="Signal grows with power x exposure, but so does the light dose: photobleaching and "
         "phototoxicity. Use the lowest power that gives enough signal-to-noise.",
@@ -141,6 +160,11 @@ WAIT_MESSAGES: dict[str, tuple[str, str]] = {
         "Changing the immersion medium...",
         "Recomputing how light passes from the coverslip through the new medium into the lens. "
         "This takes 10-20 s the first time.",
+    ),
+    "color": (
+        "Preparing a new color...",
+        "Light of another wavelength forms a different point spread function (resolution ~ λ/NA), "
+        "so the optics are computed once per dye and objective. This takes 10-20 s the first time.",
     ),
     "stage": (
         "Moving the stage...",

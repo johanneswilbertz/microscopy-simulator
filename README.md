@@ -4,7 +4,7 @@ A virtual fluorescence microscope that runs in your web browser. Choose an objec
 
 **Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads).
 
-> **Status:** in active development. Focus, objectives, immersion media, the camera and stage navigation work today; multi-channel imaging, photobleaching and $Z$-stacks are next. See the [Roadmap](#project-roadmap).
+> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, the camera and stage navigation work today; multi-channel overlays, photobleaching and $Z$-stacks are next. See the [Roadmap](#project-roadmap).
 
 ---
 
@@ -21,7 +21,7 @@ Learning this on a real microscope takes booked instrument time, expensive sampl
 **This simulator joins these pieces into one fluorescence sandbox:**
 
 - **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
-- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, and a dim, smeared image when the immersion oil is missing. Coming next: $Z$-stacks, photobleaching and bleed-through between color channels.
+- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through). Coming next: color overlays, $Z$-stacks and photobleaching.
 - **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
 - **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
@@ -46,7 +46,8 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Browser deployment to GitHub Pages (WebAssembly)
 - [x] Immersion media: missing or wrong immersion, usable NA, spherical aberration
 - [x] Parfocality, working distance, coarse & fine focus
-- [ ] Fluorescence channels, spectra, multi-channel & bleed-through
+- [x] Fluorescence spectra, laser lines, filter cubes & bleed-through (live view)
+- [ ] Channel presets, false-color overlay, sequential vs. simultaneous excitation
 - [ ] Photobleaching & phototoxicity
 - [ ] $Z$-stacks & deconvolution
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
@@ -95,17 +96,24 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 - **Working distance:** the lens–coverslip gap is $\text{WD} - z$. At gap 0 the objective stops and a warning appears. The 63x lens (0.14 mm) can hit the coverslip; the 10x lens (16 mm) cannot.
 - **Far defocus:** beyond the detailed range (−3 to +8 µm), the edge image is blurred by the geometric defocus disk, radius $|\Delta z|\,\text{NA}/\sqrt{n^2-\text{NA}^2}$. Light is conserved, and the image fades to an even glow.
 
+### Dyes, spectra, laser lines & filter cubes *(implemented)*
+
+- **Dyes:** DAPI (358/461 nm), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
+- **Spectra:** smooth approximations, namely a two-sided Gaussian plus a red vibronic shoulder for emission. They are tuned to the values that matter for the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm, EGFP ~0.1 at 405 nm, mCherry ~0.09 at 488 nm) and the emission tails.
+- **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off, one shared power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
+- **Image formation per dye:** each dye is imaged with its own emission-wavelength PSF. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
+
 ### Photon budget & camera *(implemented)*
 
 - **Irradiance** = laser power / illuminated field area, so it rises with $M^2$ at higher magnification.
-- **Excitation** uses the fluorophore's absorption cross-section (from its extinction coefficient) and quantum yield. Preset: EGFP, 488 nm excitation, 507 nm emission.
+- **Excitation** uses each dye's absorption cross-section (from its extinction coefficient) at the laser wavelength, and its quantum yield.
 - **Collection** uses the exact solid-angle fraction $\eta = \tfrac{1}{2}\left(1 - \sqrt{1 - (\text{NA}/n)^2}\right)$ rather than the $\text{NA}^2$ approximation, times the emission-path transmission.
 - **Camera (sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning.
 - **Display:** auto-contrast (0.1–99.9 percentile) or raw 16-bit range, and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
 
 ### Planned models
 
-- **Multi-channel imaging:** excitation lines at 405 / 488 / 561 / 640 nm, fluorophore spectra and filter sets, sequential vs. simultaneous acquisition, and spectral bleed-through computed from spectral overlap.
+- **Multi-channel acquisition:** channel presets (cube, laser, power, exposure per channel) and a false-color overlay. **Sequential** acquisition uses one laser and its own cube per channel; **simultaneous excitation** keeps all lasers on behind a quad-band dichroic and switches only the emission filter per channel. It is faster but has more bleed-through. Both record the channels one after another on the single camera.
 - **Photobleaching & phototoxicity:** fluorescence fading with cumulative light dose across exposures and $Z$-stacks; stress phenotypes in live samples.
 - **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
 - **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
@@ -114,7 +122,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 
 Specimens are procedural 3D volumes, reproducible from a seed:
 
-- **Available:** adherent cultured cells (U2OS-like, ~50 % confluent, with nuclei, cytoplasm and vesicles) and a slide of sub-resolution fluorescent beads.
+- **Available:** adherent cultured cells (U2OS-like, ~50 % confluent) with DAPI-stained nuclei, EGFP-labeled vesicles and cytosolic mCherry; a slide of sub-resolution multi-color beads (each bead carries all three dyes).
 - **Planned:** mitochondria and cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
 
 | Planned label | Target | Excitation line |

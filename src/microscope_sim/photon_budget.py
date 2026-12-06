@@ -52,9 +52,10 @@ import math
 
 from .aberrations import effective_numerical_aperture
 from .presets import (
-    AVOGADRO_PER_MOL, EMISSION_PATH_TRANSMISSION, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
-    Fluorophore, ImmersionMedium, Objective,
+    AVOGADRO_PER_MOL, EMISSION_PATH_TRANSMISSION, OPTICS_TRANSMISSION, PLANCK_CONSTANT_J_S,
+    SPEED_OF_LIGHT_M_S, FilterCube, Fluorophore, ImmersionMedium, Objective,
 )
+from .spectra import emission_fraction, relative_excitation, usable_laser_lines_nm
 
 UM2_PER_CM2 = 1.0e8
 W_PER_MW = 1.0e-3
@@ -85,10 +86,20 @@ def absorption_cross_section_cm2(extinction_coefficient_per_m_cm: float) -> floa
     return 1000.0 * math.log(10.0) * extinction_coefficient_per_m_cm / AVOGADRO_PER_MOL
 
 
-def excitation_rate_per_s(irradiance_mw_per_um2: float, fluorophore: Fluorophore) -> float:
-    """Absorbed photons per second for one fluorophore: k = sigma E / (h c / lambda)."""
-    photon_energy_j = PLANCK_CONSTANT_J_S * SPEED_OF_LIGHT_M_S / (fluorophore.excitation_wavelength_nm * 1e-9)
-    sigma_cm2 = absorption_cross_section_cm2(fluorophore.extinction_coefficient_per_m_cm)
+def excitation_rate_per_s(
+    irradiance_mw_per_um2: float,
+    fluorophore: Fluorophore,
+    laser_wavelength_nm: float | None = None,
+    relative_absorption: float = 1.0,
+) -> float:
+    """Absorbed photons per second for one fluorophore: k = a sigma_peak E / (h c / lambda_laser).
+
+    Defaults: excitation at the dye's absorption peak (a = 1). Off-peak
+    lasers pass the dye's relative absorption a (spectra.relative_excitation).
+    """
+    laser_nm = laser_wavelength_nm or fluorophore.excitation_wavelength_nm
+    photon_energy_j = PLANCK_CONSTANT_J_S * SPEED_OF_LIGHT_M_S / (laser_nm * 1e-9)
+    sigma_cm2 = relative_absorption * absorption_cross_section_cm2(fluorophore.extinction_coefficient_per_m_cm)
     return sigma_cm2 * irradiance_w_per_cm2(irradiance_mw_per_um2) / photon_energy_j
 
 
@@ -118,6 +129,36 @@ def photons_per_fluorophore(
     na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)
     eta = collection_efficiency(na_eff, objective.immersion.refractive_index)
     return k_exc * fluorophore.quantum_yield * eta * EMISSION_PATH_TRANSMISSION * exposure_ms * 1.0e-3
+
+
+def photons_per_molecule(
+    fluorophore: Fluorophore,
+    objective: Objective,
+    cube: FilterCube,
+    lasers_on_nm: tuple[float, ...],
+    laser_power_mw: float,
+    exposure_ms: float,
+    camera_pixel_size_um: float,
+    image_size_px: int,
+    lens_medium: ImmersionMedium | None = None,
+) -> float:
+    """Mean photons from one molecule of this dye reaching the camera through a filter cube.
+
+    N = sum over usable lines [k_exc(lambda_line, a(lambda_line))] * QY * eta * T_optics * F_em * t
+    Every laser line that is on and passes the cube's excitation filter
+    delivers `laser_power_mw`; a(lambda) and F_em come from spectra.py.
+    Zero if no line passes or the dye emits nothing in the emission band.
+    """
+    area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
+    irradiance = irradiance_mw_per_um2(laser_power_mw, area_um2)
+    k_exc = sum(
+        excitation_rate_per_s(irradiance, fluorophore, nm, relative_excitation(fluorophore, nm))
+        for nm in usable_laser_lines_nm(cube, lasers_on_nm)
+    )
+    na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)
+    eta = collection_efficiency(na_eff, objective.immersion.refractive_index)
+    transmission = OPTICS_TRANSMISSION * emission_fraction(fluorophore, cube)
+    return k_exc * fluorophore.quantum_yield * eta * transmission * exposure_ms * 1.0e-3
 
 
 def photons_per_pixel_uniform_layer(

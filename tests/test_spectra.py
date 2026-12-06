@@ -1,0 +1,114 @@
+"""Spectra, filter cubes and multi-dye imaging: excitation, emission and bleed-through."""
+
+import numpy as np
+import pytest
+
+from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope
+from microscope_sim.photon_budget import photons_per_molecule
+from microscope_sim.presets import (
+    DAPI, EGFP, FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FLUOROPHORES, LASER_LINES_NM, MCHERRY, OBJECTIVES,
+)
+from microscope_sim.spectra import (
+    emission_fraction, emission_spectrum, relative_excitation, usable_laser_lines_nm,
+)
+
+CELLS, BEADS = list(SPECIMEN_FACTORIES)
+DAPI_CUBE, GFP_CUBE, RED_CUBE, CY5_CUBE, QUAD_CUBE = (FILTER_CUBES[name] for name in FILTER_CUBES)
+OBJ_40X = OBJECTIVES["40x / 0.75 Dry"]
+
+
+@pytest.mark.parametrize("dye", list(FLUOROPHORES.values()), ids=list(FLUOROPHORES))
+def test_spectra_peak_at_the_published_maxima(dye):
+    assert relative_excitation(dye, dye.excitation_wavelength_nm) == pytest.approx(1.0)
+    grid_nm = np.arange(dye.emission_wavelength_nm - 50, dye.emission_wavelength_nm + 50, 0.1)
+    assert grid_nm[np.argmax(emission_spectrum(dye, grid_nm))] == pytest.approx(dye.emission_wavelength_nm, abs=1)
+    assert all(0.0 <= relative_excitation(dye, nm) <= 1.0 for nm in LASER_LINES_NM)
+
+
+def test_cross_excitation_at_the_laser_lines_matches_published_spectra():
+    assert 0.2 < relative_excitation(DAPI, 405) < 0.4  # DAPI is excited off-peak at 405 nm
+    assert 0.05 < relative_excitation(EGFP, 405) < 0.2
+    assert 0.05 < relative_excitation(MCHERRY, 488) < 0.15  # the classic 488 -> mCherry crosstalk
+    assert relative_excitation(EGFP, 561) < 1e-3 and relative_excitation(DAPI, 488) < 1e-3
+
+
+def test_matched_filters_collect_most_light_and_bleed_through_is_a_few_percent():
+    for dye, cube in ((DAPI, DAPI_CUBE), (EGFP, GFP_CUBE), (MCHERRY, RED_CUBE)):
+        assert 0.3 < emission_fraction(dye, cube) <= FILTER_PASSBAND_TRANSMISSION
+    egfp_into_red = emission_fraction(EGFP, RED_CUBE) / emission_fraction(EGFP, GFP_CUBE)
+    assert 0.03 < egfp_into_red < 0.2  # EGFP's red tail
+    assert emission_fraction(MCHERRY, GFP_CUBE) < 0.01  # emission tails point to the red only
+
+
+def test_disjoint_bands_never_pass_more_than_all_light():
+    for dye in FLUOROPHORES.values():
+        total = sum(emission_fraction(dye, cube) for cube in (DAPI_CUBE, GFP_CUBE, RED_CUBE, CY5_CUBE))
+        assert total <= FILTER_PASSBAND_TRANSMISSION + 1e-9
+
+
+def test_cubes_pass_only_their_own_laser_lines():
+    assert usable_laser_lines_nm(GFP_CUBE, LASER_LINES_NM) == (488.0,)
+    assert usable_laser_lines_nm(GFP_CUBE, (405.0, 561.0)) == ()
+    assert usable_laser_lines_nm(QUAD_CUBE, LASER_LINES_NM) == LASER_LINES_NM
+
+
+def _photons(dye, cube, lasers, power_mw=1.0):
+    return photons_per_molecule(dye, OBJ_40X, cube, lasers, power_mw, 100.0, 6.5, 512)
+
+
+def test_blocked_laser_gives_no_signal_and_lines_add_linearly():
+    assert _photons(EGFP, GFP_CUBE, (561.0,)) == 0.0
+    assert _photons(EGFP, GFP_CUBE, (488.0,), 2.0) == pytest.approx(2 * _photons(EGFP, GFP_CUBE, (488.0,)))
+    both = _photons(MCHERRY, QUAD_CUBE, (488.0, 561.0))
+    assert both == pytest.approx(_photons(MCHERRY, QUAD_CUBE, (488.0,)) + _photons(MCHERRY, QUAD_CUBE, (561.0,)))
+
+
+@pytest.fixture(scope="module")
+def microscope():
+    return VirtualMicroscope(seed=0)
+
+
+def _settings(cube, lasers, specimen=CELLS, power_mw=1.0):
+    return AcquisitionSettings(specimen, "40x / 0.75 Dry", 1.5, power_mw, 100.0,
+                               filter_cube_name=cube.name, lasers_on_nm=lasers)
+
+
+def test_each_cube_is_dominated_by_its_own_dye(microscope):
+    for cube, laser_nm, dye in ((DAPI_CUBE, 405.0, "DAPI"), (GFP_CUBE, 488.0, "EGFP"), (RED_CUBE, 561.0, "mCherry")):
+        photons = microscope.dye_photons(_settings(cube, (laser_nm,)))
+        assert max(photons, key=photons.get) == dye
+        assert dye in microscope.visible_dyes(_settings(cube, (laser_nm,)))
+    assert microscope.visible_dyes(_settings(GFP_CUBE, (488.0,))) == ["EGFP"]
+
+
+def test_empty_cube_gives_a_dark_frame(microscope):
+    """No far-red dye in the sample: the Cy5 cube records only camera offset and noise."""
+    frame = microscope.acquire(_settings(CY5_CUBE, (640.0,))).astype(float)
+    assert abs(frame.mean() - microscope.camera.offset_adu) < 2
+
+
+def test_quad_cube_with_all_lasers_mixes_all_dyes(microscope):
+    assert microscope.visible_dyes(_settings(QUAD_CUBE, LASER_LINES_NM)) == ["DAPI", "EGFP", "mCherry"]
+
+
+def test_red_dye_has_a_wider_psf_than_blue(microscope):
+    """Resolution ~ lambda / NA: the same bead looks larger in red light than in blue."""
+    def bead_width_px(cube, laser_nm, dye):
+        settings = _settings(cube, (laser_nm,), specimen=BEADS)
+        image = microscope.imager(settings, dye).image_at(0.0)
+        y, x = np.unravel_index(np.argmax(image), image.shape)
+        patch = image[y - 8:y + 9, x - 8:x + 9]
+        return patch.sum() / patch.max()  # effective area in pixels
+    assert bead_width_px(RED_CUBE, 561.0, "mCherry") > 1.3 * bead_width_px(DAPI_CUBE, 405.0, "DAPI")
+
+
+def test_all_dye_imagers_of_a_frame_stay_cached_within_a_small_budget():
+    """Several dyes per frame must not push each other out of the cache (that would recompute every frame)."""
+    small = VirtualMicroscope(seed=0, memory_budget_mb=1.0)
+    settings = AcquisitionSettings(CELLS, "10x / 0.30 Dry", 1.5, 1.0, 100.0,
+                                   filter_cube_name=QUAD_CUBE.name, lasers_on_nm=LASER_LINES_NM)
+    small.acquire(settings)
+    first = [small.imager(settings, dye) for dye in small.visible_dyes(settings)]
+    small.acquire(settings)
+    assert [small.imager(settings, dye) for dye in small.visible_dyes(settings)] == first
+    assert small.pending_preparation(settings) is None

@@ -25,6 +25,7 @@ class Bead:
 
     position_um: tuple[float, float, float]  # (x, y, z)
     fluorophores: float
+    label: str = "EGFP"  # dye name (presets.FLUOROPHORES)
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class Ellipsoid:
     fluorophores_per_um3: float
     angle_deg: float = 0.0
     upper_half_only: bool = False
+    label: str = "EGFP"  # dye name (presets.FLUOROPHORES)
 
     @property
     def volume_um3(self) -> float:
@@ -90,6 +92,19 @@ class Specimen:
         return self._hash
 
     @property
+    def labels(self) -> tuple[str, ...]:
+        """Dyes present in the specimen, in a fixed order."""
+        return tuple(sorted({b.label for b in self.beads} | {e.label for e in self.ellipsoids}))
+
+    def only(self, label: str) -> "Specimen":
+        """The part of the specimen stained with one dye (each dye is imaged with its own PSF)."""
+        return Specimen(
+            f"{self.name} [{label}]",
+            tuple(b for b in self.beads if b.label == label),
+            tuple(e for e in self.ellipsoids if e.label == label),
+        )
+
+    @property
     def z_range_um(self) -> tuple[float, float]:
         """Lowest and highest Z reached by any part of the specimen."""
         lows = [b.position_um[2] for b in self.beads]
@@ -114,12 +129,17 @@ class Specimen:
 # --- Specimen generators ---------------------------------------------------
 
 def bead_slide(
-    n_beads: int, field_um: float, seed: int, z_um: float = 0.0, fluorophores: float = 2000.0
+    n_beads: int, field_um: float, seed: int, z_um: float = 0.0, fluorophores: float = 2000.0,
+    labels: tuple[str, ...] = ("EGFP",),
 ) -> Specimen:
-    """Sub-resolution beads scattered on one plane: the standard PSF test sample."""
+    """Sub-resolution beads scattered on one plane: the standard PSF test sample.
+
+    With several labels, every bead carries all dyes (like multi-color
+    calibration beads), so all channels show the same points.
+    """
     rng = np.random.default_rng(seed)
     xy_um = rng.uniform(-field_um / 2, field_um / 2, size=(n_beads, 2))
-    beads = tuple(Bead((float(x), float(y), z_um), fluorophores) for x, y in xy_um)
+    beads = tuple(Bead((float(x), float(y), z_um), fluorophores, label) for x, y in xy_um for label in labels)
     return Specimen(name="Fluorescent bead slide", beads=beads)
 
 
@@ -135,6 +155,12 @@ def bead_slide(
 U2OS_SEMI_AXES_UM = (24.0, 16.0, 3.75)  # dome: 48 x 32 um footprint, 3.75 um peak height
 NUCLEUS_FRACTION = (0.33, 0.375, 0.4)  # nucleus semi-axes relative to the cell
 
+# Stains: DAPI on DNA (nucleus), cytosolic mCherry, EGFP on vesicles.
+# Amounts give similar camera signals at matched settings in each channel.
+NUCLEUS_PER_UM3 = 15_000.0  # DAPI molecules per um^3 (DNA binds DAPI densely)
+CYTOPLASM_PER_UM3 = 1_000.0  # mCherry molecules per um^3 (~1.7 uM, typical expression)
+VESICLE_FLUOROPHORES = 3000.0  # EGFP molecules per vesicle
+
 
 def _make_cell(
     rng: np.random.Generator,
@@ -145,23 +171,24 @@ def _make_cell(
 ) -> tuple[list[Ellipsoid], list[Bead]]:
     """One adherent cell spread on the coverslip (z = 0).
 
-    The cell body is a dome with a flat base (dim cytoplasm). The flattened
-    nucleus (bright) sits slightly off-center just above the glass, and
-    bright vesicles are scattered through the cytoplasm.
+    The cell body is a dome with a flat base (cytosolic mCherry). The
+    flattened nucleus (DAPI) sits slightly off-center just above the glass,
+    and EGFP-labeled vesicles are scattered through the cytoplasm.
     """
     a, b, h = semi_axes_um
-    body = Ellipsoid((*center_xy_um, 0.0), semi_axes_um, 20.0, angle_deg, upper_half_only=True)
+    body = Ellipsoid((*center_xy_um, 0.0), semi_axes_um, CYTOPLASM_PER_UM3, angle_deg, True, "mCherry")
     nucleus_semi = tuple(f * s for f, s in zip(NUCLEUS_FRACTION, semi_axes_um))
     nucleus_x, nucleus_y = body.to_stage(*(rng.uniform(-0.1, 0.1, size=2) * (a, b)))
     nucleus_z = 0.1 * h + nucleus_semi[2]  # bottom just above the coverslip
-    nucleus = Ellipsoid((float(nucleus_x), float(nucleus_y), nucleus_z), nucleus_semi, 200.0, angle_deg)
+    nucleus = Ellipsoid((float(nucleus_x), float(nucleus_y), nucleus_z), nucleus_semi, NUCLEUS_PER_UM3, angle_deg,
+                        label="DAPI")
     vesicles = []
     while len(vesicles) < n_vesicles:
         x_local, y_local = rng.uniform(-1, 1, size=2) * (a, b)
         x, y = body.to_stage(x_local, y_local)
         point = (float(x), float(y), float(rng.uniform(0.0, h)))
         if _inside(body, point) and not _inside(nucleus, point):
-            vesicles.append(Bead(point, fluorophores=3000.0))
+            vesicles.append(Bead(point, fluorophores=VESICLE_FLUOROPHORES, label="EGFP"))
     return [body, nucleus], vesicles
 
 

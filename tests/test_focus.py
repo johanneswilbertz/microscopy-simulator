@@ -13,7 +13,7 @@ from microscope_sim.presets import (
     CAMERA_PIXEL_SIZE_UM, EGFP, FOCUS_RANGE_UM, FOCUS_TRAVEL_UM, OBJECTIVES,
 )
 
-CELLS = "Cultured cells (U2OS-like, ~50 % confluent)"
+CELLS = "Cultured cells (DAPI, EGFP, mCherry)"
 OBJ_10X, OBJ_63X = OBJECTIVES["10x / 0.30 Dry"], OBJECTIVES["63x / 1.40 Oil"]
 
 
@@ -90,8 +90,8 @@ def _settings(focus_um, objective="63x / 1.40 Oil"):
 
 
 def test_far_out_of_focus_image_keeps_its_light_but_loses_contrast(microscope):
-    sharp = microscope.optical_image(_settings(1.5))
-    far = microscope.optical_image(_settings(100.0))
+    sharp = microscope.mean_photon_image(_settings(1.5))
+    far = microscope.mean_photon_image(_settings(100.0))
     assert far.sum() == pytest.approx(sharp.sum(), rel=0.02)
     assert far.std() / far.mean() < 0.01 < sharp.std() / sharp.mean()
 
@@ -99,8 +99,8 @@ def test_far_out_of_focus_image_keeps_its_light_but_loses_contrast(microscope):
 def test_image_is_continuous_at_the_edge_of_the_detailed_range(microscope):
     objective = OBJECTIVES["63x / 1.40 Oil"]
     edge_position_um = FOCUS_RANGE_UM[1] - objective.parfocal_error_um
-    inside = microscope.optical_image(_settings(edge_position_um - 0.01))
-    outside = microscope.optical_image(_settings(edge_position_um + 0.01))
+    inside = microscope.mean_photon_image(_settings(edge_position_um - 0.01))
+    outside = microscope.mean_photon_image(_settings(edge_position_um + 0.01))
     assert np.abs(outside - inside).max() < 0.02 * inside.max()
 
 
@@ -114,8 +114,8 @@ def test_driving_into_the_coverslip_is_reported_and_stops(microscope):
 def test_parfocal_error_needs_refocusing_at_63x(microscope):
     """The same focus position images a different plane than an error-free lens would."""
     error_um = OBJECTIVES["63x / 1.40 Oil"].parfocal_error_um
-    as_set = microscope.optical_image(_settings(1.5))
-    refocused = microscope.optical_image(_settings(1.5 - error_um))
+    as_set = microscope.mean_photon_image(_settings(1.5))
+    refocused = microscope.mean_photon_image(_settings(1.5 - error_um))
     assert not np.allclose(as_set, refocused, rtol=0.05)
 
 
