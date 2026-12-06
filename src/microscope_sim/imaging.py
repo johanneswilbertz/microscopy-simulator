@@ -60,6 +60,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 import numpy as np
+import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promotes to double)
 
 from microscope_sim import optics
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
@@ -220,7 +221,7 @@ class WidefieldImager:
         beads = self._beads_on_grid(specimen)
         exact = len(beads) <= EXACT_BEAD_LIMIT
         volume = rasterize(specimen, pixel_nm, size, self.z_planes_um, include_beads=not exact)
-        spectra = np.fft.rfft2(volume).astype(np.complex64)
+        spectra = sfft.rfft2(volume)  # float32 in -> complex64 out
         if exact and beads:
             plane_weights = np.zeros((len(beads), spectra.shape[0]))
             for i, bead in enumerate(beads):
@@ -242,7 +243,7 @@ class WidefieldImager:
         )
         for i, psf_plane in enumerate(planes):
             centered = np.fft.ifftshift(psf_plane)  # PSF center -> index (0, 0)
-            otfs[i] = np.fft.rfft2(centered).real
+            otfs[i] = sfft.rfft2(centered).real
         return otfs
 
     def _to_camera_pixels(self, padded_internal: np.ndarray) -> np.ndarray:
@@ -259,7 +260,7 @@ class WidefieldImager:
             start = self._plane_lattice[0] - k - self._min_offset
             otfs = self.otfs[start:start + self._plane_lattice.size]  # defocus z_j - z_f
             spectrum = np.einsum("jab,jab->ab", self._specimen_spectra, otfs)
-            padded = np.fft.irfft2(spectrum, s=(self.setup.internal_padded_size_px,) * 2)
+            padded = sfft.irfft2(spectrum, s=(self.setup.internal_padded_size_px,) * 2)
             self._image_cache[k] = self._to_camera_pixels(padded).astype(np.float32)
         return self._image_cache[k]
 

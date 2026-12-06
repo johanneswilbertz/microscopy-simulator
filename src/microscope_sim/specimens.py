@@ -12,6 +12,7 @@ its slab z_j +/- dz / 2.
 """
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 import numpy as np
 
@@ -79,6 +80,14 @@ class Specimen:
     name: str
     beads: tuple[Bead, ...] = ()
     ellipsoids: tuple[Ellipsoid, ...] = ()
+
+    @cached_property
+    def _hash(self) -> int:
+        return hash((self.name, self.beads, self.ellipsoids))
+
+    def __hash__(self) -> int:
+        """Hash computed once: specimens with thousands of beads are cache keys."""
+        return self._hash
 
     @property
     def z_range_um(self) -> tuple[float, float]:
@@ -312,7 +321,12 @@ def _deposit_ellipsoid(volume: np.ndarray, ellipsoid: Ellipsoid, grid: _Grid) ->
 
     amount_per_um = ellipsoid.fluorophores_per_um3 * grid.pixel_um**2
     target = volume[:, y_px[0]:y_px[-1] + 1, x_px[0]:x_px[-1] + 1]
-    for j in range(grid.n_z):
+    inside = half_length_um > 0  # pixels the ellipsoid covers at all
+    if not inside.any():
+        return
+    j_first = max(0, int(np.floor((z_low_um[inside].min() - grid.z0_um) / grid.dz_um + 0.5)))
+    j_last = min(grid.n_z - 1, int(np.floor((z_high_um[inside].max() - grid.z0_um) / grid.dz_um + 0.5)))
+    for j in range(j_first, j_last + 1):  # only the slabs the ellipsoid reaches
         slab_low_um = grid.z0_um + (j - 0.5) * grid.dz_um
         overlap_um = np.minimum(z_high_um, slab_low_um + grid.dz_um) - np.maximum(z_low_um, slab_low_um)
         target[j] += amount_per_um * np.clip(overlap_um, 0.0, None)
@@ -357,5 +371,6 @@ def add_bead_spectra(
     ramp_y = np.exp(-2j * np.pi * np.outer(positions[:, 1], np.fft.fftfreq(size_px))).astype(np.complex64)
     ramp_x = np.exp(-2j * np.pi * np.outer(positions[:, 0], np.fft.rfftfreq(size_px))).astype(np.complex64)
     for j in np.flatnonzero(np.any(plane_weights != 0, axis=0)):
-        weights = (plane_weights[:, j] * amplitudes).astype(np.complex64)
-        spectra[j] += (ramp_y.T * weights) @ ramp_x
+        on_plane = np.flatnonzero(plane_weights[:, j])  # each bead reaches only ~4 planes
+        weights = (plane_weights[on_plane, j] * amplitudes[on_plane]).astype(np.complex64)
+        spectra[j] += (ramp_y[on_plane].T * weights) @ ramp_x[on_plane]

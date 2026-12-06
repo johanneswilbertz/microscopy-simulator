@@ -78,8 +78,10 @@ def _(anywidget, traitlets):
     class StageView(anywidget.AnyWidget):
         """Camera image that can be dragged with the mouse to move the stage.
 
-        While dragging, the current picture slides along at once; on release
-        the new stage position is sent to Python, which records a new frame.
+        While dragging, the current picture slides along at once and the
+        newest stage position is sent to Python whenever the previous frame
+        has arrived. Only one request is ever in flight, so the image keeps
+        refreshing during a long drag without a backlog of stale positions.
         """
 
         _esm = r"""
@@ -97,38 +99,65 @@ def _(anywidget, traitlets):
             "font:12px sans-serif;background:rgba(0,0,0,.6);padding:2px 6px;border-radius:3px";
           box.append(img, note);
           el.append(box);
-          const show = () => {
-            img.src = model.get("image_src");
-            img.style.transform = "";
-            note.style.display = "none";
+
+          let shown = model.get("stage_um");  // stage position of the picture on screen
+          let target = null;                  // stage position under the pointer while dragging
+          let dragFrom = null;                // [pointer x, pointer y, stage x, stage y] at drag start
+          let waiting = false, waitTimer = null;
+          const umPerPx = () => model.get("um_per_display_px");
+          const differs = (a, b) => Math.abs(a[0] - b[0]) >= umPerPx() || Math.abs(a[1] - b[1]) >= umPerPx();
+          const place = () => {  // slide the picture so its content sits under the pointer
+            const t = target || shown;
+            img.style.transform = `translate(${(shown[0] - t[0]) / umPerPx()}px,${(shown[1] - t[1]) / umPerPx()}px)`;
           };
-          show();
-          model.on("change:image_src", show);
-          let start = null;
+          const request = () => {  // ask Python for the newest position, one request at a time
+            if (waiting || !target || !differs(target, model.get("stage_um"))) return;
+            waiting = true;
+            note.style.display = "block";
+            clearTimeout(waitTimer);
+            waitTimer = setTimeout(() => { waiting = false; request(); }, 15000);  // never get stuck
+            model.set("stage_um", target);
+            model.save_changes();
+          };
+          model.on("change:image_src", () => {
+            img.src = model.get("image_src");
+            shown = model.get("stage_um");
+            waiting = false;
+            clearTimeout(waitTimer);
+            if (!dragFrom && !differs(target || shown, shown)) target = null;
+            place();
+            if (target) request(); else note.style.display = "none";
+          });
+          img.src = model.get("image_src");
+
           box.addEventListener("pointerdown", (e) => {
-            start = [e.clientX, e.clientY];
+            const [x, y] = target || model.get("stage_um");
+            dragFrom = [e.clientX, e.clientY, x, y];
             box.setPointerCapture(e.pointerId);
             box.style.cursor = "grabbing";
           });
+          const follow = (e) => {  // stage position under the pointer
+            const limit = model.get("stage_limit_um");
+            const clamp = (v) => Math.max(-limit, Math.min(limit, v));
+            target = [clamp(dragFrom[2] - (e.clientX - dragFrom[0]) * umPerPx()),
+                      clamp(dragFrom[3] - (e.clientY - dragFrom[1]) * umPerPx())];
+          };
           box.addEventListener("pointermove", (e) => {
-            if (start) img.style.transform = `translate(${e.clientX - start[0]}px,${e.clientY - start[1]}px)`;
+            if (!dragFrom) return;
+            follow(e);
+            place();
+            request();
           });
           const release = (e) => {
-            if (!start) return;
-            const dx = e.clientX - start[0], dy = e.clientY - start[1];
-            start = null;
+            if (!dragFrom) return;
+            if (e.type === "pointerup") { follow(e); place(); }  // a busy browser may skip the last move
+            dragFrom = null;
             box.style.cursor = "grab";
-            const umPerPx = model.get("um_per_display_px"), limit = model.get("stage_limit_um");
-            const [x, y] = model.get("stage_um");
-            const clamp = (v) => Math.max(-limit, Math.min(limit, v));
-            const next = [clamp(x - dx * umPerPx), clamp(y - dy * umPerPx)];
-            if (Math.abs(next[0] - x) < umPerPx && Math.abs(next[1] - y) < umPerPx) {
-              img.style.transform = "";  // a click, or already at the end of the stage travel
+            if (!target || !differs(target, model.get("stage_um"))) {  // a click, or no real movement
+              if (!waiting) { target = null; place(); }
               return;
             }
-            note.style.display = "block";
-            model.set("stage_um", next);
-            model.save_changes();
+            request();
           };
           box.addEventListener("pointerup", release);
           box.addEventListener("pointercancel", release);
