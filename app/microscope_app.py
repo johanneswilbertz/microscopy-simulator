@@ -676,20 +676,24 @@ def _(idle_timer, mo):
 
 @app.cell
 def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set_optics_version):
+    _SLICE_MS = 400.0  # per 0.5 s timer tick: a click waits at most ~0.4 s
     # Runs after each new frame is sent to the screen (display_limits comes
     # from that cell) and on every timer tick (twice a second). Each run is a
-    # short slice of background work, so the student's own changes get
-    # through between ticks:
-    # - while a preview is shown: compute the exact optics; when they are
-    #   done, the image cell re-runs and shows the exact frame;
-    # - otherwise: precompute nearby focus positions for every channel.
+    # short slice of background work (most of the half second between ticks),
+    # so the student's own changes get through between ticks:
+    # - while a preview is shown: compute the exact optics; as soon as one
+    #   channel is ready, the image cell re-runs and shows it exactly;
+    # - otherwise: finish the remaining optics and precompute nearby focus
+    #   positions for every channel.
     idle_timer.value, display_limits  # dependencies only
     if preview_reasons:
-        if microscope.build_optics([acquisitions[name] for name in preview_reasons], time_budget_ms=250.0):
+        _waiting = [acquisitions[name] for name in preview_reasons]
+        microscope.build_optics(_waiting, time_budget_ms=_SLICE_MS)
+        if any(microscope.frame_ready(_s) for _s in _waiting):
             set_optics_version(lambda v: v + 1)
     else:
         for _s in acquisitions.values():
-            if not microscope.prefetch(_s, time_budget_ms=150.0 / len(acquisitions)):
+            if not microscope.prefetch(_s, time_budget_ms=_SLICE_MS / len(acquisitions)):
                 break
     return
 
