@@ -268,3 +268,36 @@ def test_moving_the_stage_shifts_the_image_and_shares_otfs():
     a, b = centered.image_at(1.5), moved.image_at(1.5)
     np.testing.assert_allclose(b[:, : -shift_px - 20], a[:, shift_px : -20], rtol=0.02, atol=0.02 * a.max())
     assert cache.memory_mb < centered.cache_memory_mb + moved.cache_memory_mb  # OTFs counted once
+
+
+# --- Shared, wavelength-scaled optics and focus-first computation ---------
+
+def test_dyes_sharing_one_diffraction_integral_get_the_same_otfs():
+    """The PSF scales exactly with wavelength, so a table computed once for
+    several dyes gives the same OTFs as computing each dye on its own."""
+    from microscope_sim.imaging import OtfBuilder, ProfileBuilder, otf_defocus_um
+    specimen = _single_bead(z_um=0.5)
+    setups = [ImagingSetup(OIL_63X, nm, image_size_px=32, padding_px=16) for nm in (461.0, 520.0, 610.0)]
+    defocus = [otf_defocus_um(s, specimen, (-0.5, 1.5)) for s in setups]
+    shared = ProfileBuilder(list(zip(setups, defocus)))
+    for setup, dz in zip(setups, defocus):
+        alone, together = OtfBuilder(setup, dz), OtfBuilder(setup, dz, shared)
+        alone.advance(), together.advance()
+        np.testing.assert_allclose(together.otfs, alone.otfs, atol=2e-3 * np.abs(alone.otfs).max())
+
+
+def test_otfs_for_the_current_focus_come_first():
+    """The image at the current focus is exact before the remaining OTFs are done,
+    and equals the image from complete optics."""
+    from microscope_sim.imaging import OtfBuilder, otf_defocus_um, otf_window
+    specimen, focus_range = _single_bead(z_um=0.5), (-3.0, 6.0)
+    builder = OtfBuilder(SMALL, otf_defocus_um(SMALL, specimen, focus_range))
+    window = otf_window(SMALL, specimen, focus_range, 0.4)
+    builder.advance(wanted=window, only_wanted=True)
+    assert builder.window_ready(window) and not builder.done
+    partial = WidefieldImager(SMALL, specimen, focus_range, otfs=builder.otfs, otf_ready=builder.ready)
+    assert partial.can_image_at(0.4) and not partial.can_image_at(5.5)
+    with pytest.raises(RuntimeError):
+        partial.image_at(5.5)
+    complete = WidefieldImager(SMALL, specimen, focus_range)
+    np.testing.assert_allclose(partial.image_at(0.4), complete.image_at(0.4), atol=1e-6)

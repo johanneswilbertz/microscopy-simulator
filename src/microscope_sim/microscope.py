@@ -29,7 +29,7 @@ from .focus import (
 from collections import OrderedDict
 
 from .imaging import (
-    ImagerCache, ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, preview_setup,
+    ImagerCache, ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_window, preview_setup,
 )
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
@@ -106,6 +106,7 @@ class VirtualMicroscope:
         self._dye_specimens: dict[tuple[str, str], Specimen] = {}
         self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
+        self._view_frames: list[AcquisitionSettings] = []
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -175,6 +176,18 @@ class VirtualMicroscope:
         )
         return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
 
+    def _optics_key(self, settings: AcquisitionSettings, label: str) -> tuple:
+        """(setup, dye specimen, focus range): what the OTFs of one dye depend on."""
+        return self._imager_key(settings, label)[0], self.dye_specimen(settings.specimen_name, label), FOCUS_RANGE_UM
+
+    def _optics_group(self, settings: AcquisitionSettings) -> tuple[tuple, ...]:
+        """Optics keys of every dye in the specimen: they share one diffraction
+        integral (psf.ScaledProfiles), computed once for all colors."""
+        return tuple(self._optics_key(settings, label) for label in self.specimen(settings.specimen_name).labels)
+
+    def _builder(self, settings: AcquisitionSettings, label: str):
+        return self._imagers.builder(*self._optics_key(settings, label), group=self._optics_group(settings))
+
     def imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager:
         """Cached image-formation engine for one dye, objective and stage position.
 
@@ -185,7 +198,8 @@ class VirtualMicroscope:
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
         keep = max(1, self._view_imagers, len(self.visible_dyes(settings)))
-        return self._imagers.get(setup, specimen, FOCUS_RANGE_UM, stage_um, keep_recent=keep)
+        return self._imagers.get(setup, specimen, FOCUS_RANGE_UM, stage_um, keep_recent=keep,
+                                 group=self._optics_group(settings))
 
     def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
         """Which slow preparation the next frame needs, so the UI can explain the wait.
@@ -200,10 +214,11 @@ class VirtualMicroscope:
             return "startup"
         if settings.specimen_name not in self._specimens:
             return "specimen"
+        edge_um = self._focus_edge_um(settings)[0]
         for label in self.visible_dyes(settings):
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
-            if not self._imagers.has_otfs(setup, specimen, FOCUS_RANGE_UM):
+            if not self._imagers.has_otfs_at(setup, specimen, FOCUS_RANGE_UM, edge_um):
                 others = [s for s in self._imagers.setups() if s.objective == setup.objective]
                 if any(s.lens_medium == setup.lens_medium for s in others):
                     return "color"
@@ -214,49 +229,69 @@ class VirtualMicroscope:
 
     def set_view(self, frames: list[AcquisitionSettings]) -> None:
         """Declare all frames shown together (e.g. the channels of a multi-channel
-        image), so none of their imagers is dropped to make room for another."""
+        image), so none of their imagers or unfinished optics is dropped to make
+        room for another."""
+        self._view_frames = list(frames)
         self._view_imagers = len({
             (self._imager_key(s, label), s.specimen_name, label) for s in frames for label in self.visible_dyes(s)
         })
 
     def optics_ready(self, settings: AcquisitionSettings) -> bool:
-        """True if the exact optics (OTFs) of every visible dye are computed."""
+        """True if the exact optics (OTFs) every visible dye needs at the current focus are computed."""
+        edge_um = self._focus_edge_um(settings)[0]
         return all(
-            self._imagers.has_otfs(self._imager_key(settings, label)[0],
-                                   self.dye_specimen(settings.specimen_name, label), FOCUS_RANGE_UM)
+            self._imagers.has_otfs_at(*self._optics_key(settings, label), edge_um)
             for label in self.visible_dyes(settings)
         )
 
-    def build_optics(self, frames: list[AcquisitionSettings], time_budget_ms: float = 300.0) -> bool:
-        """Compute the exact optics of these frames for up to `time_budget_ms`, in short steps.
+    def frame_ready(self, settings: AcquisitionSettings) -> bool:
+        """True if an exact frame needs no slow work: optics, specimen and focus image are done."""
+        if not self.optics_ready(settings):
+            return False
+        edge_um = self._focus_edge_um(settings)[0]
+        for label in self.visible_dyes(settings):
+            setup, stage_um = self._imager_key(settings, label)
+            specimen = self.dye_specimen(settings.specimen_name, label)
+            if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):
+                return False
+            if not self.imager(settings, label).ready_at(edge_um):
+                return False
+        return True
 
-        Call repeatedly (e.g. while a preview is shown); returns True when the
-        optics of every visible dye are done, the specimen is rendered and the
-        image at the current focus is computed, so the next exact frames are
-        fast. Unfinished computations for other settings are dropped to free memory.
+    def build_optics(self, frames: list[AcquisitionSettings], time_budget_ms: float = 300.0) -> bool:
+        """Prepare exact images of these frames for up to `time_budget_ms`, in short steps.
+
+        Call repeatedly (e.g. while a preview is shown). Frames are finished one
+        after another, so each can be shown as soon as it is ready
+        (`frame_ready`). Per dye: (1) the OTFs needed at the current focus
+        (the diffraction integral is shared by all dyes of one objective),
+        (2) the specimen at this stage position, (3) the image at the current
+        focus. The remaining OTFs are finished later, by `prefetch`. Returns
+        True when every frame is ready. Unfinished computations for settings
+        outside the current view are dropped to free memory.
         """
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         jobs = [(settings, label) for settings in frames for label in self.visible_dyes(settings)]
         self._imagers.keep_builders({
-            (self._imager_key(s, label)[0], self.dye_specimen(s.specimen_name, label), FOCUS_RANGE_UM)
-            for s, label in jobs
+            self._optics_key(s, label) for s in frames + self._view_frames for label in self.visible_dyes(s)
         })
         for settings, label in jobs:
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
-            remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
-            if remaining_ms <= 0:
-                return False
-            if not self._imagers.has_otfs(setup, specimen, FOCUS_RANGE_UM):  # 1. optics, in steps
-                if not self._imagers.builder(setup, specimen, FOCUS_RANGE_UM).advance(remaining_ms):
+            edge_um = self._focus_edge_um(settings)[0]
+            while not self._imagers.has_otfs_at(setup, specimen, FOCUS_RANGE_UM, edge_um):  # 1. optics
+                remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+                if remaining_ms <= 0:
                     return False
+                window = otf_window(setup, specimen, FOCUS_RANGE_UM, edge_um)
+                self._builder(settings, label).advance(remaining_ms, wanted=window, only_wanted=True)
             if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):  # 2. specimen
                 self.imager(settings, label)
                 if time.perf_counter() >= deadline_s:
                     return False
-            imager, near_um = self.imager(settings, label), self._focus_edge_um(settings)[0]
-            while not imager.ready_at(near_um):  # 3. images at the current focus
-                imager.prefetch(near_um, max_planes=1)
+            imager = self.imager(settings, label)
+            while not imager.ready_at(edge_um):  # 3. images at the current focus
+                imager.prefetch(edge_um, max_planes=1)
                 if time.perf_counter() >= deadline_s:
                     return False
         return True
@@ -331,18 +366,25 @@ class VirtualMicroscope:
         return acquire_frame(self.mean_photon_image(settings, preview), self.camera, self._rng, settings.binning)
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
-        """Precompute focus images near the current focus for up to `time_budget_ms`.
-
-        Call while the student is idle. Returns True when nothing is left to do.
+        """Use idle time for up to `time_budget_ms`: finish the remaining OTFs
+        (nearest to the current focus first), then precompute focus images
+        near the current focus. Returns True when nothing is left to do.
         """
         if not self.optics_ready(settings):
             return False  # the exact optics are still being built (see build_optics)
         near_um = self._focus_edge_um(settings)[0]
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         for label in self.visible_dyes(settings):
+            optics_key = self._optics_key(settings, label)
+            if not self._imagers.has_otfs(*optics_key):
+                window = otf_window(*optics_key, near_um)
+                remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+                if remaining_ms <= 0 or not self._builder(settings, label).advance(remaining_ms, wanted=window):
+                    return False
             imager = self.imager(settings, label)
             while not imager.fully_prefetched:
                 if time.perf_counter() >= deadline_s:
                     return False
-                imager.prefetch(near_um, max_planes=1)
+                if imager.prefetch(near_um, max_planes=1) == 0:
+                    return False
         return True

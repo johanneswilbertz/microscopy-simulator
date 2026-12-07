@@ -21,6 +21,8 @@ Model assumptions
   (aberrations.py), as an extra phase over the pupil; otherwise the
   specimen and immersion medium are index-matched.
 - **Monochromatic.** The PSF is computed at a single emission wavelength.
+  Without dispersion, a PSF scales exactly with wavelength, so one table of
+  profiles in wavelength units serves every dye (`ScaledProfiles`).
 - **Pixel integration.** Camera pixels collect all light falling on their
   area, modeled by `oversample x oversample` Gauss-Legendre quadrature per
   pixel. This matters at 63x, where 103 nm pixels are slightly coarser than
@@ -28,9 +30,11 @@ Model assumptions
 """
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import numpy as np
 from scipy import sparse
+from scipy.linalg import blas
 from scipy.special import j0
 
 from microscope_sim.aberrations import effective_numerical_aperture, mismatch_pupil_phase
@@ -48,6 +52,11 @@ PSF_TAIL_RADII = 40.0
 # aberrated pupil (wrong immersion medium) oscillates irregularly and needs 16.
 SAMPLES_PER_CYCLE = 8
 SAMPLES_PER_CYCLE_ABERRATED = 16
+# Gauss-Legendre nodes per axis for integrating the PSF over a pixel. 2 x 2
+# differs from 3 x 3 by <= 0.5 % of the peak (sharp in-focus point at 63x;
+# invisible below camera noise) and halves the pixel-integration work.
+PIXEL_QUADRATURE_NODES = 2
+_REFERENCE_WAVELENGTH_NM = 1000.0  # wavelength at which shared profiles are computed
 
 
 def _pupil_sample_count(
@@ -129,16 +138,16 @@ def _radial_psf_blocks(
     if pupil_phase_rad is not None:
         weights = weights * np.exp(1j * pupil_phase_rad(rho))
     n_cos_theta = np.sqrt(refractive_index**2 - (numerical_aperture * rho) ** 2)
-    defocus_phase = np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
+    # Pupil weights (and any aberration phase) are folded into the defocus
+    # factor, so the Bessel matrix stays real: two real matrix products (BLAS,
+    # fast also in the browser) instead of one complex product, half the work.
+    pupil = weights[:, None] * np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
+    pupil_real, pupil_imag = np.asfortranarray(pupil.real), np.asfortranarray(pupil.imag)
 
     for start in range(0, r_nm.size, _RADIUS_CHUNK):
         r_block = r_nm[start:start + _RADIUS_CHUNK]
         bessel = j0(k_per_nm * numerical_aperture * np.outer(r_block, rho))
-        if np.iscomplexobj(weights):
-            block = np.abs((bessel * weights) @ defocus_phase) ** 2
-        else:  # real pupil: two real matrix products are half the work of one complex product
-            weighted = bessel * weights
-            block = (weighted @ defocus_phase.real) ** 2 + (weighted @ defocus_phase.imag) ** 2
+        block = blas.dgemm(1.0, bessel, pupil_real) ** 2 + blas.dgemm(1.0, bessel, pupil_imag) ** 2
         yield start, block.T
 
 
@@ -210,7 +219,7 @@ def iter_psf_quadrants(
     pixel_size_nm: float,
     z_um: np.ndarray,
     size_px: int = IMAGE_SIZE_PX,
-    oversample: int = 3,
+    oversample: int = PIXEL_QUADRATURE_NODES,
     lens_medium: ImmersionMedium | None = None,
 ) -> Iterator[np.ndarray]:
     """Yield one quadrant per z_um (see `psf_quadrant_steps`)."""
@@ -219,67 +228,143 @@ def iter_psf_quadrants(
             yield step[1]
 
 
+@dataclass(frozen=True)
+class ProfileRequest:
+    """One dye's needs from a shared profile computation (`scaled_profile_steps`)."""
+
+    wavelength_nm: float
+    pixel_size_nm: float  # pixel of the grid the PSF is integrated on
+    size_px: int
+    z_um: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ScaledProfiles:
+    """Radial PSF profiles of one objective and lens medium in units of the wavelength.
+
+    In the scalar model every length enters the diffraction integral only as
+    length / wavelength (k r NA, k z n cos theta and the aberration phase
+    k * path difference; refractive-index dispersion is neglected), so
+
+        h(r, z; lambda) = H(r / lambda, z / lambda)
+
+    One table H therefore serves every dye: the expensive integral is computed
+    once per objective and medium instead of once per emission color.
+    """
+
+    radial_step: float  # radius step in wavelengths
+    z_per_wavelength: np.ndarray  # sorted defocus values, in wavelengths
+    values: np.ndarray  # H, shape (len(z_per_wavelength), n_radii), H(0, 0) = 1
+
+    def rows(self, z_um: np.ndarray, wavelength_nm: float) -> np.ndarray:
+        """Table rows holding the defocus values z_um of a dye with this wavelength."""
+        w = np.atleast_1d(np.asarray(z_um, dtype=float)) * 1000.0 / wavelength_nm
+        rows = np.clip(np.searchsorted(self.z_per_wavelength, w - 1e-9), 0, len(self.z_per_wavelength) - 1)
+        if not np.allclose(self.z_per_wavelength[rows], w, rtol=0, atol=1e-8):
+            raise ValueError("defocus value not in the profile table")
+        return rows
+
+
+def _max_grid_radius_nm(size_px: int, pixel_size_nm: float, oversample: int) -> float:
+    """Largest sub-pixel sample radius of a quadrant (`_quadrant_subpixel_samples`)."""
+    top_offset = np.polynomial.legendre.leggauss(oversample)[0].max() / 2.0
+    return float(np.sqrt(2.0) * (size_px // 2 + top_offset) * pixel_size_nm)
+
+
+def scaled_profile_steps(
+    objective: Objective,
+    lens_medium: ImmersionMedium | None,
+    requests: list[ProfileRequest],
+    oversample: int = PIXEL_QUADRATURE_NODES,
+) -> Iterator[ScaledProfiles | None]:
+    """Compute the shared profile table for several dyes in short steps.
+
+    Yields None after each block of radii, then the finished `ScaledProfiles`.
+    The radius step is fine enough and the table large enough for every
+    request; unaberrated profiles stop at the geometric blur plus
+    PSF_TAIL_RADII lambda / NA (zero beyond, see PSF_TAIL_RADII).
+    """
+    lens_medium = lens_medium or objective.immersion
+    n = objective.immersion.refractive_index
+    na = effective_numerical_aperture(objective, lens_medium)
+    pupil_phase, aberration_cycles = mismatch_pupil_phase(objective, lens_medium, _REFERENCE_WAVELENGTH_NM)
+    # Linear interpolation slightly overshoots near the dark rings; a step of
+    # pixel / (4 oversample) keeps the error in total light and peak small.
+    step = min(r.pixel_size_nm / (4 * oversample) / r.wavelength_nm for r in requests)
+    extent = max(_max_grid_radius_nm(r.size_px, r.pixel_size_nm, oversample) / r.wavelength_nm for r in requests)
+    n_radii = int(np.ceil(extent / step)) + 2
+    n_computed = n_radii
+    if pupil_phase is None:  # aberrated PSFs spread further: always computed out to the corners
+        tan_theta = na / np.sqrt(n**2 - na**2)
+        needed = max(
+            np.abs(r.z_um).max() * 1000.0 * tan_theta / r.wavelength_nm + PSF_TAIL_RADII / na for r in requests
+        )
+        n_computed = min(n_radii, int(np.ceil(needed / step)) + 2)
+    w = np.unique(np.round(np.concatenate([np.asarray(r.z_um) * 1000.0 / r.wavelength_nm for r in requests]), 9))
+    values = np.zeros((w.size, n_radii))
+    # At a wavelength of 1000 nm, a length of x wavelengths is x * 1000 nm = x um.
+    for start, block in _radial_psf_blocks(
+        np.arange(n_computed) * step * _REFERENCE_WAVELENGTH_NM, w, _REFERENCE_WAVELENGTH_NM, na, n,
+        SAMPLES_PER_CYCLE if pupil_phase is None else SAMPLES_PER_CYCLE_ABERRATED, pupil_phase, aberration_cycles,
+    ):
+        values[:, start:start + block.shape[1]] = block
+        yield None
+    yield ScaledProfiles(step, w, values)
+
+
+class PixelIntegrator:
+    """Turns a shared profile table into pixel-integrated PSF quadrants of one dye.
+
+    Each quadrant holds the PSF values at pixel offsets 0 .. size_px // 2
+    from the center, shape (size_px // 2 + 1,) * 2; the PSF is mirror-symmetric
+    in x and y, so this quadrant holds the whole plane. Each pixel value is the
+    fraction of the source's light landing on it (see `psf_3d`).
+    """
+
+    def __init__(self, profiles: ScaledProfiles, objective: Objective, lens_medium: ImmersionMedium | None,
+                 wavelength_nm: float, pixel_size_nm: float, size_px: int,
+                 oversample: int = PIXEL_QUADRATURE_NODES) -> None:
+        na = effective_numerical_aperture(objective, lens_medium or objective.immersion)
+        r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
+        self._profiles, self._wavelength_nm, self._n_q = profiles, wavelength_nm, r_sub_nm.shape[0]
+        self._pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
+        self._matrix = _pixel_integration_matrix(
+            r_sub_nm, sub_weights, profiles.radial_step * wavelength_nm, profiles.values.shape[1],
+        )
+
+    def quadrants(self, z_um: np.ndarray) -> np.ndarray:
+        """Pixel-integrated quadrants for these defocus values, shape (len(z_um), n_q, n_q), float32."""
+        chunk = self._profiles.values[self._profiles.rows(z_um, self._wavelength_nm)]
+        pixel_means = (self._matrix @ chunk.T).T * self._pixel_area_fraction
+        return pixel_means.astype(np.float32).reshape(-1, self._n_q, self._n_q)
+
+
 def psf_quadrant_steps(
     objective: Objective,
     wavelength_nm: float,
     pixel_size_nm: float,
     z_um: np.ndarray,
     size_px: int = IMAGE_SIZE_PX,
-    oversample: int = 3,
+    oversample: int = PIXEL_QUADRATURE_NODES,
     lens_medium: ImmersionMedium | None = None,
 ) -> Iterator[tuple[int, np.ndarray] | None]:
-    """Compute PSF quadrants in short steps: yields None after each piece of
-    work and (plane index, quadrant) for each finished plane, in z order.
-    A caller can stop between steps and resume later (a long computation then
-    never blocks the app for more than a fraction of a second).
-
-    Each quadrant holds the pixel-integrated PSF values at pixel offsets
-    0 .. size_px // 2 from the center, shape (size_px // 2 + 1,) * 2.
-
-    The PSF is mirror-symmetric in x and y, so this quadrant holds the whole
-    plane (`iter_psf_planes` unfolds it). Planes come one at a time so callers
-    can process many defocus values without holding the 3D stack in memory.
-    The radial profiles for all planes are computed together, which shares
-    the expensive Bessel-function evaluation between planes.
+    """Compute PSF quadrants of one dye in short steps: yields None after each
+    piece of work and (plane index, quadrant) for each finished plane, in z order.
+    A caller can stop between steps and resume later.
 
     `lens_medium` is the medium actually between lens and coverslip (None =
     the design medium). A mismatch lowers the usable NA and adds spherical
     aberration (aberrations.py).
     """
     z_um = np.atleast_1d(np.asarray(z_um, dtype=float))
-    lens_medium = lens_medium or objective.immersion
-    na = effective_numerical_aperture(objective, lens_medium)
-    pupil_phase, aberration_cycles = mismatch_pupil_phase(objective, lens_medium, wavelength_nm)
-    r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
-
-    # Linear interpolation slightly overshoots near the dark rings; this step
-    # keeps the error in total light and peak below ~0.15 %.
-    radial_step_nm = pixel_size_nm / (4 * oversample)
-    r_fine_nm = np.arange(0.0, r_sub_nm.max() + 2 * radial_step_nm, radial_step_nm)
-    if r_fine_nm[-1] < r_sub_nm.max():
-        raise RuntimeError("Radial PSF grid does not reach the grid corners")
-    n_computed = r_fine_nm.size
-    if pupil_phase is None:  # aberrated PSFs spread further: always computed out to the corners
-        n = objective.immersion.refractive_index
-        blur_nm = np.abs(z_um).max() * 1000.0 * na / np.sqrt(n**2 - na**2)
-        r_needed_nm = blur_nm + PSF_TAIL_RADII * wavelength_nm / na
-        n_computed = min(n_computed, int(np.ceil(r_needed_nm / radial_step_nm)) + 2)
-    profiles = np.zeros((z_um.size, r_fine_nm.size))
-    for start, block in _radial_psf_blocks(
-        r_fine_nm[:n_computed], z_um, wavelength_nm, na, objective.immersion.refractive_index,
-        SAMPLES_PER_CYCLE if pupil_phase is None else SAMPLES_PER_CYCLE_ABERRATED, pupil_phase, aberration_cycles,
-    ):
-        profiles[:, start:start + block.shape[1]] = block
-        yield None
-
-    pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
-    integrate = _pixel_integration_matrix(r_sub_nm, sub_weights, radial_step_nm, r_fine_nm.size)
+    request = ProfileRequest(wavelength_nm, pixel_size_nm, size_px, tuple(z_um))
+    for profiles in scaled_profile_steps(objective, lens_medium, [request], oversample):
+        if profiles is None:
+            yield None
+    integrator = PixelIntegrator(profiles, objective, lens_medium, wavelength_nm, pixel_size_nm, size_px, oversample)
     yield None
-    n_q = r_sub_nm.shape[0]
-    for start in range(0, len(profiles), _PLANE_CHUNK):
-        chunk = profiles[start:start + _PLANE_CHUNK]
-        pixel_means = (integrate @ chunk.T).T * pixel_area_fraction  # (planes, n_q * n_q)
-        for offset, quadrant in enumerate(pixel_means.astype(np.float32).reshape(-1, n_q, n_q)):
+    for start in range(0, z_um.size, _PLANE_CHUNK):
+        for offset, quadrant in enumerate(integrator.quadrants(z_um[start:start + _PLANE_CHUNK])):
             yield start + offset, quadrant
 
 
@@ -289,7 +374,7 @@ def iter_psf_planes(
     pixel_size_nm: float,
     z_um: np.ndarray,
     size_px: int = IMAGE_SIZE_PX,
-    oversample: int = 3,
+    oversample: int = PIXEL_QUADRATURE_NODES,
     lens_medium: ImmersionMedium | None = None,
 ) -> Iterator[np.ndarray]:
     """Yield pixel-integrated PSF planes (size_px x size_px, centered), one per z_um."""
@@ -306,7 +391,7 @@ def psf_3d(
     pixel_size_nm: float,
     z_um: np.ndarray,
     size_px: int = IMAGE_SIZE_PX,
-    oversample: int = 3,
+    oversample: int = PIXEL_QUADRATURE_NODES,
     lens_medium: ImmersionMedium | None = None,
 ) -> np.ndarray:
     """Pixel-integrated widefield PSF on a grid of shape (n_z, size_px, size_px).

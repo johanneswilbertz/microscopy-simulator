@@ -128,3 +128,31 @@ def test_preview_then_background_build_gives_the_exact_image():
     exact = microscope.mean_photon_image(oil)
     assert time.perf_counter() - start < 0.2  # everything for this view is ready
     assert preview.sum() == pytest.approx(exact.sum(), rel=0.05)
+
+
+def test_multichannel_optics_are_ready_channel_by_channel_and_finish_in_the_background():
+    """Each channel's exact frame is ready before the next one's; the remaining
+    OTFs (other focus positions) are finished afterwards, by prefetch."""
+    from dataclasses import replace
+    from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisitions
+    microscope = VirtualMicroscope(seed=0)
+    base = AcquisitionSettings("Cultured cells (DAPI, EGFP, mCherry)", "63x / 1.40 Oil", 1.5, 0.1, 100.0)
+    frames = list(channel_acquisitions(
+        base, [ChannelSetting(n, 1.0, 100.0) for n in ("DAPI", "GFP", "mCherry")], SEQUENTIAL,
+    ).values())
+    microscope.set_view(frames)
+    first_ready = None
+    while not microscope.build_optics(frames, time_budget_ms=50.0):
+        if first_ready is None and microscope.frame_ready(frames[0]):
+            first_ready = sum(microscope.frame_ready(f) for f in frames)
+    # the first channel (and GFP, whose dye it also shows as bleed-through) could be
+    # shown while mCherry was still being computed
+    assert first_ready is not None and first_ready < len(frames)
+    assert all(microscope.frame_ready(f) for f in frames)
+    far = replace(frames[1], focus_um=7.5)
+    assert not microscope.optics_ready(far)  # far focus planes are not computed yet
+    for _ in range(200):
+        microscope.prefetch(frames[1], time_budget_ms=200.0)
+        if microscope.optics_ready(far):
+            break
+    assert microscope.optics_ready(far)

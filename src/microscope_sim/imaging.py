@@ -26,7 +26,9 @@ transfer function (OTF = Fourier transform of a PSF plane). The work is
 split by how often each input changes:
 
 - New specimen or objective (slow, once): rasterize the specimen, Fourier
-  transform every plane, and compute the OTF for every needed defocus.
+  transform every plane, and compute the OTF for every needed defocus. The
+  OTFs for the current focus are computed first (OtfBuilder), and the dyes
+  of one objective share one diffraction integral (ProfileBuilder).
 - New focus position (fast): multiply-and-add the cached arrays for that
   focus, then one inverse Fourier transform. Results are memoized, so
   returning to a focus position seen before costs nothing.
@@ -66,7 +68,7 @@ import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promote
 from microscope_sim import optics
 from microscope_sim.aberrations import effective_numerical_aperture
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
-from microscope_sim.psf import psf_quadrant_steps
+from microscope_sim.psf import PixelIntegrator, ProfileRequest, scaled_profile_steps
 from microscope_sim.sampling import cubic_weights
 from microscope_sim.specimens import Specimen, add_bead_spectra, rasterize
 
@@ -78,6 +80,7 @@ _CUBIC_MARGIN = 2  # extra lattice planes on each side for 4-point cubic weights
 # real camera with these pixels aliases them the same way.
 MAX_UNDERSAMPLING = 1.3
 EXACT_BEAD_LIMIT = 300  # up to this many beads on the grid are placed exactly
+_OTF_CHUNK = 8  # OTF planes computed per step (one step is ~0.1 s in the browser)
 
 
 @dataclass(frozen=True)
@@ -154,9 +157,56 @@ def otf_defocus_um(
     return np.arange(planes[0] - focus[-1], planes[-1] - focus[0] + 1) * setup.z_step_um
 
 
+def otf_window(
+    setup: ImagingSetup, specimen: Specimen, focus_range_um: tuple[float, float] | None, z_focus_um: float
+) -> tuple[int, int]:
+    """(start, stop) indices into `otf_defocus_um` of the OTFs an image at this focus needs.
+
+    The image at focus lattice position k uses one OTF per specimen plane;
+    between lattice positions, cubic weights combine the 4 nearest ones.
+    """
+    _, planes, focus = _lattices(setup, specimen, focus_range_um)
+    min_offset = planes[0] - focus[-1]
+    first, weights = cubic_weights(z_focus_um / setup.z_step_um)
+    k_low, k_high = first, first + len(weights) - 1
+    return int(planes[0] - k_high - min_offset), int(planes[-1] - k_low - min_offset + 1)
+
+
+class ProfileBuilder:
+    """The diffraction integral of one objective and lens medium, computed once
+    for several dyes (psf.ScaledProfiles), in short steps (`advance`)."""
+
+    def __init__(self, jobs: list[tuple[ImagingSetup, np.ndarray]]) -> None:
+        """`jobs`: (setup, defocus_um) of every dye sharing the table (same objective and medium)."""
+        first = jobs[0][0]
+        if any((s.objective, s.lens_medium) != (first.objective, first.lens_medium) for s, _ in jobs):
+            raise ValueError("shared profiles need one objective and one lens medium")
+        requests = [ProfileRequest(s.emission_wavelength_nm, s.internal_pixel_size_nm, s.internal_padded_size_px,
+                                   tuple(np.asarray(dz, dtype=float))) for s, dz in jobs]
+        self.profiles = None
+        self._steps = scaled_profile_steps(first.objective, first.lens_medium, requests)
+
+    @property
+    def done(self) -> bool:
+        return self.profiles is not None
+
+    def advance(self, time_budget_ms: float = math.inf) -> bool:
+        """Work for up to `time_budget_ms` (one step at least). Returns True when done."""
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        while not self.done:
+            self.profiles = next(self._steps)
+            if time.perf_counter() >= deadline_s:
+                break
+        return self.done
+
+
 class OtfBuilder:
     """Computes the OTFs of one setup in short steps, so a long computation can
     run in the background while the app stays usable (`advance`).
+
+    Planes are computed in order of need: those for the current focus first
+    (`advance(wanted=...)`), so an exact image is possible long before all
+    OTFs are done. `ready[i]` tells which planes are finished.
 
     The OTF is the Fourier transform of the PSF. Because each PSF plane is
     mirror-symmetric in x and y, its transform equals the 2D cosine
@@ -165,37 +215,61 @@ class OtfBuilder:
     P/2+1 .. P-1 mirror rows P/2-1 .. 1).
     """
 
-    def __init__(self, setup: ImagingSetup, defocus_um: np.ndarray) -> None:
+    def __init__(self, setup: ImagingSetup, defocus_um: np.ndarray, profiles: ProfileBuilder | None = None) -> None:
+        """`profiles` may be shared with the other dyes of the same objective (default: own table)."""
         size = setup.internal_padded_size_px
         if size % 2:
             raise ValueError("the internal grid size must be even")
-        self.otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
-        self.done = False
-        self._steps = self._run(setup, defocus_um)
+        self.setup, self.defocus_um = setup, np.asarray(defocus_um, dtype=float)
+        self.otfs = np.empty((self.defocus_um.size, size, size // 2 + 1), dtype=np.float32)
+        self.ready = np.zeros(self.defocus_um.size, dtype=bool)
+        self.profiles = profiles or ProfileBuilder([(setup, self.defocus_um)])
+        self._integrator = None
 
-    def _run(self, setup: ImagingSetup, defocus_um: np.ndarray):
-        half = setup.internal_padded_size_px // 2
-        rows = np.r_[0:half + 1, half - 1:0:-1]
-        for step in psf_quadrant_steps(
-            setup.objective, setup.emission_wavelength_nm, setup.internal_pixel_size_nm, defocus_um,
-            size_px=setup.internal_padded_size_px, lens_medium=setup.lens_medium,
-        ):
-            if step is not None:
-                index, quadrant = step
-                self.otfs[index] = sfft.dctn(quadrant, type=1)[rows]
-            yield
+    @property
+    def done(self) -> bool:
+        return bool(self.ready.all())
 
-    def advance(self, time_budget_ms: float = math.inf) -> bool:
-        """Work for up to `time_budget_ms` (one step at least). Returns True when all OTFs are done."""
+    def window_ready(self, window: tuple[int, int]) -> bool:
+        return bool(self.ready[window[0]:window[1]].all())
+
+    def _next_planes(self, window: tuple[int, int] | None) -> np.ndarray:
+        """Indices of the next planes to compute: missing ones, nearest to `window` first."""
+        missing = np.flatnonzero(~self.ready)
+        if window is not None:
+            low, high = window
+            distance = np.maximum(low - missing, 0) + np.maximum(missing - (high - 1), 0)
+            missing = missing[np.argsort(distance, kind="stable")]
+        return missing[:_OTF_CHUNK]
+
+    def advance(
+        self, time_budget_ms: float = math.inf, wanted: tuple[int, int] | None = None, only_wanted: bool = False,
+    ) -> bool:
+        """Work for up to `time_budget_ms` (one step at least), planes in `wanted`
+        (start, stop) first; with `only_wanted`, stop once those are done.
+        Returns True when all OTFs are done."""
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
-        while not self.done:
-            try:
-                next(self._steps)
-            except StopIteration:
-                self.done = True
+        while not self.done and not (only_wanted and wanted is not None and self.window_ready(wanted)):
+            if not self.profiles.done:
+                self.profiles.advance((deadline_s - time.perf_counter()) * 1000.0)
+            elif self._integrator is None:
+                s = self.setup
+                self._integrator = PixelIntegrator(
+                    self.profiles.profiles, s.objective, s.lens_medium, s.emission_wavelength_nm,
+                    s.internal_pixel_size_nm, s.internal_padded_size_px,
+                )
+            else:
+                self._compute(self._next_planes(wanted))
             if time.perf_counter() >= deadline_s:
                 break
         return self.done
+
+    def _compute(self, indices: np.ndarray) -> None:
+        half = self.setup.internal_padded_size_px // 2
+        rows = np.r_[0:half + 1, half - 1:0:-1]
+        for index, quadrant in zip(indices, self._integrator.quadrants(self.defocus_um[indices])):
+            self.otfs[index] = sfft.dctn(quadrant, type=1)[rows]
+            self.ready[index] = True
 
 
 def preview_setup(setup: ImagingSetup) -> ImagingSetup:
@@ -249,10 +323,13 @@ class WidefieldImager:
         focus_range_um: tuple[float, float] | None = None,
         stage_xy_um: tuple[float, float] = (0.0, 0.0),
         otfs: np.ndarray | None = None,
+        otf_ready: np.ndarray | None = None,
     ) -> None:
         """`stage_xy_um` is the specimen point imaged at the field center
         (moving the stage). `otfs` may be shared from an imager with the same
-        setup, specimen and focus range: they do not depend on the stage."""
+        setup, specimen and focus range: they do not depend on the stage.
+        `otf_ready` (shared with an OtfBuilder still at work) marks the finished
+        planes; focus positions whose OTFs are missing cannot be imaged yet."""
         self.setup = setup
         self.stage_xy_um = stage_xy_um
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
@@ -266,6 +343,7 @@ class WidefieldImager:
             builder.advance()
             otfs = builder.otfs
         self.otfs = otfs
+        self._otf_ready = otf_ready
         self._image_cache: dict[int, np.ndarray] = {}
 
     @property
@@ -289,16 +367,33 @@ class WidefieldImager:
         """True once every focus position in range has been computed."""
         return all(int(k) in self._image_cache for k in self._focus_lattice)
 
+    def _otf_start(self, k: int) -> int:
+        """Index of the first OTF used by the image at focus lattice position k."""
+        return int(self._plane_lattice[0] - k - self._min_offset)
+
+    def _can_compute(self, k: int) -> bool:
+        """True if every OTF the image at lattice position k needs is finished."""
+        if self._otf_ready is None:
+            return True
+        start = self._otf_start(k)
+        return bool(self._otf_ready[start:start + self._plane_lattice.size].all())
+
+    def can_image_at(self, z_focus_um: float) -> bool:
+        """True if the image at this focus can be formed now (its OTFs are finished)."""
+        first, weights = cubic_weights(z_focus_um / self.setup.z_step_um)
+        return all(first + i in self._image_cache or self._can_compute(first + i) for i in range(len(weights)))
+
     def prefetch(self, near_um: float, max_planes: int = 1) -> int:
         """Compute up to `max_planes` focus positions not yet cached, nearest
-        to `near_um` first. Returns how many were computed (0 = all done).
+        to `near_um` first. Returns how many were computed (0 = nothing left
+        that can be computed now: all done, or waiting for OTFs).
 
         Meant to be called repeatedly while the student is not moving the
         focus, so that later focus changes are instant. Each call is short
         (one plane is ~30-75 ms), so the UI stays responsive.
         """
         center = near_um / self.setup.z_step_um
-        missing = [int(k) for k in self._focus_lattice if int(k) not in self._image_cache]
+        missing = [int(k) for k in self._focus_lattice if int(k) not in self._image_cache and self._can_compute(int(k))]
         missing.sort(key=lambda k: abs(k - center))
         for k in missing[:max_planes]:
             self._image_at_lattice(k)
@@ -344,7 +439,9 @@ class WidefieldImager:
     def _image_at_lattice(self, k: int) -> np.ndarray:
         """Image with focus exactly on lattice position k (memoized)."""
         if k not in self._image_cache:
-            start = self._plane_lattice[0] - k - self._min_offset
+            if not self._can_compute(k):
+                raise RuntimeError(f"OTFs for focus lattice position {k} are not computed yet")
+            start = self._otf_start(k)
             otfs = self.otfs[start:start + self._plane_lattice.size]  # defocus z_j - z_f
             spectrum = np.einsum("jab,jab->ab", self._specimen_spectra, otfs)
             padded = sfft.irfft2(spectrum, s=(self.setup.internal_padded_size_px,) * 2)
@@ -379,15 +476,22 @@ class ImagerCache:
     Imagers that differ only in stage position share one set of OTFs, so a
     new stage position only re-renders the specimen (the slow OTFs are reused).
 
+    OTFs are computed by OtfBuilders, step by step; the dyes of one objective
+    and medium can share one diffraction integral (`group`, see ProfileBuilder).
+    An imager may be created while its OTFs are still being finished.
+
     The least recently used imager is dropped when the total memory exceeds
     `memory_budget_mb`; the `keep_recent` most recently used imagers (all
     those needed for the current frame, e.g. one per dye) are always kept.
     """
 
+    PROFILE_CACHE_SIZE = 6  # shared profile tables kept (a few MB each)
+
     def __init__(self, memory_budget_mb: float = 800.0) -> None:
         self.memory_budget_mb = memory_budget_mb
         self._imagers: OrderedDict[tuple, WidefieldImager] = OrderedDict()
         self._builders: dict[tuple, OtfBuilder] = {}  # OTFs being computed step by step
+        self._profiles: OrderedDict[tuple, ProfileBuilder] = OrderedDict()
 
     def get(
         self,
@@ -396,53 +500,91 @@ class ImagerCache:
         focus_range_um: tuple[float, float] | None = None,
         stage_xy_um: tuple[float, float] = (0.0, 0.0),
         keep_recent: int = 1,
+        group: tuple[tuple, ...] | None = None,
     ) -> WidefieldImager:
-        """Return the cached imager for these settings, creating it if needed."""
+        """Return the cached imager for these settings, creating it if needed.
+
+        Without any OTFs yet, they are computed now (all of them). If a
+        builder is still at work, the imager shares its unfinished OTFs.
+        """
         key = (setup, specimen, focus_range_um, stage_xy_um)
         if key in self._imagers:
             self._imagers.move_to_end(key)
         else:
-            otfs = self._finished_otfs(key[:3])
-            if otfs is None:  # compute now (or finish a background computation)
-                self.builder(setup, specimen, focus_range_um).advance()
-                otfs = self._finished_otfs(key[:3])
-            self._imagers[key] = WidefieldImager(setup, specimen, focus_range_um, stage_xy_um, otfs)
-            self._builders.pop(key[:3], None)
+            optics = self.optics(key[:3])
+            if optics is None:  # compute now
+                self.builder(setup, specimen, focus_range_um, group).advance()
+                optics = self.optics(key[:3])
+            otfs, ready = optics
+            self._imagers[key] = WidefieldImager(
+                setup, specimen, focus_range_um, stage_xy_um, otfs, None if ready.all() else ready,
+            )
+            if ready.all():
+                self._builders.pop(key[:3], None)
         self.enforce_budget(keep_recent)
         return self._imagers[key]
 
-    def _finished_otfs(self, optics_key: tuple) -> np.ndarray | None:
-        """OTFs for (setup, specimen, focus range) if available: from a cached imager or a finished builder."""
+    def optics(self, optics_key: tuple) -> tuple[np.ndarray, np.ndarray] | None:
+        """(OTFs, finished-plane mask) for (setup, specimen, focus range), finished
+        or still being computed; None if nothing was started."""
+        builder = self._builders.get(optics_key)
+        if builder is not None:
+            return builder.otfs, builder.ready
         donor = next((im for k, im in self._imagers.items() if k[:3] == optics_key), None)
         if donor is not None:
-            return donor.otfs
-        builder = self._builders.get(optics_key)
-        return builder.otfs if builder is not None and builder.done else None
+            return donor.otfs, np.ones(donor.otfs.shape[0], dtype=bool)
+        return None
 
-    def builder(self, setup, specimen, focus_range_um=None) -> OtfBuilder:
-        """The step-by-step OTF computation for this setup (started on first request)."""
+    def builder(self, setup, specimen, focus_range_um=None, group: tuple[tuple, ...] | None = None) -> OtfBuilder:
+        """The step-by-step OTF computation for this setup (started on first request).
+
+        `group`: optics keys (setup, specimen, focus range) of all dyes that
+        should share one diffraction integral (same objective and medium).
+        """
         key = (setup, specimen, focus_range_um)
         if key not in self._builders:
-            self._builders[key] = OtfBuilder(setup, otf_defocus_um(setup, specimen, focus_range_um))
+            profiles = self._profile_builder(group) if group and key in group else None
+            self._builders[key] = OtfBuilder(setup, otf_defocus_um(setup, specimen, focus_range_um), profiles)
         return self._builders[key]
+
+    def _profile_builder(self, group: tuple[tuple, ...]) -> ProfileBuilder:
+        if group not in self._profiles:
+            self._profiles[group] = ProfileBuilder([(k[0], otf_defocus_um(*k)) for k in group])
+            while len(self._profiles) > self.PROFILE_CACHE_SIZE:
+                self._profiles.popitem(last=False)
+        self._profiles.move_to_end(group)
+        return self._profiles[group]
 
     def keep_builders(self, optics_keys: set[tuple]) -> None:
         """Drop unfinished OTF computations not in `optics_keys` ((setup, specimen, focus range)),
-        e.g. after the student switched on before they finished; this frees their memory."""
+        e.g. after the student switched on before they finished; this frees their memory.
+        Imagers sharing their unfinished OTFs are dropped too."""
         for key in [k for k in self._builders if k not in optics_keys]:
-            del self._builders[key]
+            builder = self._builders.pop(key)
+            if not builder.done:
+                for k in [k for k, im in self._imagers.items() if im.otfs is builder.otfs]:
+                    del self._imagers[k]
 
     def setups(self) -> list[ImagingSetup]:
-        """Setups of all cached imagers."""
-        return [key[0] for key in self._imagers]
+        """Setups of all cached imagers and OTF computations."""
+        return [key[0] for key in self._imagers] + [key[0] for key in self._builders]
 
     def has(self, setup, specimen, focus_range_um=None, stage_xy_um=(0.0, 0.0)) -> bool:
         """True if an imager for exactly these settings is cached (no setup needed)."""
         return (setup, specimen, focus_range_um, stage_xy_um) in self._imagers
 
     def has_otfs(self, setup, specimen, focus_range_um=None) -> bool:
-        """True if the OTFs for this setup are ready (a new stage position is then fast)."""
-        return self._finished_otfs((setup, specimen, focus_range_um)) is not None
+        """True if all OTFs for this setup are ready (a new stage position is then fast)."""
+        optics = self.optics((setup, specimen, focus_range_um))
+        return optics is not None and bool(optics[1].all())
+
+    def has_otfs_at(self, setup, specimen, focus_range_um, z_focus_um: float) -> bool:
+        """True if the OTFs needed for an image at this focus are ready."""
+        optics = self.optics((setup, specimen, focus_range_um))
+        if optics is None:
+            return False
+        start, stop = otf_window(setup, specimen, focus_range_um, z_focus_um)
+        return bool(optics[1][start:stop].all())
 
     @property
     def memory_mb(self) -> float:
@@ -450,7 +592,8 @@ class ImagerCache:
         imagers = self._imagers.values()
         unique_otfs = {id(im.otfs): im.otfs.nbytes for im in imagers}
         unique_otfs.update({id(b.otfs): b.otfs.nbytes for b in self._builders.values()})
-        return (sum(im.own_memory_mb * 1e6 for im in imagers) + sum(unique_otfs.values())) / 1e6
+        profiles = sum(b.profiles.values.nbytes for b in self._profiles.values() if b.done)
+        return (sum(im.own_memory_mb * 1e6 for im in imagers) + sum(unique_otfs.values()) + profiles) / 1e6
 
     def enforce_budget(self, keep_recent: int = 1) -> None:
         """Drop least recently used imagers until within the memory budget."""

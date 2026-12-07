@@ -225,7 +225,10 @@ def test_63x_pixels_are_coarser_than_strict_nyquist():
 
 def test_pixel_integrated_psf_matches_brute_force_airy():
     """Every pixel, corners included, equals the Airy pattern averaged over the
-    pixel area (15 x 15 sub-samples), scaled by pixel area / plane energy."""
+    pixel area (15 x 15 sub-samples), scaled by pixel area / plane energy.
+    The simulator integrates with 2 x 2 Gauss-Legendre nodes per pixel
+    (psf.PIXEL_QUADRATURE_NODES): within ~0.5 % of the peak for a sharp in-focus
+    point at 63x (3 x 3 nodes: 0.12 %), far below camera noise."""
     size_px, sub = 16, 15
     psf = psf_3d(OIL_63X, GFP_EMISSION_NM, PIXEL_63X_NM, [0.0], size_px=size_px)[0]
 
@@ -235,4 +238,4 @@ def test_pixel_integrated_psf_matches_brute_force_airy():
     pixel_means = airy.reshape(size_px, sub, size_px, sub).mean(axis=(1, 3))
     expected = pixel_means * PIXEL_63X_NM**2 / psf_plane_energy_nm2(GFP_EMISSION_NM, 1.4)
 
-    np.testing.assert_allclose(psf, expected, atol=2e-3 * expected.max())
+    np.testing.assert_allclose(psf, expected, atol=7e-3 * expected.max())
