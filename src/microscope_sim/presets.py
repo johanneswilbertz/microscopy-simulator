@@ -216,6 +216,59 @@ FILTER_CUBES: dict[str, FilterCube] = {
 # Laser lines of the light source (each can be switched on or off).
 LASER_LINES_NM: tuple[float, ...] = (405.0, 488.0, 561.0, 640.0)
 
+QUAD_CUBE_NAME = "Quad band (405/488/561/640)"
+
+
+@dataclass(frozen=True)
+class Channel:
+    """One channel of a multi-channel acquisition (one camera frame each).
+
+    Sequential mode: the channel's own single-band cube and only its laser.
+    Simultaneous excitation: all channel lasers through the quad dichroic,
+    and a filter wheel in front of the camera puts `wheel_emission_band_nm`
+    (one window of the quad dichroic) into the beam for this channel's frame.
+    """
+
+    name: str
+    laser_nm: float
+    cube_name: str
+    wheel_emission_band_nm: tuple[float, float]  # (center, full width)
+    color_rgb: tuple[float, float, float]  # false color in the overlay (0-1)
+
+
+CHANNELS: dict[str, Channel] = {
+    channel.name: channel
+    for channel in (
+        # Blue / green / magenta / grey: distinguishable with red-green color blindness.
+        Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0)),
+        Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0)),
+        Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0)),
+        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (0.6, 0.6, 0.6)),
+    )
+}
+
+
+def emission_wheel_path(channel: Channel) -> FilterCube:
+    """Quad dichroic (all four laser lines) + this channel's emission filter in the wheel."""
+    return FilterCube(
+        f"Quad dichroic + {channel.name} emitter",
+        FILTER_CUBES[QUAD_CUBE_NAME].excitation_bands_nm,
+        (channel.wheel_emission_band_nm,),
+    )
+
+
+# Every light path an acquisition can use: the turret cubes, plus the
+# quad dichroic with each emission-wheel filter (simultaneous excitation).
+LIGHT_PATHS: dict[str, FilterCube] = {
+    **FILTER_CUBES,
+    **{path.name: path for path in map(emission_wheel_path, CHANNELS.values())},
+}
+
+# Time to change the light path between two channels: a motorized cube turret
+# is slow, a fast emission filter wheel is ~10x faster; lasers switch in us (AOTF).
+CUBE_TURRET_SWITCH_S: float = 0.5
+FILTER_WHEEL_SWITCH_S: float = 0.05
+
 # Transmission of a filter inside its pass band (hard-coated interference filters).
 FILTER_PASSBAND_TRANSMISSION: float = 0.93
 # Emission path without the emission filter band (dichroic, tube lens, glass).

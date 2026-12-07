@@ -131,12 +131,21 @@ def photons_per_fluorophore(
     return k_exc * fluorophore.quantum_yield * eta * EMISSION_PATH_TRANSMISSION * exposure_ms * 1.0e-3
 
 
+def line_powers_mw(lasers_on_nm: tuple[float, ...], laser_power_mw: float | tuple[float, ...]) -> dict[float, float]:
+    """Power of each laser line that is on: one value for all, or one per line."""
+    if isinstance(laser_power_mw, (int, float)):
+        return {nm: float(laser_power_mw) for nm in lasers_on_nm}
+    if len(laser_power_mw) != len(lasers_on_nm):
+        raise ValueError("give one laser power per laser line that is on")
+    return dict(zip(lasers_on_nm, map(float, laser_power_mw)))
+
+
 def photons_per_molecule(
     fluorophore: Fluorophore,
     objective: Objective,
     cube: FilterCube,
     lasers_on_nm: tuple[float, ...],
-    laser_power_mw: float,
+    laser_power_mw: float | tuple[float, ...],
     exposure_ms: float,
     camera_pixel_size_um: float,
     image_size_px: int,
@@ -144,15 +153,18 @@ def photons_per_molecule(
 ) -> float:
     """Mean photons from one molecule of this dye reaching the camera through a filter cube.
 
-    N = sum over usable lines [k_exc(lambda_line, a(lambda_line))] * QY * eta * T_optics * F_em * t
+    N = sum over usable lines [k_exc(lambda_line, P_line, a(lambda_line))] * QY * eta * T_optics * F_em * t
     Every laser line that is on and passes the cube's excitation filter
-    delivers `laser_power_mw`; a(lambda) and F_em come from spectra.py.
+    delivers its power: `laser_power_mw` is one value for all lines or one
+    per line in `lasers_on_nm`. a(lambda) and F_em come from spectra.py.
     Zero if no line passes or the dye emits nothing in the emission band.
     """
     area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
-    irradiance = irradiance_mw_per_um2(laser_power_mw, area_um2)
+    powers_mw = line_powers_mw(lasers_on_nm, laser_power_mw)
     k_exc = sum(
-        excitation_rate_per_s(irradiance, fluorophore, nm, relative_excitation(fluorophore, nm))
+        excitation_rate_per_s(
+            irradiance_mw_per_um2(powers_mw[nm], area_um2), fluorophore, nm, relative_excitation(fluorophore, nm),
+        )
         for nm in usable_laser_lines_nm(cube, lasers_on_nm)
     )
     na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)

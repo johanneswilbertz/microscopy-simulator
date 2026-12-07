@@ -23,13 +23,25 @@ def _is_mo_ui_call(node: ast.AST) -> bool:
     )
 
 
+def _help_key_in_label(call: ast.Call) -> str | None:
+    """'x' if the control's label is built from HELP["x"] (e.g. label=HELP["x"].label)."""
+    for keyword in call.keywords:
+        if keyword.arg != "label":
+            continue
+        for node in ast.walk(keyword.value):
+            if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "HELP"
+                    and isinstance(node.slice, ast.Constant)):
+                return node.slice.value
+    return None
+
+
 def _controls(tree: ast.AST) -> tuple[list[ast.Call], dict[int, str]]:
-    """All mo.ui calls, and the help id of each: its key inside
+    """All mo.ui calls, and the help id of each: the HELP key its label is
+    built from (works for controls created in loops), else its key inside
     mo.ui.dictionary({...}), or the variable it is assigned to
-    (e.g. `stage_view = mo.ui.anywidget(...)`). Controls in a plain dict
-    would not be reactive, so they get no help id."""
+    (e.g. `stage_view = mo.ui.anywidget(...)`)."""
     calls = [n for n in ast.walk(tree) if _is_mo_ui_call(n) and n.func.attr not in NOT_STUDENT_CONTROLS]
-    keyed = {}
+    keyed = {id(call): key for call in calls if (key := _help_key_in_label(call)) is not None}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             if _is_mo_ui_call(node.value):
@@ -38,7 +50,7 @@ def _controls(tree: ast.AST) -> tuple[list[ast.Call], dict[int, str]]:
             node = node.args[0]  # only dicts wrapped in mo.ui.dictionary are reactive
             for key, value in zip(node.keys, node.values):
                 if isinstance(key, ast.Constant) and _is_mo_ui_call(value):
-                    keyed[id(value)] = key.value
+                    keyed.setdefault(id(value), key.value)
     return calls, keyed
 
 

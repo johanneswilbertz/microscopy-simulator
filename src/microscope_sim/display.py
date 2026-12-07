@@ -48,3 +48,23 @@ def to_display_rgb(
         rgb[adu >= camera.max_adu] = HI_COLOR_RGB
         rgb[adu <= 0] = LO_COLOR_RGB
     return rgb
+
+
+def false_color_overlay(
+    frames_adu: list[np.ndarray],
+    limits_adu: list[tuple[float, float]],
+    colors_rgb: list[tuple[float, float, float]],
+) -> np.ndarray:
+    """Additive false-color merge of several channels. Returns (H, W, 3) uint8.
+
+    Each channel is scaled linearly between its own (black, white) limits to
+    0-1, multiplied by its color and added; sums above 1 are clipped (white).
+    Where two channels overlap their colors add (green + magenta = white),
+    which is why the overlay can suggest colocalization that is only
+    bleed-through: always check the single channels.
+    """
+    rgb = np.zeros((*frames_adu[0].shape, 3), dtype=np.float32)
+    for adu, (black, white), color in zip(frames_adu, limits_adu, colors_rgb):
+        level = np.clip((adu.astype(np.float32) - black) / max(white - black, 1e-9), 0.0, 1.0)
+        rgb += level[..., None] * np.asarray(color, dtype=np.float32)
+    return (np.clip(rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
