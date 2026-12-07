@@ -104,3 +104,27 @@ def test_immersion_changes_are_explained_and_cached_separately():
     assert fresh.effective_numerical_aperture(no_oil) == 1.0
     # 10x never touches the drop: no new optics needed
     assert fresh.lens_medium(_settings(objective_name="10x / 0.30 Dry", immersion_name="Immersion oil")) is None
+
+
+def test_preview_then_background_build_gives_the_exact_image():
+    """A new objective first shows a quick preview with the same total light;
+    after the optics are built in short slices, exact frames are fast."""
+    import time
+    from dataclasses import replace
+    microscope = VirtualMicroscope(seed=0)
+    settings = AcquisitionSettings(
+        "Cultured cells (DAPI, EGFP, mCherry)", "40x / 0.75 Dry", 1.5, laser_power_mw=0.1, exposure_ms=100.0,
+    )
+    microscope.acquire(settings)
+    oil = replace(settings, objective_name="63x / 1.40 Oil", immersion_name="Immersion oil")
+    assert not microscope.optics_ready(oil)
+    preview = microscope.mean_photon_image(oil, preview=True)
+    assert not microscope.optics_ready(oil)  # the preview computes no exact optics
+    slices = 0
+    while not microscope.build_optics([oil], time_budget_ms=100.0):
+        slices += 1
+    assert slices >= 2 and microscope.optics_ready(oil)
+    start = time.perf_counter()
+    exact = microscope.mean_photon_image(oil)
+    assert time.perf_counter() - start < 0.2  # everything for this view is ready
+    assert preview.sum() == pytest.approx(exact.sum(), rel=0.05)

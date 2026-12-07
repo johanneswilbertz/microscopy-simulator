@@ -81,12 +81,56 @@ HELP: dict[str, HelpEntry] = {
         "dose (bleaching) without improving the image of your dye.",
     ),
     "laser_power_mw": HelpEntry(
-        label="Excitation power (mW)",
-        physics="Light power of each laser line that is on, spread over the field of view. Each "
+        label="Laser power (mW)",
+        physics="Each laser line that is on has its own power, spread over the field of view. Each "
         "fluorophore emits in proportion to the irradiance (power per area).",
         image="More power gives a brighter image and relatively less noise, until pixels saturate.",
         trade_offs="Signal grows with power x exposure, but so does the light dose: photobleaching and "
         "phototoxicity. Use the lowest power that gives enough signal-to-noise.",
+    ),
+    "acquisition_mode": HelpEntry(
+        label="Acquisition",
+        physics="Single channel: one camera frame with the filter cube and lasers you choose. "
+        "Multi-channel: one frame per channel, recorded one after another on the single camera, "
+        "merged in false colors.",
+        image="Multi-channel shows a color overlay of all channels, with each channel in grey below it.",
+        trade_offs="Every extra channel costs time and light. The overlay looks convincing, but "
+        "bleed-through can fake colocalization: always check the single channels.",
+    ),
+    "excitation_mode": HelpEntry(
+        label="Excitation",
+        physics="Sequential: each channel uses its own filter cube and only its own laser. "
+        "Simultaneous excitation: all channel lasers stay on through a quad-band dichroic, and a fast "
+        "filter wheel in front of the camera picks each channel's emission.",
+        image="Simultaneous excitation adds bleed-through: e.g. DAPI, lit by 405 nm during the GFP "
+        "frame, leaks into the GFP channel.",
+        trade_offs="Simultaneous is faster (filter wheel ~0.05 s vs. cube turret ~0.5 s per switch) but "
+        "lights every dye during every frame: more bleaching, more crosstalk. Sequential is the safer "
+        "choice for quantification.",
+    ),
+    "channel_on": HelpEntry(
+        label="{channel} ({laser_nm:.0f} nm)",
+        physics="Adds this channel to the acquisition: one more camera frame with its laser and "
+        "emission filter.",
+        image="The channel appears in the overlay in its false color and as a grey image below it.",
+        trade_offs="Record only the channels you need: each adds time and light dose. A channel "
+        "without its dye (Cy5 here) still shows noise and bleed-through from other dyes.",
+    ),
+    "channel_laser_power_mw": HelpEntry(
+        label="Laser power (mW)",
+        physics="Power of this channel's laser line, spread over the field of view.",
+        image="More power: more photons per molecule, a brighter and less noisy channel.",
+        trade_offs="Balance channels with power and exposure, not with display contrast. High power "
+        "bleaches faster; in simultaneous mode this laser also lights the sample during the other "
+        "channels' frames.",
+    ),
+    "channel_exposure_ms": HelpEntry(
+        label="Exposure (ms)",
+        physics="How long the camera collects light for this channel's frame.",
+        image="Longer exposure: a brighter, less noisy channel. Set per channel, so a dim stain can get "
+        "more time than a bright one.",
+        trade_offs="Long exposures slow the acquisition and, in simultaneous mode, keep every laser on "
+        "longer. Watch bright channels for saturation.",
     ),
     "exposure_ms": HelpEntry(
         label="Exposure time (ms)",
@@ -142,6 +186,13 @@ HELP: dict[str, HelpEntry] = {
 # Messages shown while the simulator prepares something slow. Keys match
 # VirtualMicroscope.pending_preparation(); "{objective}" and "{specimen}" are
 # filled in by the app. (title, explanation)
+# Shown while a quick preview is on screen and the exact optics are computed
+# in the background ({title} and {explanation} come from WAIT_MESSAGES).
+PREVIEW_NOTE = (
+    "**Preview:** {title} {explanation} Until then you see simplified optics at half resolution; "
+    "the exact image appears automatically. All controls keep working."
+)
+
 WAIT_MESSAGES: dict[str, tuple[str, str]] = {
     "startup": (
         "Microscope starting up...",
@@ -155,17 +206,17 @@ WAIT_MESSAGES: dict[str, tuple[str, str]] = {
     "objective": (
         "Objective is changing to {objective}...",
         "Computing how this objective blurs light at every focus depth (its 3D point spread "
-        "function). This takes 10-20 s on first use; switching back later is instant.",
+        "function), once per objective; switching back later is instant.",
     ),
     "immersion": (
         "Changing the immersion medium...",
-        "Recomputing how light passes from the coverslip through the new medium into the lens. "
-        "This takes 10-20 s the first time.",
+        "Recomputing how light passes from the coverslip through the new medium into the lens, "
+        "once per medium.",
     ),
     "color": (
         "Preparing a new color...",
         "Light of another wavelength forms a different point spread function (resolution ~ λ/NA), "
-        "so the optics are computed once per dye and objective. This takes 10-20 s the first time.",
+        "so the optics are computed once per dye and objective.",
     ),
     "stage": (
         "Moving the stage...",

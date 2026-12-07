@@ -4,7 +4,7 @@ A virtual fluorescence microscope that runs in your web browser. Choose an objec
 
 **Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads).
 
-> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, the camera and stage navigation work today; multi-channel overlays, photobleaching and $Z$-stacks are next. See the [Roadmap](#project-roadmap).
+> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, the camera and stage navigation work today; photobleaching and $Z$-stacks are next. See the [Roadmap](#project-roadmap).
 
 ---
 
@@ -21,7 +21,7 @@ Learning this on a real microscope takes booked instrument time, expensive sampl
 **This simulator joins these pieces into one fluorescence sandbox:**
 
 - **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
-- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through). Coming next: color overlays, $Z$-stacks and photobleaching.
+- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Coming next: $Z$-stacks and photobleaching.
 - **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
 - **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
@@ -47,7 +47,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Immersion media: missing or wrong immersion, usable NA, spherical aberration
 - [x] Parfocality, working distance, coarse & fine focus
 - [x] Fluorescence spectra, laser lines, filter cubes & bleed-through (live view)
-- [ ] Channel presets, false-color overlay, sequential vs. simultaneous excitation
+- [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
 - [ ] Photobleaching & phototoxicity
 - [ ] $Z$-stacks & deconvolution
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
@@ -100,7 +100,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 
 - **Dyes:** DAPI (358/461 nm), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
 - **Spectra:** smooth approximations, namely a two-sided Gaussian plus a red vibronic shoulder for emission. They are tuned to the values that matter for the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm, EGFP ~0.1 at 405 nm, mCherry ~0.09 at 488 nm) and the emission tails.
-- **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off, one shared power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
+- **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off with its own power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
 - **Image formation per dye:** each dye is imaged with its own emission-wavelength PSF. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
 
 ### Photon budget & camera *(implemented)*
@@ -111,9 +111,15 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 - **Camera (sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning.
 - **Display:** auto-contrast (0.1–99.9 percentile) or raw 16-bit range, and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
 
+### Multi-channel acquisition *(implemented)*
+
+- **Channels:** DAPI (405 nm), GFP (488 nm), mCherry (561 nm) and Cy5 (640 nm), each switched on or off with its own laser power and exposure. With one camera, channels are always recorded one after another.
+- **Sequential:** each channel uses its own single-band cube and only its own laser. A cube turret change takes ~0.5 s.
+- **Simultaneous excitation:** all channel lasers stay on behind the quad-band dichroic; a fast emission filter wheel (~0.05 s per change) picks each channel's band. Faster, but every dye is lit during every frame, so cross-excitation adds bleed-through (e.g. DAPI, excited at 405 nm, leaking into the GFP channel) and the light dose per dye rises.
+- **Display:** false-color overlay (blue / green / magenta / grey, readable with red-green color blindness), each channel auto-contrasted separately, plus a strip of single grey channels. The readout shows photons per molecule of every dye in every channel, the time per multi-channel image and how long each laser lights the sample.
+
 ### Planned models
 
-- **Multi-channel acquisition:** channel presets (cube, laser, power, exposure per channel) and a false-color overlay. **Sequential** acquisition uses one laser and its own cube per channel; **simultaneous excitation** keeps all lasers on behind a quad-band dichroic and switches only the emission filter per channel. It is faster but has more bleed-through. Both record the channels one after another on the single camera.
 - **Photobleaching & phototoxicity:** fluorescence fading with cumulative light dose across exposures and $Z$-stacks; stress phenotypes in live samples.
 - **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
 - **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
@@ -153,7 +159,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 
 - **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo` and `anywidget` (mouse interaction). All run in the browser through Pyodide/WebAssembly.
 - **Zero-install deployment:** the Marimo app is exported as static HTML/WebAssembly and hosted on GitHub Pages. No server is involved, so a whole class can use it at once.
-- **Performance:** a `512 × 512` image grid. Slow work (specimen rendering, optical transfer functions) runs once per specimen, objective and stage position, and is cached. Focus, light power and exposure changes only redo the fast steps, taking ~0.1–0.3 s in the browser.
+- **Performance:** a `512 × 512` image grid. Slow work (specimen rendering, optical transfer functions) runs once per specimen, objective and stage position, and is cached. Focus, light power and exposure changes only redo the fast steps, taking ~0.1–0.3 s in the browser. After a new objective, immersion medium or dye, a quick preview (half resolution, Gaussian PSF model) appears within a second while the exact optics are computed in short background slices; all controls keep working, and the exact image replaces the preview automatically (~3–35 s in the browser, depending on objective and channels). The exact optics are computed efficiently: the pixel integration is one sparse matrix shared by all focus planes, and each OTF is the cosine transform of one PSF quadrant (the PSF is mirror-symmetric).
 - **Readable code:** physical units in variable names (`wavelength_nm`, `z_um`), typed dataclasses for hardware and settings, and seeded random number generators so results are reproducible. Educators can edit all explanation text in one file ([didactic_help.py](src/microscope_sim/didactic_help.py)) without touching code.
 - **Verification:** `pytest` tests check physical invariants:
   - resolution scaling with NA and wavelength;

@@ -30,12 +30,24 @@ Model assumptions
 from collections.abc import Callable, Iterator
 
 import numpy as np
+from scipy import sparse
 from scipy.special import j0
 
 from microscope_sim.aberrations import effective_numerical_aperture, mismatch_pupil_phase
 from microscope_sim.presets import IMAGE_SIZE_PX, ImmersionMedium, Objective
 
-_RADIUS_CHUNK = 1024  # radii per Bessel-matrix block, limits peak memory
+_RADIUS_CHUNK = 512  # radii per Bessel-matrix block: limits peak memory and the length of one step
+_PLANE_CHUNK = 16  # PSF planes turned into pixel grids at once, limits peak memory
+# Beyond the geometric defocus blur plus this many lambda/NA, the PSF is set to
+# zero. The Airy tail out there holds < 0.3 % of the light (encircled energy
+# outside v = k NA r is ~ 2 / (pi v)), invisible in the image, and skipping it
+# makes low-magnification optics (very wide fields) several times faster.
+PSF_TAIL_RADII = 40.0
+# Pupil samples per oscillation of the diffraction integrand. 8 changes an
+# unaberrated PSF by < 0.2 % of its peak compared with 16; a strongly
+# aberrated pupil (wrong immersion medium) oscillates irregularly and needs 16.
+SAMPLES_PER_CYCLE = 8
+SAMPLES_PER_CYCLE_ABERRATED = 16
 
 
 def _pupil_sample_count(
@@ -87,6 +99,24 @@ def radial_psf(
     Returns an array of shape (len(z_um), len(r_nm)).
     """
     r_nm = np.atleast_1d(np.asarray(r_nm, dtype=float))
+    intensity = np.empty((np.size(z_um), r_nm.size))
+    for start, block in _radial_psf_blocks(
+        r_nm, z_um, wavelength_nm, numerical_aperture, refractive_index, samples_per_cycle,
+        pupil_phase_rad, aberration_cycles,
+    ):
+        intensity[:, start:start + block.shape[1]] = block
+    return intensity
+
+
+def _radial_psf_blocks(
+    r_nm, z_um, wavelength_nm, numerical_aperture, refractive_index, samples_per_cycle,
+    pupil_phase_rad=None, aberration_cycles=0.0,
+) -> Iterator[tuple[int, np.ndarray]]:
+    """`radial_psf` in blocks of radii: yields (first radius index, intensity (n_z, n_block)).
+
+    Each block is a short piece of work, so long computations can pause in between.
+    """
+    r_nm = np.atleast_1d(np.asarray(r_nm, dtype=float))
     z_nm = np.atleast_1d(np.asarray(z_um, dtype=float)) * 1000.0
     k_per_nm = 2.0 * np.pi / wavelength_nm
 
@@ -101,12 +131,15 @@ def radial_psf(
     n_cos_theta = np.sqrt(refractive_index**2 - (numerical_aperture * rho) ** 2)
     defocus_phase = np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
 
-    amplitude = np.empty((r_nm.size, z_nm.size), dtype=complex)
     for start in range(0, r_nm.size, _RADIUS_CHUNK):
         r_block = r_nm[start:start + _RADIUS_CHUNK]
         bessel = j0(k_per_nm * numerical_aperture * np.outer(r_block, rho))
-        amplitude[start:start + _RADIUS_CHUNK] = (bessel * weights) @ defocus_phase
-    return np.abs(amplitude.T) ** 2
+        if np.iscomplexobj(weights):
+            block = np.abs((bessel * weights) @ defocus_phase) ** 2
+        else:  # real pupil: two real matrix products are half the work of one complex product
+            weighted = bessel * weights
+            block = (weighted @ defocus_phase.real) ** 2 + (weighted @ defocus_phase.imag) ** 2
+        yield start, block.T
 
 
 def psf_plane_energy_nm2(wavelength_nm: float, numerical_aperture: float) -> float:
@@ -146,7 +179,32 @@ def _quadrant_subpixel_samples(
     return r_nm.reshape(n_q, oversample, n_q, oversample), sub_weights
 
 
-def iter_psf_planes(
+def _pixel_integration_matrix(
+    r_sub_nm: np.ndarray, sub_weights: np.ndarray, radial_step_nm: float, n_radii: int
+) -> sparse.csr_matrix:
+    """Sparse matrix M with pixel_means = M @ profile for any radial profile.
+
+    Each quadrant pixel (row) averages its sub-pixel samples with the
+    quadrature weights, and each sample interpolates the profile linearly
+    between its two neighbouring radii on the uniform grid. This is exactly
+    np.interp followed by the quadrature sum, but the geometry is worked out
+    once and shared by every defocus plane (a large speed-up).
+    """
+    n_q, oversample = r_sub_nm.shape[0], r_sub_nm.shape[1]
+    position = (r_sub_nm / radial_step_nm).transpose(0, 2, 1, 3).reshape(n_q * n_q, oversample**2)
+    lower = np.minimum(position.astype(np.int64), n_radii - 2)
+    fraction = position - lower
+    weight = np.outer(sub_weights, sub_weights).ravel()[None, :]
+    rows = np.repeat(np.arange(n_q * n_q), oversample**2)
+    matrix = sparse.coo_matrix(
+        (np.concatenate([(weight * (1 - fraction)).ravel(), (weight * fraction).ravel()]),
+         (np.concatenate([rows, rows]), np.concatenate([lower.ravel(), lower.ravel() + 1]))),
+        shape=(n_q * n_q, n_radii),
+    )
+    return matrix.tocsr()
+
+
+def iter_psf_quadrants(
     objective: Objective,
     wavelength_nm: float,
     pixel_size_nm: float,
@@ -155,12 +213,34 @@ def iter_psf_planes(
     oversample: int = 3,
     lens_medium: ImmersionMedium | None = None,
 ) -> Iterator[np.ndarray]:
-    """Yield pixel-integrated PSF planes (size_px x size_px), one per z_um.
+    """Yield one quadrant per z_um (see `psf_quadrant_steps`)."""
+    for step in psf_quadrant_steps(objective, wavelength_nm, pixel_size_nm, z_um, size_px, oversample, lens_medium):
+        if step is not None:
+            yield step[1]
 
-    Same result as `psf_3d`, but one plane at a time so callers can process
-    many defocus values without holding the whole 3D stack in memory. The
-    radial profiles for all planes are computed together, which shares the
-    expensive Bessel-function evaluation between planes.
+
+def psf_quadrant_steps(
+    objective: Objective,
+    wavelength_nm: float,
+    pixel_size_nm: float,
+    z_um: np.ndarray,
+    size_px: int = IMAGE_SIZE_PX,
+    oversample: int = 3,
+    lens_medium: ImmersionMedium | None = None,
+) -> Iterator[tuple[int, np.ndarray] | None]:
+    """Compute PSF quadrants in short steps: yields None after each piece of
+    work and (plane index, quadrant) for each finished plane, in z order.
+    A caller can stop between steps and resume later (a long computation then
+    never blocks the app for more than a fraction of a second).
+
+    Each quadrant holds the pixel-integrated PSF values at pixel offsets
+    0 .. size_px // 2 from the center, shape (size_px // 2 + 1,) * 2.
+
+    The PSF is mirror-symmetric in x and y, so this quadrant holds the whole
+    plane (`iter_psf_planes` unfolds it). Planes come one at a time so callers
+    can process many defocus values without holding the 3D stack in memory.
+    The radial profiles for all planes are computed together, which shares
+    the expensive Bessel-function evaluation between planes.
 
     `lens_medium` is the medium actually between lens and coverslip (None =
     the design medium). A mismatch lowers the usable NA and adds spherical
@@ -178,17 +258,45 @@ def iter_psf_planes(
     r_fine_nm = np.arange(0.0, r_sub_nm.max() + 2 * radial_step_nm, radial_step_nm)
     if r_fine_nm[-1] < r_sub_nm.max():
         raise RuntimeError("Radial PSF grid does not reach the grid corners")
-    profiles = radial_psf(
-        r_fine_nm, z_um, wavelength_nm, na, objective.immersion.refractive_index,
-        pupil_phase_rad=pupil_phase, aberration_cycles=aberration_cycles,
-    )
+    n_computed = r_fine_nm.size
+    if pupil_phase is None:  # aberrated PSFs spread further: always computed out to the corners
+        n = objective.immersion.refractive_index
+        blur_nm = np.abs(z_um).max() * 1000.0 * na / np.sqrt(n**2 - na**2)
+        r_needed_nm = blur_nm + PSF_TAIL_RADII * wavelength_nm / na
+        n_computed = min(n_computed, int(np.ceil(r_needed_nm / radial_step_nm)) + 2)
+    profiles = np.zeros((z_um.size, r_fine_nm.size))
+    for start, block in _radial_psf_blocks(
+        r_fine_nm[:n_computed], z_um, wavelength_nm, na, objective.immersion.refractive_index,
+        SAMPLES_PER_CYCLE if pupil_phase is None else SAMPLES_PER_CYCLE_ABERRATED, pupil_phase, aberration_cycles,
+    ):
+        profiles[:, start:start + block.shape[1]] = block
+        yield None
 
     pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)
+    integrate = _pixel_integration_matrix(r_sub_nm, sub_weights, radial_step_nm, r_fine_nm.size)
+    yield None
+    n_q = r_sub_nm.shape[0]
+    for start in range(0, len(profiles), _PLANE_CHUNK):
+        chunk = profiles[start:start + _PLANE_CHUNK]
+        pixel_means = (integrate @ chunk.T).T * pixel_area_fraction  # (planes, n_q * n_q)
+        for offset, quadrant in enumerate(pixel_means.astype(np.float32).reshape(-1, n_q, n_q)):
+            yield start + offset, quadrant
+
+
+def iter_psf_planes(
+    objective: Objective,
+    wavelength_nm: float,
+    pixel_size_nm: float,
+    z_um: np.ndarray,
+    size_px: int = IMAGE_SIZE_PX,
+    oversample: int = 3,
+    lens_medium: ImmersionMedium | None = None,
+) -> Iterator[np.ndarray]:
+    """Yield pixel-integrated PSF planes (size_px x size_px, centered), one per z_um."""
     abs_offsets = np.abs(np.arange(size_px) - size_px // 2)
-    for profile in profiles:
-        sub_samples = np.interp(r_sub_nm, r_fine_nm, profile)
-        pixel_means = np.einsum("aibj,i,j->ab", sub_samples, sub_weights, sub_weights)
-        quadrant = (pixel_means * pixel_area_fraction).astype(np.float32)
+    for quadrant in iter_psf_quadrants(
+        objective, wavelength_nm, pixel_size_nm, z_um, size_px, oversample, lens_medium,
+    ):
         yield quadrant[np.ix_(abs_offsets, abs_offsets)]
 
 

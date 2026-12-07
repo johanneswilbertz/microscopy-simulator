@@ -57,14 +57,16 @@ Sampling
 
 import math
 from collections import OrderedDict
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 
 import numpy as np
 import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promotes to double)
 
 from microscope_sim import optics
+from microscope_sim.aberrations import effective_numerical_aperture
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
-from microscope_sim.psf import iter_psf_planes
+from microscope_sim.psf import psf_quadrant_steps
 from microscope_sim.sampling import cubic_weights
 from microscope_sim.specimens import Specimen, add_bead_spectra, rasterize
 
@@ -89,6 +91,7 @@ class ImagingSetup:
     padding_px: int = 64
     axial_oversampling: float = 2.0
     lens_medium: ImmersionMedium | None = None  # medium under the lens; None = design medium
+    allow_subpixels: bool = True  # False for quick previews: always compute on the camera grid
 
     @property
     def pixel_size_nm(self) -> float:
@@ -102,6 +105,8 @@ class ImagingSetup:
         Chosen so the internal pixel is at most MAX_UNDERSAMPLING times the
         strict Nyquist pixel lambda / (4 NA).
         """
+        if not self.allow_subpixels:
+            return 1
         nyquist_nm = self.emission_wavelength_nm / (4 * self.objective.numerical_aperture)
         return max(1, math.ceil(self.pixel_size_nm / (MAX_UNDERSAMPLING * nyquist_nm)))
 
@@ -129,6 +134,102 @@ def _lattice(low_um: float, high_um: float, step_um: float, margin: int = 0) -> 
     return np.arange(first, last + 1)
 
 
+def _lattices(setup: ImagingSetup, specimen: Specimen, focus_range_um: tuple[float, float] | None):
+    """(focus range, specimen-plane lattice, focus lattice) in units of the z step."""
+    dz_um = setup.z_step_um
+    z_low_um, z_high_um = specimen.z_range_um
+    if focus_range_um is None:
+        margin_um = max(2.0, 4 * dz_um)
+        focus_range_um = (z_low_um - margin_um, z_high_um + margin_um)
+    focus_range_um = (float(focus_range_um[0]), float(focus_range_um[1]))
+    return (focus_range_um, _lattice(z_low_um, z_high_um, dz_um, _CUBIC_MARGIN),
+            _lattice(*focus_range_um, dz_um, _CUBIC_MARGIN))
+
+
+def otf_defocus_um(
+    setup: ImagingSetup, specimen: Specimen, focus_range_um: tuple[float, float] | None = None
+) -> np.ndarray:
+    """Every defocus (specimen plane minus focus) an imager of this specimen needs an OTF for."""
+    _, planes, focus = _lattices(setup, specimen, focus_range_um)
+    return np.arange(planes[0] - focus[-1], planes[-1] - focus[0] + 1) * setup.z_step_um
+
+
+class OtfBuilder:
+    """Computes the OTFs of one setup in short steps, so a long computation can
+    run in the background while the app stays usable (`advance`).
+
+    The OTF is the Fourier transform of the PSF. Because each PSF plane is
+    mirror-symmetric in x and y, its transform equals the 2D cosine
+    transform (DCT-I) of one quadrant, which is ~4x less work than an FFT
+    of the full plane and gives the same numbers (rfft2 layout: rows
+    P/2+1 .. P-1 mirror rows P/2-1 .. 1).
+    """
+
+    def __init__(self, setup: ImagingSetup, defocus_um: np.ndarray) -> None:
+        size = setup.internal_padded_size_px
+        if size % 2:
+            raise ValueError("the internal grid size must be even")
+        self.otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
+        self.done = False
+        self._steps = self._run(setup, defocus_um)
+
+    def _run(self, setup: ImagingSetup, defocus_um: np.ndarray):
+        half = setup.internal_padded_size_px // 2
+        rows = np.r_[0:half + 1, half - 1:0:-1]
+        for step in psf_quadrant_steps(
+            setup.objective, setup.emission_wavelength_nm, setup.internal_pixel_size_nm, defocus_um,
+            size_px=setup.internal_padded_size_px, lens_medium=setup.lens_medium,
+        ):
+            if step is not None:
+                index, quadrant = step
+                self.otfs[index] = sfft.dctn(quadrant, type=1)[rows]
+            yield
+
+    def advance(self, time_budget_ms: float = math.inf) -> bool:
+        """Work for up to `time_budget_ms` (one step at least). Returns True when all OTFs are done."""
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        while not self.done:
+            try:
+                next(self._steps)
+            except StopIteration:
+                self.done = True
+            if time.perf_counter() >= deadline_s:
+                break
+        return self.done
+
+
+def preview_setup(setup: ImagingSetup) -> ImagingSetup:
+    """A 4x cheaper setup for quick previews: half the pixels per axis (twice the
+    pixel size), fewer depth planes and no sub-pixels."""
+    return replace(
+        setup, camera_pixel_size_um=2 * setup.camera_pixel_size_um, image_size_px=setup.image_size_px // 2,
+        padding_px=setup.padding_px // 2, axial_oversampling=1.0, allow_subpixels=False,
+    )
+
+
+def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray) -> np.ndarray:
+    """Approximate OTFs for quick previews (Gaussian PSF model, no diffraction integral).
+
+    Each plane's PSF is a Gaussian whose variance is the in-focus core,
+    sigma_0 = 0.21 lambda / NA (best Gaussian fit to the Airy disk), plus the
+    geometric defocus blur, sigma_g = |dz| NA / sqrt(n^2 - NA^2) / 2. Light is
+    conserved (OTF = 1 at zero frequency); rings and the exact haze shape are
+    missing, which is fine for the second or so a preview is shown.
+    """
+    medium = setup.lens_medium or setup.objective.immersion
+    na = effective_numerical_aperture(setup.objective, medium)
+    n = setup.objective.immersion.refractive_index
+    pixel_um = setup.internal_pixel_size_nm / 1000.0
+    size = setup.internal_padded_size_px
+    fy2, fx2 = sfft.fftfreq(size, d=pixel_um) ** 2, sfft.rfftfreq(size, d=pixel_um) ** 2
+    sigma0_um = 0.21 * setup.emission_wavelength_nm / 1000.0 / na
+    otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
+    for i, dz_um in enumerate(defocus_um):
+        variance = sigma0_um**2 + (abs(dz_um) * na / math.sqrt(n**2 - na**2) / 2.0) ** 2
+        otfs[i] = np.outer(np.exp(-2 * np.pi**2 * variance * fy2), np.exp(-2 * np.pi**2 * variance * fx2))
+    return otfs
+
+
 def _subpixel_alignment_ramp(size_px: int, subpixels: int) -> np.ndarray:
     """Fourier phase ramp shifting content by (subpixels - 1) / 2 internal pixels
     in x and y, so each block of sub-pixels is centered on its camera pixel."""
@@ -154,21 +255,16 @@ class WidefieldImager:
         setup, specimen and focus range: they do not depend on the stage."""
         self.setup = setup
         self.stage_xy_um = stage_xy_um
-        dz_um = setup.z_step_um
-        z_low_um, z_high_um = specimen.z_range_um
-        if focus_range_um is None:
-            margin_um = max(2.0, 4 * dz_um)
-            focus_range_um = (z_low_um - margin_um, z_high_um + margin_um)
-        self.focus_range_um = (float(focus_range_um[0]), float(focus_range_um[1]))
-        self._plane_lattice = _lattice(z_low_um, z_high_um, dz_um, _CUBIC_MARGIN)
-        self._focus_lattice = _lattice(*self.focus_range_um, dz_um, _CUBIC_MARGIN)
+        self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
 
         in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1]) if any(stage_xy_um) else specimen
         self._specimen_spectra = self._compute_specimen_spectra(in_view)
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
         max_offset = self._plane_lattice[-1] - self._focus_lattice[0]
         if otfs is None:
-            otfs = self._compute_otfs(np.arange(self._min_offset, max_offset + 1) * dz_um)
+            builder = OtfBuilder(setup, np.arange(self._min_offset, max_offset + 1) * setup.z_step_um)
+            builder.advance()
+            otfs = builder.otfs
         self.otfs = otfs
         self._image_cache: dict[int, np.ndarray] = {}
 
@@ -237,20 +333,6 @@ class WidefieldImager:
             spectra *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
         return spectra
 
-    def _compute_otfs(self, defocus_um: np.ndarray) -> np.ndarray:
-        """Real-valued OTFs, shape (n_defocus, P, P // 2 + 1), for each defocus."""
-        s = self.setup
-        size = s.internal_padded_size_px
-        otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
-        planes = iter_psf_planes(
-            s.objective, s.emission_wavelength_nm, s.internal_pixel_size_nm, defocus_um, size_px=size,
-            lens_medium=s.lens_medium,
-        )
-        for i, psf_plane in enumerate(planes):
-            centered = np.fft.ifftshift(psf_plane)  # PSF center -> index (0, 0)
-            otfs[i] = sfft.rfft2(centered).real
-        return otfs
-
     def _to_camera_pixels(self, padded_internal: np.ndarray) -> np.ndarray:
         """Crop away the padding and sum each block of sub-pixels into one camera pixel."""
         s = self.setup
@@ -268,6 +350,11 @@ class WidefieldImager:
             padded = sfft.irfft2(spectrum, s=(self.setup.internal_padded_size_px,) * 2)
             self._image_cache[k] = self._to_camera_pixels(padded).astype(np.float32)
         return self._image_cache[k]
+
+    def ready_at(self, z_focus_um: float) -> bool:
+        """True if the image at this focus needs no new computation."""
+        first, weights = cubic_weights(z_focus_um / self.setup.z_step_um)
+        return all(first + i in self._image_cache for i in range(len(weights)))
 
     def image_at(self, z_focus_um: float) -> np.ndarray:
         """Widefield image (image_size_px x image_size_px) with focus at z_focus_um.
@@ -300,6 +387,7 @@ class ImagerCache:
     def __init__(self, memory_budget_mb: float = 800.0) -> None:
         self.memory_budget_mb = memory_budget_mb
         self._imagers: OrderedDict[tuple, WidefieldImager] = OrderedDict()
+        self._builders: dict[tuple, OtfBuilder] = {}  # OTFs being computed step by step
 
     def get(
         self,
@@ -314,11 +402,35 @@ class ImagerCache:
         if key in self._imagers:
             self._imagers.move_to_end(key)
         else:
-            donor = next((im for k, im in self._imagers.items() if k[:3] == key[:3]), None)
-            otfs = donor.otfs if donor is not None else None
+            otfs = self._finished_otfs(key[:3])
+            if otfs is None:  # compute now (or finish a background computation)
+                self.builder(setup, specimen, focus_range_um).advance()
+                otfs = self._finished_otfs(key[:3])
             self._imagers[key] = WidefieldImager(setup, specimen, focus_range_um, stage_xy_um, otfs)
+            self._builders.pop(key[:3], None)
         self.enforce_budget(keep_recent)
         return self._imagers[key]
+
+    def _finished_otfs(self, optics_key: tuple) -> np.ndarray | None:
+        """OTFs for (setup, specimen, focus range) if available: from a cached imager or a finished builder."""
+        donor = next((im for k, im in self._imagers.items() if k[:3] == optics_key), None)
+        if donor is not None:
+            return donor.otfs
+        builder = self._builders.get(optics_key)
+        return builder.otfs if builder is not None and builder.done else None
+
+    def builder(self, setup, specimen, focus_range_um=None) -> OtfBuilder:
+        """The step-by-step OTF computation for this setup (started on first request)."""
+        key = (setup, specimen, focus_range_um)
+        if key not in self._builders:
+            self._builders[key] = OtfBuilder(setup, otf_defocus_um(setup, specimen, focus_range_um))
+        return self._builders[key]
+
+    def keep_builders(self, optics_keys: set[tuple]) -> None:
+        """Drop unfinished OTF computations not in `optics_keys` ((setup, specimen, focus range)),
+        e.g. after the student switched on before they finished; this frees their memory."""
+        for key in [k for k in self._builders if k not in optics_keys]:
+            del self._builders[key]
 
     def setups(self) -> list[ImagingSetup]:
         """Setups of all cached imagers."""
@@ -329,14 +441,15 @@ class ImagerCache:
         return (setup, specimen, focus_range_um, stage_xy_um) in self._imagers
 
     def has_otfs(self, setup, specimen, focus_range_um=None) -> bool:
-        """True if the OTFs for this setup are cached (a new stage position is then fast)."""
-        return any(key[:3] == (setup, specimen, focus_range_um) for key in self._imagers)
+        """True if the OTFs for this setup are ready (a new stage position is then fast)."""
+        return self._finished_otfs((setup, specimen, focus_range_um)) is not None
 
     @property
     def memory_mb(self) -> float:
         """Total memory, counting shared OTF arrays once."""
         imagers = self._imagers.values()
         unique_otfs = {id(im.otfs): im.otfs.nbytes for im in imagers}
+        unique_otfs.update({id(b.otfs): b.otfs.nbytes for b in self._builders.values()})
         return (sum(im.own_memory_mb * 1e6 for im in imagers) + sum(unique_otfs.values())) / 1e6
 
     def enforce_budget(self, keep_recent: int = 1) -> None:

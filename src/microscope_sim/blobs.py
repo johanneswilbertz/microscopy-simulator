@@ -33,7 +33,8 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
-from scipy import ndimage
+from scipy import fft as sfft
+from scipy import ndimage  # map_coordinates (texture lookup)
 
 RIM_DECAY_UM = 0.4  # width of the brighter rim (peripheral heterochromatin)
 EDGE_TAPER = 0.3  # the cell thins to zero over this outer fraction of the outline (lamellipodia)
@@ -131,19 +132,32 @@ class Blob:
 
 @lru_cache(maxsize=256)
 def _texture_field(seed: int, radius_um: float, texture: tuple, pixel_um: float) -> np.ndarray:
-    """1 + sum of smoothed, normalized white-noise fields on a grid centered on the blob.
+    """1 + smoothed white noise on a grid centered on the blob.
 
+    One white-noise field is filtered in Fourier space with a sum of
+    Gaussians, one per (width, std) in `texture`, weighted by the std; the
+    result is scaled to the total std sqrt(sum std^2) (by Parseval, the
+    variance of filtered unit white noise is the mean of |H|^2).
     The same seed gives the same pattern at every pixel size; for pixels
-    coarser than the grid the field is averaged over one pixel (Gaussian
-    with sigma ~0.4 pixel) so the camera sees the mean, not aliased noise.
+    coarser than the grid the field is also averaged over one pixel
+    (Gaussian with sigma ~0.4 pixel) so the camera sees the mean, not
+    aliased noise.
     """
     n = 2 * int(np.ceil(radius_um / TEXTURE_GRID_UM)) + 5
-    rng = np.random.default_rng(seed)
-    field = np.ones((n, n))
-    for width_um, amplitude in texture:
-        noise = ndimage.gaussian_filter(rng.standard_normal((n, n)), width_um / TEXTURE_GRID_UM, mode="wrap")
-        field += amplitude * noise / noise.std()
+    noise = np.random.default_rng(seed).standard_normal((n, n))
+    fy, fx = sfft.fftfreq(n), sfft.rfftfreq(n)
+
+    def gauss(f, width_steps):  # 1D factor of a separable 2D Gaussian transfer function
+        return np.exp(-2 * np.pi**2 * width_steps**2 * f**2)
+    widths = [w / TEXTURE_GRID_UM for w, _ in texture]
+    amplitudes = [a for _, a in texture]
+    # Variance of the filtered noise = mean of |H|^2 over all frequencies, also separable.
+    variance = sum(a1 * a2 * np.mean(gauss(fy, w1) * gauss(fy, w2)) ** 2
+                   for w1, a1 in zip(widths, amplitudes) for w2, a2 in zip(widths, amplitudes))
+    scale = np.sqrt(sum(a**2 for a in amplitudes) / variance)
+    transfer = sum(scale * a * np.outer(gauss(fy, w), gauss(fx, w)) for w, a in zip(widths, amplitudes))
     pixel_blur = 0.4 * pixel_um / TEXTURE_GRID_UM
     if pixel_blur > 0.5:
-        field = ndimage.gaussian_filter(field, pixel_blur, mode="nearest")
+        transfer *= np.outer(gauss(fy, pixel_blur), gauss(fx, pixel_blur))
+    field = 1.0 + sfft.irfft2(sfft.rfft2(noise) * transfer, s=(n, n))
     return field.astype(np.float32)

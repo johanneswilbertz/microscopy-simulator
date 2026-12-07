@@ -50,28 +50,37 @@ def _():
 
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
-    from microscope_sim.didactic_help import FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, WAIT_MESSAGES
+    from microscope_sim.channels import (
+        EXCITATION_MODES, ChannelSetting, acquisition_time_s, channel_acquisitions, illumination_time_s,
+    )
+    from microscope_sim.didactic_help import FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, WAIT_MESSAGES
     from microscope_sim.focus import contact_focus_position_um
-    from microscope_sim.display import auto_contrast_limits, full_range_limits, to_display_rgb
+    from microscope_sim.display import (
+        auto_contrast_limits, false_color_overlay, full_range_limits, to_display_rgb,
+    )
     from microscope_sim.microscope import (
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
 
     return (
-        AcquisitionSettings, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image, SPECIMEN_FACTORIES, VirtualMicroscope,
-        WAIT_MESSAGES, anywidget,
-        auto_contrast_limits, base64, contact_focus_position_um, field_of_view_um, full_range_limits, html, io,
+        AcquisitionSettings, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
+        PREVIEW_NOTE,
+        SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
+        auto_contrast_limits, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
+        field_of_view_um, full_range_limits, html, illumination_time_s, io,
         is_saturated, mo, np, pixel_size_at_sample_nm, presets, snap_stage_um,
         to_display_rgb, traitlets,
     )
 
 
 @app.cell
-def _(VirtualMicroscope, in_browser):
+def _(VirtualMicroscope, in_browser, mo):
     # Browser tabs have less memory: keep fewer objectives/stage positions cached.
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0 if in_browser else 800.0)
-    return (microscope,)
+    # Bumped when exact optics finish in the background: the image is then recomputed.
+    get_optics_version, set_optics_version = mo.state(0)
+    return get_optics_version, microscope, set_optics_version
 
 
 @app.cell
@@ -284,7 +293,7 @@ def _(anywidget, traitlets):
 
 
 @app.cell
-def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
+def _(EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
     # Every student control lives in this dictionary; its key must have an entry
     # in HELP. mo.ui.dictionary (not a plain dict) is required: marimo only
     # re-runs dependent cells for controls it can track.
@@ -301,6 +310,31 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
             options={"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"},
             value="None (air)", label=HELP["immersion"].label,
         ),
+        "acquisition_mode": mo.ui.radio(
+            options=["Single channel", "Multi-channel"], value="Single channel", inline=True,
+            label=HELP["acquisition_mode"].label,
+        ),
+        "excitation_mode": mo.ui.dropdown(
+            options=list(EXCITATION_MODES), value=EXCITATION_MODES[0], label=HELP["excitation_mode"].label,
+        ),
+        # One row per channel: on/off, laser power and exposure (presets.CHANNELS).
+        "channels": mo.ui.dictionary({
+            channel.name: mo.ui.dictionary({
+                "on": mo.ui.checkbox(
+                    value=channel.name != "Cy5",
+                    label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
+                ),
+                "laser_power_mw": mo.ui.slider(
+                    steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                    label=HELP["channel_laser_power_mw"].label,
+                ),
+                "exposure_ms": mo.ui.slider(
+                    steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
+                    label=HELP["channel_exposure_ms"].label,
+                ),
+            })
+            for channel in presets.CHANNELS.values()
+        }),
         "filter_cube": mo.ui.dropdown(
             options=list(presets.FILTER_CUBES), value="GFP (488 / 525-50)", label=HELP["filter_cube"].label,
         ),
@@ -308,10 +342,14 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
             options={f"{nm:.0f} nm": nm for nm in presets.LASER_LINES_NM}, value=["488 nm"],
             label=HELP["laser_lines"].label,
         ),
-        "laser_power_mw": mo.ui.slider(
-            steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
-            label=HELP["laser_power_mw"].label,
-        ),
+        # Single-channel mode: every laser line has its own power slider.
+        "laser_power_mw": mo.ui.dictionary({
+            f"{nm:.0f} nm": mo.ui.slider(
+                steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
+            )
+            for nm in presets.LASER_LINES_NM
+        }),
         "exposure_ms": mo.ui.slider(
             steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
             label=HELP["exposure_ms"].label,
@@ -336,75 +374,136 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
     ))
     # Not a student control: an invisible timer that lets the app precompute
     # focus positions while the student is idle (browsers have no threads here).
-    idle_timer = mo.ui.refresh(options=["1s"], default_interval="1s")
+    idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
     return controls, focus_drive, idle_timer, raw_range_label, stage_view
 
 
 @app.cell
-def _(AcquisitionSettings, controls, focus_drive, stage_view):
+def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus_drive, stage_view):
+    # One AcquisitionSettings per camera frame: a single one ("Camera") in
+    # single-channel mode, one per switched-on channel in multi-channel mode.
+    multi_channel = controls["acquisition_mode"].value == "Multi-channel"
+    excitation_mode = controls["excitation_mode"].value
+    _lasers_nm = tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
     settings = AcquisitionSettings(
         specimen_name=controls["specimen"].value,
         objective_name=controls["objective"].value,
         focus_um=float(focus_drive.widget.position_um),
-        laser_power_mw=float(controls["laser_power_mw"].value),
+        laser_power_mw=tuple(float(controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
         exposure_ms=float(controls["exposure_ms"].value),
         binning=int(controls["binning"].value),
         stage_xy_um=tuple(float(v) for v in stage_view.widget.stage_um),
         immersion_name=controls["immersion"].value,
         filter_cube_name=controls["filter_cube"].value,
-        lasers_on_nm=tuple(sorted(float(nm) for nm in controls["laser_lines"].value)),
+        lasers_on_nm=_lasers_nm,
     )
-    return (settings,)
+    channel_settings = [
+        ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
+        for name, row in controls["channels"].value.items() if row["on"]
+    ]
+    if multi_channel:
+        acquisitions = channel_acquisitions(settings, channel_settings, excitation_mode)
+        settings = next(iter(acquisitions.values()), settings)  # for readouts shared by all frames
+    else:
+        acquisitions = {"Camera": settings}
+    return acquisitions, channel_settings, excitation_mode, multi_channel, settings
 
 
 @app.cell
-def _(WAIT_MESSAGES, microscope, mo, settings):
-    # Explain slow steps (startup, first use of an objective, new specimen or
-    # stage position); fast updates show no message.
-    _reason = microscope.pending_preparation(settings)
+def _(WAIT_MESSAGES, acquisitions, get_optics_version, microscope, mo, settings):
+    get_optics_version()  # re-run when the exact optics of a preview are done
+    microscope.set_view(list(acquisitions.values()))  # keep all channels' optics cached together
+    # Frames whose exact optics are not computed yet are shown as a quick
+    # preview; a background cell computes the optics in short slices.
+    preview_reasons = {
+        name: microscope.pending_preparation(s) or "objective"
+        for name, s in acquisitions.items() if not microscope.optics_ready(s)
+    }
+
+    def _record():
+        return {name: microscope.acquire(s, preview=name in preview_reasons) for name, s in acquisitions.items()}
+
+    # Rendering the specimen at a new stage position takes a moment: explain it.
+    _reason = next(filter(None, (microscope.pending_preparation(s) for name, s in acquisitions.items()
+                                 if name not in preview_reasons)), None)
     if _reason is None:
-        frame_adu = microscope.acquire(settings)
+        frames_adu = _record()
     else:
         _title, _explanation = WAIT_MESSAGES[_reason]
         _names = {"objective": settings.objective_name, "specimen": settings.specimen_name}
         with mo.status.spinner(title=_title.format(**_names), subtitle=_explanation.format(**_names)):
-            frame_adu = microscope.acquire(settings)
-    return (frame_adu,)
+            frames_adu = _record()
+    return frames_adu, preview_reasons
 
 
 @app.cell
 def _(
-    Image, auto_contrast_limits, base64, contact_focus_position_um, controls, focus_drive, frame_adu,
-    full_range_limits, io, microscope, pixel_size_at_sample_nm, presets, raw_range_label, settings,
-    stage_view, to_display_rgb,
+    Image, auto_contrast_limits, base64, contact_focus_position_um, controls, false_color_overlay, focus_drive,
+    frames_adu, full_range_limits, io, microscope, mo, multi_channel, np, pixel_size_at_sample_nm, presets,
+    raw_range_label, settings, stage_view, to_display_rgb,
 ):
     camera = microscope.camera
-    if controls["display_range"].value == raw_range_label:
-        black_adu, white_adu = full_range_limits(camera)
+    _hilo = controls["hilo_lut"].value
+
+    def _limits(adu):
+        if controls["display_range"].value == raw_range_label:
+            return full_range_limits(camera)
+        return auto_contrast_limits(adu)
+
+    def _png_src(rgb, size_px=None):
+        image = Image.fromarray(rgb)
+        if size_px:
+            image = image.resize((size_px, size_px), Image.Resampling.BOX)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", compress_level=1)
+        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+    # Display limits of every frame (each channel is stretched on its own).
+    display_limits = {name: _limits(adu) for name, adu in frames_adu.items()}
+    channel_strip = mo.Html("")
+    if not multi_channel:
+        _rgb = to_display_rgb(frames_adu["Camera"], *display_limits["Camera"], camera, hilo=_hilo)
+    elif not frames_adu:  # no channel switched on: a dark field
+        _rgb = np.zeros((presets.IMAGE_SIZE_PX, presets.IMAGE_SIZE_PX, 3), dtype=np.uint8)
     else:
-        black_adu, white_adu = auto_contrast_limits(frame_adu)
-    _rgb = to_display_rgb(frame_adu, black_adu, white_adu, camera, hilo=controls["hilo_lut"].value)
-    _png = io.BytesIO()
-    Image.fromarray(_rgb).save(_png, format="PNG", compress_level=1)
+        _names = list(frames_adu)
+        _rgb = false_color_overlay(
+            [frames_adu[n] for n in _names], [display_limits[n] for n in _names],
+            [presets.CHANNELS[n].color_rgb for n in _names],
+        )
+        _thumb_px = 122
+        _tiles = []
+        for _name in _names:
+            _gray = to_display_rgb(frames_adu[_name], *display_limits[_name], camera, hilo=_hilo)
+            _r, _g, _b = (int(255 * c) for c in presets.CHANNELS[_name].color_rgb)
+            _tiles.append(
+                f'<div style="text-align:center;font:12px sans-serif">'
+                f'<img src="{_png_src(_gray, _thumb_px)}" width="{_thumb_px}" height="{_thumb_px}" '
+                f'style="display:block;border-radius:3px;image-rendering:pixelated">'
+                f'<span style="color:rgb({_r},{_g},{_b});font-weight:600">&#9632;</span> {_name}</div>'
+            )
+        channel_strip = mo.Html(
+            '<div style="display:flex;gap:8px;margin:8px 0 4px 0">' + "".join(_tiles) + "</div>"
+        )
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
     stage_view.widget.um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
-    stage_view.widget.image_src = "data:image/png;base64," + base64.b64encode(_png.getvalue()).decode()
+    stage_view.widget.image_src = _png_src(_rgb)
     # The focus knobs stop where this objective touches the coverslip; `ack` tells
     # them the frame is done, so they may send the next focus position.
     focus_drive.widget.limit_um = contact_focus_position_um(presets.OBJECTIVES[settings.objective_name])
     focus_drive.widget.ack = focus_drive.widget.ack + 1
-    return black_adu, white_adu
+    return channel_strip, display_limits
 
 
 @app.cell
 def _(
-    black_adu, field_of_view_um, frame_adu, is_saturated, microscope, mo, np,
-    pixel_size_at_sample_nm, presets, settings, snap_stage_um, white_adu,
+    acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
+    frames_adu, illumination_time_s, is_saturated, microscope, mo, multi_channel, np,
+    pixel_size_at_sample_nm, presets, settings, snap_stage_um,
 ):
     _camera = microscope.camera
     _objective = presets.OBJECTIVES[settings.objective_name]
-    _saturated_percent = 100.0 * np.mean(is_saturated(frame_adu, _camera))
     _pixel_nm = pixel_size_at_sample_nm(_camera.pixel_size_um, _objective.magnification)
     _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, _camera.pixel_size_um, _objective.magnification)
     _x_um, _y_um = snap_stage_um(settings.stage_xy_um, _pixel_nm / 1000.0)
@@ -416,16 +515,47 @@ def _(
             return "0"
         return "<0.0001" if n < 1e-4 else (f"{n:.2g}" if n < 0.01 else f"{n:.3g}")
 
-    readout = mo.md(
-        f"""
+    def _photons(s):
+        return " · ".join(f"{dye} {_photon_text(n)}" for dye, n in microscope.dye_photons(s).items())
+
+    def _saturated_percent(adu):
+        return 100.0 * np.mean(is_saturated(adu, _camera))
+
+    _irradiance = {}
+    for _s in acquisitions.values():
+        _irradiance.update(microscope.irradiance_w_per_cm2(_s))
+    _irradiance_text = " · ".join(f"{nm:.0f} nm {w:.2g}" for nm, w in sorted(_irradiance.items())) or "all lasers off"
+    if multi_channel:
+        _rows = "\n".join(
+            f"| {name} | {int(adu.max()):,} | {_saturated_percent(adu):.2f} % | {_photons(acquisitions[name])} |"
+            for name, adu in frames_adu.items()
+        )
+        _on_s = illumination_time_s(channel_settings, excitation_mode)
+        _per_frame = f"""
+| Channel | Brightest pixel (ADU) | Saturated | Photons per molecule |
+|---|---|---|---|
+{_rows}
+
 | Measurement | Value |
 |---|---|
-| Brightest pixel | **{int(frame_adu.max()):,} ADU** of {_camera.max_adu:,} |
-| Saturated pixels | **{_saturated_percent:.2f} %** |
-| Camera offset (no light) | {_camera.offset_adu} ADU |
-| Display black / white | {black_adu:,.0f} / {white_adu:,.0f} ADU |
-| Irradiance per laser line | {microscope.irradiance_w_per_cm2(settings):.2g} W/cm² |
-| Photons per molecule | {" · ".join(f"{dye} {_photon_text(n)}" for dye, n in microscope.dye_photons(settings).items())} |
+| Time per multi-channel image | {acquisition_time_s(channel_settings, excitation_mode):.2f} s |
+| Laser on per image | {" · ".join(f"{name} {s:.2f} s" for name, s in _on_s.items()) or "-"} |
+"""
+    else:
+        _frame = frames_adu["Camera"]
+        _black, _white = display_limits["Camera"]
+        _per_frame = f"""
+| Measurement | Value |
+|---|---|
+| Brightest pixel | **{int(_frame.max()):,} ADU** of {_camera.max_adu:,} |
+| Saturated pixels | **{_saturated_percent(_frame):.2f} %** |
+| Display black / white | {_black:,.0f} / {_white:,.0f} ADU |
+| Photons per molecule | {_photons(settings)} |
+"""
+    readout = mo.md(
+        _per_frame
+        + f"""| Camera offset (no light) | {_camera.offset_adu} ADU |
+| Irradiance per laser line | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
@@ -438,7 +568,7 @@ def _(
 
 
 @app.cell
-def _(HELP, controls, focus_drive, html, mo):
+def _(HELP, controls, focus_drive, html, mo, presets):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
     help_css = """<style>
@@ -465,16 +595,42 @@ def _(HELP, controls, focus_drive, html, mo):
         return mo.Html(f'<div class="ms-help">{element.text}<div class="ms-card">{card}</div></div>')
 
     hints_on = controls["didactic_hints"].value
-    _items = [with_help(key, element, hints_on) for key, element in controls.items()]
-    _items.insert(list(controls).index("immersion") + 1, with_help("focus_drive", focus_drive, hints_on))
+
+    def _item(key):
+        return with_help(key, controls[key], hints_on)
+
+    def _channel_card(name):
+        """One channel row: on/off, laser power, exposure, framed in the channel's false color."""
+        row = controls["channels"][name]
+        r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
+        parts = mo.vstack([
+            with_help("channel_on", row["on"], hints_on),
+            with_help("channel_laser_power_mw", row["laser_power_mw"], hints_on),
+            with_help("channel_exposure_ms", row["exposure_ms"], hints_on),
+        ], gap=0.4)
+        return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
+
+    _items = [_item("specimen"), _item("objective"), _item("immersion"),
+              with_help("focus_drive", focus_drive, hints_on), _item("acquisition_mode")]
+    if controls["acquisition_mode"].value == "Multi-channel":
+        _items += [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS]
+    else:
+        _items += [_item("filter_cube"), _item("laser_lines")]
+        # A power slider for each laser line that is switched on.
+        _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
+        _items += [with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on)
+                   for label in controls["laser_power_mw"] if label in _on]
+        _items += [_item("exposure_ms")]
+    _items += [_item(key) for key in ("binning", "display_range", "hilo_lut", "didactic_hints")]
     panel = mo.vstack(_items, gap=1.1)
     return help_css, hints_on, panel, with_help
 
 
 @app.cell
 def _(
-    FOCUS_WARNINGS, IMMERSION_WARNINGS, help_css, hints_on, microscope, mo, panel, presets, readout,
-    settings, stage_view, with_help,
+    FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css,
+    hints_on, microscope, mo, multi_channel, panel, preview_reasons, presets, readout, settings, stage_view,
+    with_help,
 ):
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
     # Warnings follow the didactic-hints switch: with hints off, students must
@@ -493,12 +649,20 @@ def _(
         _warning = mo.callout(mo.md(FOCUS_WARNINGS["lens_touching"].format(
             objective=_objective.name, working_distance_mm=_objective.working_distance_mm,
         )), kind="danger").text + _warning
+    if multi_channel and not frames_adu:
+        _warning += mo.callout(mo.md("Switch on at least one channel."), kind="info").text
+    if preview_reasons:  # always shown: it explains why the image looks simplified
+        _title, _explanation = WAIT_MESSAGES[next(iter(preview_reasons.values()))]
+        _names = {"objective": settings.objective_name, "specimen": settings.specimen_name}
+        _warning += mo.callout(mo.md(PREVIEW_NOTE.format(
+            title=_title.format(**_names), explanation=_explanation.format(**_names),
+        )), kind="info").text
     mo.Html(
         help_css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
         + '<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">'
         + f'<div style="flex:0 0 320px;max-width:320px">{panel.text}</div>'
-        + f'<div style="flex:0 0 auto;max-width:512px">{_warning}{_drag_hint.text}{stage_view.text}{readout.text}</div>'
+        + f'<div style="flex:0 0 auto;max-width:512px">{_warning}{_drag_hint.text}{stage_view.text}{channel_strip.text}{readout.text}</div>'
         + "</div>"
     )
     return
@@ -511,11 +675,22 @@ def _(idle_timer, mo):
 
 
 @app.cell
-def _(black_adu, idle_timer, microscope, settings):
-    # Runs after each new frame is sent to the screen (black_adu comes from
-    # that cell) and on every idle tick: precompute nearby focus positions.
-    idle_timer.value, black_adu  # dependencies only
-    microscope.prefetch(settings, time_budget_ms=150.0)
+def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set_optics_version):
+    # Runs after each new frame is sent to the screen (display_limits comes
+    # from that cell) and on every timer tick (twice a second). Each run is a
+    # short slice of background work, so the student's own changes get
+    # through between ticks:
+    # - while a preview is shown: compute the exact optics; when they are
+    #   done, the image cell re-runs and shows the exact frame;
+    # - otherwise: precompute nearby focus positions for every channel.
+    idle_timer.value, display_limits  # dependencies only
+    if preview_reasons:
+        if microscope.build_optics([acquisitions[name] for name in preview_reasons], time_budget_ms=250.0):
+            set_optics_version(lambda v: v + 1)
+    else:
+        for _s in acquisitions.values():
+            if not microscope.prefetch(_s, time_budget_ms=150.0 / len(acquisitions)):
+                break
     return
 
 

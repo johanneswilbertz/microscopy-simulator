@@ -26,11 +26,17 @@ from .focus import (
     blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
 )
-from .imaging import ImagerCache, ImagingSetup, WidefieldImager
+from collections import OrderedDict
+
+from .imaging import (
+    ImagerCache, ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, preview_setup,
+)
 from .optics import pixel_size_at_sample_nm
-from .photon_budget import fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2, photons_per_molecule
+from .photon_budget import (
+    fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2, line_powers_mw, photons_per_molecule,
+)
 from .presets import (
-    EGFP, FILTER_CUBES, FLUOROPHORES, FOCUS_RANGE_UM, IMAGE_SIZE_PX, IMMERSION_MEDIA, OBJECTIVES,
+    EGFP, FLUOROPHORES, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX, IMMERSION_MEDIA, OBJECTIVES,
     SCMOS_CAMERA, STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
 from .specimens import Specimen, bead_slide
@@ -48,6 +54,10 @@ SPECIMEN_FACTORIES = {
 # than this fraction of the brightest dye in the view (invisible next to it).
 MIN_PHOTONS_PER_MOLECULE = 1.0e-4
 MIN_RELATIVE_SIGNAL = 1.0e-3
+# Slow preparations for which the app shows a quick preview while the exact
+# optics are computed in the background (see `build_optics`).
+PREVIEW_REASONS = ("startup", "objective", "immersion", "color")
+PREVIEW_CACHE_SIZE = 8
 
 
 @dataclass(frozen=True)
@@ -57,12 +67,12 @@ class AcquisitionSettings:
     specimen_name: str
     objective_name: str
     focus_um: float  # focus position = coarse + fine knob (focus.py); 0 = coverslip in focus
-    laser_power_mw: float  # per laser line that is switched on
+    laser_power_mw: float | tuple[float, ...]  # one value for every line that is on, or one per line
     exposure_ms: float
     binning: int = 1
     stage_xy_um: tuple[float, float] = (0.0, 0.0)  # specimen point at the field center
     immersion_name: str | None = None  # medium applied on the coverslip; None = the right one
-    filter_cube_name: str = "GFP (488 / 525-50)"
+    filter_cube_name: str = "GFP (488 / 525-50)"  # a key of presets.LIGHT_PATHS
     lasers_on_nm: tuple[float, ...] = (488.0,)
 
 
@@ -94,6 +104,8 @@ class VirtualMicroscope:
         self._imagers = ImagerCache(memory_budget_mb)
         self._specimens: dict[str, Specimen] = {}
         self._dye_specimens: dict[tuple[str, str], Specimen] = {}
+        self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
+        self._view_imagers = 1  # imagers the current view needs at once (set_view)
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -135,7 +147,7 @@ class VirtualMicroscope:
 
     def dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Photons per molecule of each dye in the specimen reaching the camera (spectra.py)."""
-        objective, cube = OBJECTIVES[settings.objective_name], FILTER_CUBES[settings.filter_cube_name]
+        objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         return {
             label: photons_per_molecule(
                 self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
@@ -167,11 +179,12 @@ class VirtualMicroscope:
         """Cached image-formation engine for one dye, objective and stage position.
 
         All imagers of the current view stay cached together (one per visible
-        dye), so they never push each other out of the memory budget.
+        dye and channel, see `set_view`), so they never push each other out of
+        the memory budget.
         """
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
-        keep = max(1, len(self.visible_dyes(settings)))
+        keep = max(1, self._view_imagers, len(self.visible_dyes(settings)))
         return self._imagers.get(setup, specimen, FOCUS_RANGE_UM, stage_um, keep_recent=keep)
 
     def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
@@ -199,6 +212,70 @@ class VirtualMicroscope:
                 return "stage"
         return None
 
+    def set_view(self, frames: list[AcquisitionSettings]) -> None:
+        """Declare all frames shown together (e.g. the channels of a multi-channel
+        image), so none of their imagers is dropped to make room for another."""
+        self._view_imagers = len({
+            (self._imager_key(s, label), s.specimen_name, label) for s in frames for label in self.visible_dyes(s)
+        })
+
+    def optics_ready(self, settings: AcquisitionSettings) -> bool:
+        """True if the exact optics (OTFs) of every visible dye are computed."""
+        return all(
+            self._imagers.has_otfs(self._imager_key(settings, label)[0],
+                                   self.dye_specimen(settings.specimen_name, label), FOCUS_RANGE_UM)
+            for label in self.visible_dyes(settings)
+        )
+
+    def build_optics(self, frames: list[AcquisitionSettings], time_budget_ms: float = 300.0) -> bool:
+        """Compute the exact optics of these frames for up to `time_budget_ms`, in short steps.
+
+        Call repeatedly (e.g. while a preview is shown); returns True when the
+        optics of every visible dye are done, the specimen is rendered and the
+        image at the current focus is computed, so the next exact frames are
+        fast. Unfinished computations for other settings are dropped to free memory.
+        """
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        jobs = [(settings, label) for settings in frames for label in self.visible_dyes(settings)]
+        self._imagers.keep_builders({
+            (self._imager_key(s, label)[0], self.dye_specimen(s.specimen_name, label), FOCUS_RANGE_UM)
+            for s, label in jobs
+        })
+        for settings, label in jobs:
+            setup, stage_um = self._imager_key(settings, label)
+            specimen = self.dye_specimen(settings.specimen_name, label)
+            remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+            if remaining_ms <= 0:
+                return False
+            if not self._imagers.has_otfs(setup, specimen, FOCUS_RANGE_UM):  # 1. optics, in steps
+                if not self._imagers.builder(setup, specimen, FOCUS_RANGE_UM).advance(remaining_ms):
+                    return False
+            if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):  # 2. specimen
+                self.imager(settings, label)
+                if time.perf_counter() >= deadline_s:
+                    return False
+            imager, near_um = self.imager(settings, label), self._focus_edge_um(settings)[0]
+            while not imager.ready_at(near_um):  # 3. images at the current focus
+                imager.prefetch(near_um, max_planes=1)
+                if time.perf_counter() >= deadline_s:
+                    return False
+        return True
+
+    def _preview_imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager:
+        """Cheap imager for previews: half resolution, Gaussian PSF model (imaging.gaussian_otfs)."""
+        setup = preview_setup(self._imager_key(settings, label)[0])
+        specimen = self.dye_specimen(settings.specimen_name, label)
+        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
+        key = (setup, specimen, stage_um)
+        if key not in self._previews:
+            donor = next((im for k, im in self._previews.items() if k[:2] == key[:2]), None)
+            otfs = donor.otfs if donor else gaussian_otfs(setup, otf_defocus_um(setup, specimen, FOCUS_RANGE_UM))
+            self._previews[key] = WidefieldImager(setup, specimen, FOCUS_RANGE_UM, stage_um, otfs)
+            while len(self._previews) > PREVIEW_CACHE_SIZE:
+                self._previews.popitem(last=False)
+        self._previews.move_to_end(key)
+        return self._previews[key]
+
     def focus_position_um(self, settings: AcquisitionSettings) -> float:
         """Focus position actually reached: the objective stops at the coverslip."""
         return limit_focus_position(OBJECTIVES[settings.objective_name], settings.focus_um)[0]
@@ -216,38 +293,50 @@ class VirtualMicroscope:
         objective = OBJECTIVES[settings.objective_name]
         return split_defocus_um(focal_plane_um(objective, self.focus_position_um(settings)))
 
-    def mean_photon_image(self, settings: AcquisitionSettings) -> np.ndarray:
+    def mean_photon_image(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
         """Expected photons per camera pixel: sum over dyes of image x photons per molecule.
 
         Inside FOCUS_RANGE_UM the dye images come from the detailed imagers;
         beyond, the sum gets the extra geometric defocus blur (focus.py).
+        With `preview`, a quick approximation (half resolution, Gaussian PSF)
+        is used instead, each preview pixel shared out over 2 x 2 camera pixels.
         """
         edge_um, extra_um = self._focus_edge_um(settings)
         photons = self.dye_photons(settings)
         image = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
         for label in self.visible_dyes(settings):
-            image += np.float32(photons[label]) * self.imager(settings, label).image_at(edge_um)
+            if preview:
+                half = self._preview_imager(settings, label).image_at(edge_um)
+                dye_image = np.repeat(np.repeat(half, 2, axis=0), 2, axis=1) / 4.0
+            else:
+                dye_image = self.imager(settings, label).image_at(edge_um)
+            image += np.float32(photons[label]) * dye_image
         if extra_um == 0.0:
             return image
         objective = OBJECTIVES[settings.objective_name]
         pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, objective.magnification) / 1000.0
         return blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / pixel_um)
 
-    def irradiance_w_per_cm2(self, settings: AcquisitionSettings) -> float:
-        """Excitation irradiance at the specimen per laser line (shown to the student)."""
+    def irradiance_w_per_cm2(self, settings: AcquisitionSettings) -> dict[float, float]:
+        """Excitation irradiance at the specimen of each laser line that is on (shown to the student)."""
         magnification = OBJECTIVES[settings.objective_name].magnification
         area_um2 = fov_area_um2(magnification, self.camera.pixel_size_um, IMAGE_SIZE_PX)
-        return irradiance_w_per_cm2(irradiance_mw_per_um2(settings.laser_power_mw, area_um2))
+        return {
+            nm: irradiance_w_per_cm2(irradiance_mw_per_um2(power_mw, area_um2))
+            for nm, power_mw in line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw).items()
+        }
 
-    def acquire(self, settings: AcquisitionSettings) -> np.ndarray:
-        """Record one noisy 16-bit camera frame (uint16 ADU)."""
-        return acquire_frame(self.mean_photon_image(settings), self.camera, self._rng, settings.binning)
+    def acquire(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
+        """Record one noisy 16-bit camera frame (uint16 ADU); `preview`: quick approximate optics."""
+        return acquire_frame(self.mean_photon_image(settings, preview), self.camera, self._rng, settings.binning)
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
         """Precompute focus images near the current focus for up to `time_budget_ms`.
 
         Call while the student is idle. Returns True when nothing is left to do.
         """
+        if not self.optics_ready(settings):
+            return False  # the exact optics are still being built (see build_optics)
         near_um = self._focus_edge_um(settings)[0]
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         for label in self.visible_dyes(settings):
