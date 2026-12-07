@@ -39,6 +39,7 @@ from .presets import (
     EGFP, FLUOROPHORES, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX, IMMERSION_MEDIA, OBJECTIVES,
     SCMOS_CAMERA, STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
+from .blobs import prepare_texture
 from .specimens import Specimen, bead_slide
 from .cells import cell_culture
 
@@ -107,6 +108,7 @@ class VirtualMicroscope:
         self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
+        self._textures_ready: set[str] = set()  # specimens whose stain textures are generated
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -387,4 +389,22 @@ class VirtualMicroscope:
                     return False
                 if imager.prefetch(near_um, max_planes=1) == 0:
                     return False
+        return True
+
+    def prepare_textures(self, specimen_name: str, time_budget_ms: float = 100.0) -> bool:
+        """Generate the stain textures of every cell for up to `time_budget_ms`.
+
+        Call while the student is idle: textures are needed by every dye and
+        objective, and generating them all at once (e.g. when switching on all
+        channels at 10x, where every cell is in view) would cause a wait.
+        Returns True when all are done.
+        """
+        if specimen_name in self._textures_ready:
+            return True
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        for blob in self.specimen(specimen_name).blobs:
+            prepare_texture(blob)  # cached: instant for textures already made
+            if time.perf_counter() >= deadline_s:
+                return False
+        self._textures_ready.add(specimen_name)
         return True

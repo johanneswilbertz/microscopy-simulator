@@ -31,6 +31,7 @@ onto the pixel grid of any objective (specimens.rasterize):
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import math
 
 import numpy as np
 from scipy import fft as sfft
@@ -113,10 +114,7 @@ class Blob:
         """Stain density (per um^3) on the grid of 1D offsets x_um (columns) and y_um (rows)."""
         texture = np.ones((y_um.size, x_um.size))
         if self.texture:
-            field = _texture_field(self.texture_seed, self.max_radius_um, self.texture, round(pixel_um, 6))
-            middle = (field.shape[0] - 1) / 2
-            rows, cols = np.meshgrid(y_um / TEXTURE_GRID_UM + middle, x_um / TEXTURE_GRID_UM + middle, indexing="ij")
-            texture = ndimage.map_coordinates(field, (rows, cols), order=1, mode="nearest")
+            texture = self._pixel_mean_texture(x_um, y_um, pixel_um)
         texture = np.clip(texture, 0.15, None)
         for sx_um, sy_um, radius_um, factor in self.spots:
             r2 = (x_um[None, :] - sx_um) ** 2 + (y_um[:, None] - sy_um) ** 2
@@ -126,24 +124,40 @@ class Blob:
             texture *= 1.0 + self.rim_boost * np.exp(-edge_distance_um / RIM_DECAY_UM)
         return self.density_per_um3 * texture
 
+    def _pixel_mean_texture(self, x_um: np.ndarray, y_um: np.ndarray, pixel_um: float) -> np.ndarray:
+        """Texture averaged over each pixel (centers x_um, y_um), as a camera pixel collects it.
+
+        Pixels coarser than the texture grid are sampled m x m times
+        (m = pixel / grid, rounded up) and averaged, so coarse pixels see the
+        mean stain, not aliased noise. The field itself does not depend on the
+        pixel size, so it is computed once per blob and reused by every
+        objective and by the quick previews.
+        """
+        field = _texture_field(self.texture_seed, self.max_radius_um, self.texture)
+        middle = (field.shape[0] - 1) / 2
+        m = max(1, math.ceil(pixel_um / TEXTURE_GRID_UM - 1e-9))
+        sub_um = ((np.arange(m) + 0.5) / m - 0.5) * pixel_um
+        ys_um, xs_um = (y_um[:, None] + sub_um).ravel(), (x_um[:, None] + sub_um).ravel()
+        rows, cols = np.meshgrid(ys_um / TEXTURE_GRID_UM + middle, xs_um / TEXTURE_GRID_UM + middle, indexing="ij")
+        samples = ndimage.map_coordinates(field, (rows, cols), order=1, mode="nearest")
+        return samples.reshape(y_um.size, m, x_um.size, m).mean(axis=(1, 3))
+
     def translated(self, dx_um: float, dy_um: float) -> "Blob":
         return replace(self, center_um=(self.center_um[0] + dx_um, self.center_um[1] + dy_um))
 
 
-@lru_cache(maxsize=256)
-def _texture_field(seed: int, radius_um: float, texture: tuple, pixel_um: float) -> np.ndarray:
-    """1 + smoothed white noise on a grid centered on the blob.
+@lru_cache(maxsize=512)  # one field per textured blob (a culture has ~135, ~34 MB in total)
+def _texture_field(seed: int, radius_um: float, texture: tuple) -> np.ndarray:
+    """1 + smoothed white noise on a grid centered on the blob (step TEXTURE_GRID_UM).
 
     One white-noise field is filtered in Fourier space with a sum of
     Gaussians, one per (width, std) in `texture`, weighted by the std; the
     result is scaled to the total std sqrt(sum std^2) (by Parseval, the
     variance of filtered unit white noise is the mean of |H|^2).
-    The same seed gives the same pattern at every pixel size; for pixels
-    coarser than the grid the field is also averaged over one pixel
-    (Gaussian with sigma ~0.4 pixel) so the camera sees the mean, not
-    aliased noise.
+    Averaging over camera pixels happens when the field is sampled
+    (Blob._pixel_mean_texture).
     """
-    n = 2 * int(np.ceil(radius_um / TEXTURE_GRID_UM)) + 5
+    n = sfft.next_fast_len(2 * int(np.ceil(radius_um / TEXTURE_GRID_UM)) + 5, real=True)  # fast FFT size
     noise = np.random.default_rng(seed).standard_normal((n, n))
     fy, fx = sfft.fftfreq(n), sfft.rfftfreq(n)
 
@@ -156,8 +170,11 @@ def _texture_field(seed: int, radius_um: float, texture: tuple, pixel_um: float)
                    for w1, a1 in zip(widths, amplitudes) for w2, a2 in zip(widths, amplitudes))
     scale = np.sqrt(sum(a**2 for a in amplitudes) / variance)
     transfer = sum(scale * a * np.outer(gauss(fy, w), gauss(fx, w)) for w, a in zip(widths, amplitudes))
-    pixel_blur = 0.4 * pixel_um / TEXTURE_GRID_UM
-    if pixel_blur > 0.5:
-        transfer *= np.outer(gauss(fy, pixel_blur), gauss(fx, pixel_blur))
     field = 1.0 + sfft.irfft2(sfft.rfft2(noise) * transfer, s=(n, n))
     return field.astype(np.float32)
+
+
+def prepare_texture(blob: Blob) -> None:
+    """Generate (and cache) the stain texture of a blob ahead of time, e.g. while the app is idle."""
+    if blob.texture:
+        _texture_field(blob.texture_seed, blob.max_radius_um, blob.texture)

@@ -675,7 +675,7 @@ def _(idle_timer, mo):
 
 
 @app.cell
-def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set_optics_version):
+def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set_optics_version, settings):
     _SLICE_MS = 400.0  # per 0.5 s timer tick: a click waits at most ~0.4 s
     # Runs after each new frame is sent to the screen (display_limits comes
     # from that cell) and on every timer tick (twice a second). Each run is a
@@ -683,8 +683,8 @@ def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set
     # so the student's own changes get through between ticks:
     # - while a preview is shown: compute the exact optics; as soon as one
     #   channel is ready, the image cell re-runs and shows it exactly;
-    # - otherwise: finish the remaining optics and precompute nearby focus
-    #   positions for every channel.
+    # - otherwise: generate the cell textures of the specimen (once), finish
+    #   the remaining optics and precompute nearby focus positions for every channel.
     idle_timer.value, display_limits  # dependencies only
     if preview_reasons:
         _waiting = [acquisitions[name] for name in preview_reasons]
@@ -692,8 +692,11 @@ def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set
         if any(microscope.frame_ready(_s) for _s in _waiting):
             set_optics_version(lambda v: v + 1)
     else:
+        # Cell textures first get half of each slice (once per specimen, a few seconds).
+        _textures_done = microscope.prepare_textures(settings.specimen_name, time_budget_ms=_SLICE_MS / 2)
+        _budget_ms = _SLICE_MS / (1 if _textures_done else 2)
         for _s in acquisitions.values():
-            if not microscope.prefetch(_s, time_budget_ms=_SLICE_MS / len(acquisitions)):
+            if not microscope.prefetch(_s, time_budget_ms=_budget_ms / len(acquisitions)):
                 break
     return
 

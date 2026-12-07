@@ -271,10 +271,37 @@ def test_mcherry_is_mostly_cytoplasmic():
 def test_texture_has_no_preferred_direction():
     """The stain texture is isotropic: no straight stripes (an earlier plane-wave texture had them)."""
     from microscope_sim.blobs import _texture_field
-    field = _texture_field(7, 30.0, ((0.4, 0.1), (1.2, 0.1), (4.0, 0.1)), 0.1)
+    field = _texture_field(7, 30.0, ((0.4, 0.1), (1.2, 0.1), (4.0, 0.1)))
     power = np.abs(np.fft.fftshift(np.fft.fft2(field - field.mean()))) ** 2
     ky, kx = np.indices(power.shape) - np.array(power.shape)[:, None, None] // 2
     angle = np.degrees(np.arctan2(ky, kx)) % 180
     ring = (np.hypot(kx, ky) > 3) & (np.hypot(kx, ky) < 40)
     per_sector = [power[ring & (angle >= a) & (angle < a + 15)].mean() for a in range(0, 180, 15)]
     assert max(per_sector) / min(per_sector) < 3.0  # random scatter ~1.5-2; stripes give >> 10
+
+
+def test_coarse_pixels_see_the_mean_texture_of_their_area():
+    """A 1 um pixel collects the average of the finer texture over its area
+    (here: exactly the mean of the 4 x 4 quarter-um pixels inside it), from one
+    texture field shared by every pixel size."""
+    from microscope_sim.cells import cultured_cell
+    body = next(b for b in cultured_cell(seed=3).blobs if b.texture)
+    fine_um = (np.arange(-40, 40) + 0.5) * 0.25
+    coarse_um = (np.arange(-10, 10) + 0.5) * 1.0
+    fine = body._pixel_mean_texture(fine_um, fine_um, 0.25)
+    coarse = body._pixel_mean_texture(coarse_um, coarse_um, 1.0)
+    np.testing.assert_allclose(coarse, fine.reshape(20, 4, 20, 4).mean(axis=(1, 3)), rtol=1e-5)
+
+
+def test_idle_texture_preparation_covers_every_cell():
+    from microscope_sim.blobs import _texture_field
+    from microscope_sim.microscope import VirtualMicroscope
+    name = "Cultured cells (DAPI, EGFP, mCherry)"
+    microscope = VirtualMicroscope(seed=0)
+    while not microscope.prepare_textures(name, time_budget_ms=50.0):
+        pass
+    textured = {(b.texture_seed, b.max_radius_um, b.texture) for b in microscope.specimen(name).blobs if b.texture}
+    before = _texture_field.cache_info()
+    for key in textured:
+        _texture_field(*key)
+    assert _texture_field.cache_info().misses == before.misses  # all were prepared
