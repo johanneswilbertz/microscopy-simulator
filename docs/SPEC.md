@@ -8,7 +8,7 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
 
 1. **Focus ($Z$-Position) & Widefield Out-of-Focus Blur:**
    - Coarse and fine focus sliders (`z_position_um`).
-   - Realistic widefield Point Spread Function (PSF) convolution where thick 3D samples exhibit strong out-of-focus haze above and below the focal plane (with an optional computational deconvolution/clearing toggle to contrast raw vs. processed widefield data).
+   - Realistic widefield Point Spread Function (PSF) convolution where thick 3D samples exhibit strong out-of-focus haze above and below the focal plane.
    - Depth of field (DOF) scaling dynamically with objective Numerical Aperture (NA).
 
 2. **Objectives, Magnification & Hardware Constraints:**
@@ -28,13 +28,19 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
 5. **Illumination Power, Exposure Time & Camera Detector Physics:**
    - Independent sliders for laser/LED power (`laser_power_mw`) and camera exposure (`exposure_ms`).
    - **Noise & SNR:** Model Poisson photon shot noise and camera read noise so low-signal images appear grainy.
-   - **Photobleaching & Phototoxicity:** High light doses must visibly decay fluorophore intensity over repeated exposures/$Z$-stacks and trigger stress phenotypes (e.g., cell rounding/blebbing) in live samples.
+   - **Photobleaching & Phototoxicity:** High light doses must visibly decay fluorophore intensity over repeated exposures/$Z$-stacks and trigger stress phenotypes in live samples (mitochondrial fragmentation, then membrane blebbing), with damage depending on light dose and wavelength (violet/blue far more harmful than red).
    - **Detector Controls & Display:** Include 1x1 vs. 2x2 binning, raw 16-bit intensity vs. display contrast stretching, and a **Hi/Lo saturation LUT** highlighting clipped pixels in red.
 
 6. **$Z$-Stack Acquisition:**
    - Automated volumetric stepping across a user-defined $Z$-range and step size (`z_step_um`), reflecting cumulative photobleaching and Nyquist $Z$-sampling considerations.
+   - Show the cost of a stack before recording it: acquisition time and light dose (bleaching, and phototoxicity in live cells).
+   - Inspect recorded stacks with a plane browser, a **maximum intensity projection (MIP)**, and an **XZ side view** that reveals the elongated widefield PSF and out-of-focus blur.
 
-7. **Synthetic Specimens, Navigation & Guided Pedagogy:**
+7. **Post-Processing: Deconvolution (after acquisition, later milestone):**
+   - Deconvolution is image processing applied to recorded $Z$-stacks, not a live microscope control. Apply it to a recorded stack (e.g., Richardson-Lucy with the simulator's own PSF) and compare raw vs. processed data.
+   - Teach that acquisition choices decide what can be recovered: $Z$ step (Nyquist), stack depth (capturing the blur above and below the sample), signal-to-noise (noise amplification and artifacts), and pixel sampling.
+
+8. **Synthetic Specimens, Navigation & Guided Pedagogy:**
    - Library of procedural 3D specimens (e.g., mammalian cultured cells, *C. elegans*, zebrafish embryos, *Arabidopsis*) with realistic stainings (e.g., DAPI, GFP/Alexa 488, mCherry/Alexa 568, MitoTracker) and tissue autofluorescence (e.g., gut granules, yolk, chlorophyll).
    - XY stage navigation paired with a low-magnification **slide mini-map** so students do not get lost at high magnification.
    - Guided challenge presets (e.g., *"Image a 3-color sample without bleed-through or saturation"*, *"Find the mitotic spindle without bleaching it"*).
