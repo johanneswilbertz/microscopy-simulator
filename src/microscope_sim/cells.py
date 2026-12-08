@@ -214,7 +214,7 @@ def _tubule_paths(rng, starts_dx, starts_dy, lengths_um):
     by a normal step (MITO_TURN_STD_RAD) at every point, MITO_POINT_SPACING_UM
     apart. Vectorized: cumulative sums over all tubules, restarted per tubule.
     """
-    n_points = np.maximum(1, np.rint(lengths_um / MITO_POINT_SPACING_UM).astype(np.int64))
+    n_points = np.maximum(1, np.rint(lengths_um / MITO_POINT_SPACING_UM).astype(np.intp))
     first = np.concatenate(([0], np.cumsum(n_points)[:-1]))
     tubule = np.repeat(np.arange(n_points.size), n_points)
     turns = rng.normal(0.0, MITO_TURN_STD_RAD, tubule.size)

@@ -50,11 +50,12 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
 - [x] Photobleaching: live shutter, light dose from laser power and field size, round Gaussian bleached spots (on/off for practice)
 - [x] Phototoxicity (with a live-cell specimen)
-- [ ] $Z$-stacks & deconvolution
+- [ ] $Z$-stacks: Z range and step with Nyquist guidance, light dose per stack, plane browser, maximum intensity projection, XZ side view
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
 - [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
+- [ ] Deconvolution (post-processing of recorded $Z$-stacks): how acquisition choices (Z step, stack depth, signal-to-noise, sampling) decide what can be recovered
 - [ ] Guided challenges
 - [ ] End-to-end browser tests
 
@@ -143,7 +144,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 
 ### Planned models
 
-- **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
+- **$Z$-stacks** with Nyquist guidance, maximum intensity projection and an XZ side view; later, deconvolution as a post-processing step on recorded stacks.
 - **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
 
 ### Specimens & labels
