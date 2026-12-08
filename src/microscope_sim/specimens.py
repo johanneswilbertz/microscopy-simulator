@@ -105,6 +105,22 @@ class PointCloud:
 
 
 @dataclass(frozen=True)
+class LivingCell:
+    """One living cell that can react to light (phototoxicity.py).
+
+    `body`: its outline and cytosol; `mito_points`: (start, stop) of its
+    mitochondria in the specimen's first point cloud.
+    """
+
+    body: Blob
+    mito_points: tuple[int, int] = (0, 0)
+
+    @property
+    def center_um(self) -> tuple[float, float]:
+        return self.body.center_um
+
+
+@dataclass(frozen=True)
 class Specimen:
     """A fluorescent specimen built from beads, ellipsoids and irregular blobs (blobs.py)."""
 
@@ -114,11 +130,11 @@ class Specimen:
     blobs: tuple[Blob, ...] = ()
     clouds: tuple[PointCloud, ...] = ()
     # Living cells react to light (phototoxicity.py); empty for fixed samples and beads.
-    living_cell_centers_um: tuple[tuple[float, float], ...] = ()
+    living_cells: tuple[LivingCell, ...] = ()
 
     @cached_property
     def _hash(self) -> int:
-        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cell_centers_um))
+        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -176,7 +192,7 @@ class Specimen:
             tuple(replace(e, center_um=shift(e.center_um)) for e in self.ellipsoids),
             tuple(b.translated(dx_um, dy_um) for b in self.blobs),
             tuple(c.translated(dx_um, dy_um, keep_beads_within_um) for c in self.clouds),
-            tuple((x + dx_um, y + dy_um) for x, y in self.living_cell_centers_um),
+            tuple(replace(c, body=c.body.translated(dx_um, dy_um)) for c in self.living_cells),
         )
 
 

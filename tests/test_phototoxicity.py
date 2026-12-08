@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
-from microscope_sim.phototoxicity import PhototoxicityTracker, crossing_times_s, phototoxic_weight
+from microscope_sim.cells import MITO_POINT_SPACING_UM
+from microscope_sim.phototoxicity import (
+    BLEB_GRID_UM, BLEB_HEIGHT_RANGE_UM, BLEB_REACH_UM, BLEB_ROOT_INSIDE_UM, DAMAGE_STEPS, PhototoxicityTracker,
+    bleb_points, crossing_times_s, fragmented,
+    phototoxic_weight, stress_changes,
+)
 from microscope_sim.presets import (
     CHANNELS, MITO_FRAGMENTATION_DOSE_J_PER_CM2, PHOTOTOXIC_ONSET_S, PHOTOTOXIC_WEIGHT_PER_LINE,
 )
@@ -105,3 +110,85 @@ def test_dose_order_gives_fragmentation_before_blebbing():
         tracker.dose_map.add_beam((0.0, 0.0), 50.0, 200.0)  # 200 J/cm^2 per 10 s step
         tracker.advance(10.0, before)
     assert tracker.threshold_time_s[0, 0] < tracker.threshold_time_s[0, 1] < 40.0
+
+
+# --- Visible stress signs ------------------------------------------------------
+
+def _live_specimen():
+    return VirtualMicroscope().specimen(LIVE)
+
+
+def test_fission_makes_separate_fragments_and_keeps_every_molecule():
+    specimen = _live_specimen()
+    start, stop = specimen.living_cells[0].mito_points
+    tubules_um = specimen.clouds[0].positions_um[start:stop]
+    amounts = specimen.clouds[0].fluorophores[start:stop]
+    same_um, same_amounts = fragmented(tubules_um, amounts, 0.0, seed=0)
+    assert same_um is tubules_um and same_amounts is amounts
+    pieces_um, new_amounts = fragmented(tubules_um, amounts, 1.0, seed=0)
+    assert pieces_um.shape == tubules_um.shape
+    assert new_amounts.sum() == pytest.approx(amounts.sum())  # total mCherry conserved
+    assert new_amounts.std() > 0.2 * new_amounts.mean()  # fragments differ in brightness
+    np.testing.assert_allclose(pieces_um[:, :2].mean(axis=0), tubules_um[:, :2].mean(axis=0), atol=0.1)
+    within = np.linalg.norm(np.diff(tubules_um, axis=0), axis=1) < 0.15  # neighbours on one tubule
+    jumps_um = np.linalg.norm(np.diff(pieces_um, axis=0), axis=1)[within]
+    assert np.mean(jumps_um > 0.3) > 0.05  # gaps opened between fragments
+    assert np.median(jumps_um) < 2 * MITO_POINT_SPACING_UM  # within a (swollen) fragment, points stay close
+    assert pieces_um[:, 2].min() > 0.0
+
+
+def test_blebs_grow_out_of_the_cell_edge_as_thin_as_the_edge():
+    body = _live_specimen().living_cells[0].body
+    assert len(bleb_points(body, 0.0, seed=0)[0]) == 0
+    positions_um, amounts = bleb_points(body, 1.0, seed=0)
+    dx, dy = positions_um[:, 0] - body.center_um[0], positions_um[:, 1] - body.center_um[1]
+    rho = body.normalized_radius(dx, dy)
+    beyond_um = np.hypot(dx, dy) * (1.0 - 1.0 / rho)  # distance outside the outline (negative: inside)
+    assert beyond_um.max() > BLEB_REACH_UM[0] and beyond_um.max() < BLEB_REACH_UM[1] + 0.5
+    thickness_um = amounts / (body.density_per_um3 * BLEB_GRID_UM**2)
+    assert np.all(thickness_um > 0) and thickness_um.max() <= BLEB_HEIGHT_RANGE_UM[1] + 1e-9
+    deep = beyond_um < -BLEB_ROOT_INSIDE_UM  # where a lobe overlaps the thin cell edge, it only tops it up
+    assert beyond_um.min() > -5.0 and thickness_um[deep].sum() < 0.1 * thickness_um.sum()
+    _, cell_top_um = body.column_um(dx, dy, rho)
+    assert np.all(positions_um[:, 2] >= cell_top_um / 2)  # only above the cell's own cytosol
+    assert 0.0 < positions_um[:, 2].min()
+
+
+def test_stress_moves_mitochondria_without_creating_or_losing_any():
+    specimen = _live_specimen()
+    levels = np.zeros((len(specimen.living_cells), 2))
+    assert stress_changes(specimen.living_cells, specimen.clouds[0], levels) == {}
+    levels[3] = (1.0, 0.5)
+    changes = stress_changes(specimen.living_cells, specimen.clouds[0], levels)
+    assert set(changes) == {"mCherry", "EGFP"}
+    assert changes["mCherry"].fluorophores.sum() == pytest.approx(0.0, abs=1e-6)
+    assert np.all(changes["EGFP"].fluorophores > 0)
+
+
+def test_signs_appear_in_quarter_steps_and_at_most_every_few_seconds():
+    microscope = VirtualMicroscope()
+    tracker, index, center_um = _central_cell(microscope)
+    assert not microscope.update_stress(LIVE)  # healthy: nothing to show
+    microscope.illuminate([(_settings("DAPI", stage_xy_um=center_um), 1.0)], 2.0, bleach=False)
+    microscope.let_time_pass(PHOTOTOXIC_ONSET_S / DAMAGE_STEPS)
+    assert microscope.update_stress(LIVE)
+    assert microscope.stress_levels(LIVE)[index, 0] == 1 / DAMAGE_STEPS
+    microscope.let_time_pass(PHOTOTOXIC_ONSET_S / DAMAGE_STEPS)
+    assert not microscope.update_stress(LIVE, min_interval_s=1000.0)  # too soon after the last update
+    assert microscope.update_stress(LIVE, min_interval_s=0.0)
+    assert microscope.stress_levels(LIVE)[index, 0] == 2 / DAMAGE_STEPS
+    assert microscope.stress_levels(FIXED) is None and not microscope.update_stress(FIXED)
+
+
+def test_light_damage_changes_the_image_but_without_bleaching():
+    microscope = VirtualMicroscope()
+    _, _, center_um = _central_cell(microscope)
+    mito = replace(_settings("mCherry", stage_xy_um=center_um), focus_um=0.8, exposure_ms=300.0, laser_power_mw=1.0)
+    before = microscope.mean_photon_image(mito)
+    microscope.illuminate([(_settings("DAPI", stage_xy_um=center_um), 1.0)], 10.0, bleach=False)
+    assert microscope.fluorescence_remaining(mito) == {"mCherry": 1.0}  # bleaching off: no fading
+    microscope.let_time_pass(2 * PHOTOTOXIC_ONSET_S)
+    assert microscope.update_stress(LIVE)
+    after = microscope.mean_photon_image(mito)
+    assert after.sum() == pytest.approx(before.sum(), rel=0.1)  # same molecules, moved (a few in or out of view)
+    assert np.abs(after - before).sum() > 0.05 * before.sum()  # clearly different structure (haze stays)

@@ -158,8 +158,8 @@ HELP: dict[str, HelpEntry] = {
         image="The field dims fastest in the middle, where the round laser beam is strongest, and "
         "through the whole depth. The beam is wider than the view: move the stage to see a round "
         "bleached spot, and its soft edge reaching sample you have not looked at yet.",
-        trade_offs="Off is a practice mode; real samples always bleach. Switching off keeps the "
-        "bleaching done so far (reload the page for a fresh sample). Use the lowest usable laser power.",
+        trade_offs="On for live cells; off (practice mode) for fixed samples, though real ones bleach "
+        "too. Switching off keeps past bleaching. Use the lowest usable power.",
     ),
     "binning": HelpEntry(
         label="Camera binning",

@@ -43,7 +43,9 @@ from .presets import (
 from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
 from .illumination import beam_radius_um, field_mean, irradiance_profile
-from .phototoxicity import PhototoxicityTracker, phototoxic_weight
+from .phototoxicity import (
+    DAMAGE_STEPS, STRESS_REFRESH_S, PhototoxicityTracker, phototoxic_weight, stress_changes,
+)
 from .spectra import usable_laser_lines_nm
 from .specimens import Specimen, bead_slide
 from .cells import cell_culture, live_cell_culture
@@ -118,6 +120,8 @@ class VirtualMicroscope:
         self._bleach_maps: dict[tuple[str, str], BleachMap] = {}  # (specimen, dye) -> bleaching so far
         self._illumination: dict[float, np.ndarray] = {}  # sample pixel size -> beam profile
         self._phototoxicity: dict[str, PhototoxicityTracker] = {}  # living specimen -> light dose and stress
+        # living specimen -> (shown stress levels, sample time they were set, {dye: changes to the image})
+        self._stress: dict[str, tuple[np.ndarray, float, dict]] = {}
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -209,8 +213,10 @@ class VirtualMicroscope:
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
         keep = max(1, self._view_imagers, len(self.visible_dyes(settings)))
-        return self._imagers.get(setup, specimen, FOCUS_RANGE_UM, stage_um, keep_recent=keep,
-                                 group=self._optics_group(settings))
+        imager = self._imagers.get(setup, specimen, FOCUS_RANGE_UM, stage_um, keep_recent=keep,
+                                   group=self._optics_group(settings))
+        imager.set_changes(self.stress_cloud(settings.specimen_name, label))
+        return imager
 
     def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
         """Which slow preparation the next frame needs, so the UI can explain the wait.
@@ -320,6 +326,7 @@ class VirtualMicroscope:
             while len(self._previews) > PREVIEW_CACHE_SIZE:
                 self._previews.popitem(last=False)
         self._previews.move_to_end(key)
+        self._previews[key].set_changes(self.stress_cloud(settings.specimen_name, label))
         return self._previews[key]
 
     def focus_position_um(self, settings: AcquisitionSettings) -> float:
@@ -471,7 +478,7 @@ class VirtualMicroscope:
             for label in self.specimen(settings.specimen_name).labels
         }
 
-    def illuminate(self, schedule: list[tuple[AcquisitionSettings, float]], seconds: float) -> None:
+    def illuminate(self, schedule: list[tuple[AcquisitionSettings, float]], seconds: float, bleach: bool = True) -> None:
         """Bleach the sample, and dose its living cells, with `seconds` of illumination.
 
         `schedule`: (settings, duty) pairs; each light path is on for the
@@ -479,6 +486,8 @@ class VirtualMicroscope:
         multi-channel cycle; channels.illumination_schedule). The Gaussian
         beam (illumination.py) is centered on the field and lights the full
         depth of the sample; its peak is 1 / field_mean x the field's mean.
+        Living cells always receive the dose; `bleach` False skips bleaching
+        (the student's photobleaching switch).
         """
         trackers = {s.specimen_name: self.phototoxicity(s.specimen_name) for s, _ in schedule}
         doses_before = {name: t.cell_doses_j_per_cm2() for name, t in trackers.items() if t is not None}
@@ -489,7 +498,7 @@ class VirtualMicroscope:
             beam_center_um = (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
             radius_um = beam_radius_um(width_um)
             peak_per_mean = 1.0 / field_mean(width_um, radius_um)
-            for label, rate_per_s in self.bleach_rates_per_s(settings).items():
+            for label, rate_per_s in (self.bleach_rates_per_s(settings) if bleach else {}).items():
                 if rate_per_s > 0.0:
                     self._bleach_map(settings.specimen_name, label).add_beam(
                         beam_center_um, radius_um, rate_per_s * duty * seconds * peak_per_mean,
@@ -507,9 +516,10 @@ class VirtualMicroscope:
     def phototoxicity(self, specimen_name: str) -> PhototoxicityTracker | None:
         """Light dose and stress of the specimen's living cells (None for fixed samples and beads)."""
         if specimen_name not in self._phototoxicity:
-            centers_um = self.specimen(specimen_name).living_cell_centers_um
-            if not centers_um:
+            cells = self.specimen(specimen_name).living_cells
+            if not cells:
                 return None
+            centers_um = [c.center_um for c in cells]
             self._phototoxicity[specimen_name] = PhototoxicityTracker(centers_um, self._beam_map_half_extent_um())
         return self._phototoxicity[specimen_name]
 
@@ -519,6 +529,37 @@ class VirtualMicroscope:
         hoechst = "Hoechst" in self.specimen(settings.specimen_name).labels
         return sum(phototoxic_weight(nm, hoechst) * w_per_cm2
                    for nm, w_per_cm2 in self.irradiance_w_per_cm2(settings).items() if nm in usable_nm)
+
+    def update_stress(self, specimen_name: str, min_interval_s: float = STRESS_REFRESH_S) -> bool:
+        """Bring the visible stress signs up to date; True if the image changes.
+
+        Signs grow in steps of 1 / DAMAGE_STEPS, and the image is updated at
+        most every `min_interval_s` of sample time: each update re-renders the
+        changed part of the specimen.
+        """
+        tracker = self.phototoxicity(specimen_name)
+        if tracker is None:
+            return False
+        levels = np.floor(tracker.progress() * DAMAGE_STEPS) / DAMAGE_STEPS
+        shown = self._stress.get(specimen_name)
+        if shown is not None and (np.array_equal(levels, shown[0]) or tracker.clock_s - shown[1] < min_interval_s):
+            return False
+        if shown is None and not levels.any():
+            return False
+        specimen = self.specimen(specimen_name)
+        changes = stress_changes(specimen.living_cells, specimen.clouds[0], levels)
+        self._stress[specimen_name] = (levels, tracker.clock_s, changes)
+        return True
+
+    def stress_levels(self, specimen_name: str) -> np.ndarray | None:
+        """Stress levels shown in the image ((n_cells, 2): fragmentation, blebbing), None if healthy."""
+        shown = self._stress.get(specimen_name)
+        return None if shown is None else shown[0]
+
+    def stress_cloud(self, specimen_name: str, label: str):
+        """Signed point cloud the stress signs add to one dye's image, or None."""
+        shown = self._stress.get(specimen_name)
+        return None if shown is None else shown[2].get(label)
 
     def let_time_pass(self, seconds: float, skip: set[str] = frozenset()) -> None:
         """Advance the clock of living specimens (light damage keeps developing in the dark)."""
