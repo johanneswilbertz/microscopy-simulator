@@ -303,8 +303,8 @@ def _deposit_points(volume: np.ndarray, positions_um: np.ndarray, amounts: np.nd
     if not len(amounts):
         return
     iz, iy, ix = grid.continuous_index(positions_um[:, 0], positions_um[:, 1], positions_um[:, 2])
-    rows, cols = np.rint(iy).astype(np.int64), np.rint(ix).astype(np.int64)
-    k = np.floor(iz).astype(np.int64)
+    rows, cols = np.rint(iy).astype(np.intp), np.rint(ix).astype(np.intp)
+    k = np.floor(iz).astype(np.intp)
     t = iz - k
     inside = (rows >= 0) & (rows < grid.size_px) & (cols >= 0) & (cols < grid.size_px)
     pixel = rows * grid.size_px + cols
