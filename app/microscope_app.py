@@ -112,6 +112,12 @@ def _(anywidget, traitlets):
         newest stage position is sent to Python whenever the previous frame
         has arrived. Only one request is ever in flight, so the image keeps
         refreshing during a long drag without a backlog of stale positions.
+
+        Every frame arrives with the stage position and scale it was recorded
+        at (`frame`), and is drawn where that position lies relative to the
+        pointer. Frames recorded for an older position (e.g. the exact optics
+        finishing, or a live-bleaching refresh while the stage request is
+        still queued) therefore never make the picture jump back.
         """
 
         _esm = r"""
@@ -130,15 +136,15 @@ def _(anywidget, traitlets):
           box.append(img, note);
           el.append(box);
 
-          let shown = model.get("stage_um");  // stage position of the picture on screen
+          let frame = model.get("frame");      // picture on screen: {src, stage_um, um_per_px}
           let target = null;                  // stage position under the pointer while dragging
           let dragFrom = null;                // [pointer x, pointer y, stage x, stage y] at drag start
           let waiting = false, waitTimer = null;
           const umPerPx = () => model.get("um_per_display_px");
           const differs = (a, b) => Math.abs(a[0] - b[0]) >= umPerPx() || Math.abs(a[1] - b[1]) >= umPerPx();
           const place = () => {  // slide the picture so its content sits under the pointer
-            const t = target || shown;
-            img.style.transform = `translate(${(shown[0] - t[0]) / umPerPx()}px,${(shown[1] - t[1]) / umPerPx()}px)`;
+            const shown = frame.stage_um, t = target || shown, scale = frame.um_per_px || umPerPx();
+            img.style.transform = `translate(${(shown[0] - t[0]) / scale}px,${(shown[1] - t[1]) / scale}px)`;
           };
           const request = () => {  // ask Python for the newest position, one request at a time
             if (waiting || !target || !differs(target, model.get("stage_um"))) return;
@@ -149,16 +155,19 @@ def _(anywidget, traitlets):
             model.set("stage_um", target);
             model.save_changes();
           };
-          model.on("change:image_src", () => {
-            img.src = model.get("image_src");
-            shown = model.get("stage_um");
-            waiting = false;
-            clearTimeout(waitTimer);
-            if (!dragFrom && !differs(target || shown, shown)) target = null;
+          model.on("change:frame", () => {
+            frame = model.get("frame");
+            img.src = frame.src;
+            if (waiting && !differs(frame.stage_um, model.get("stage_um"))) {  // the requested frame is here
+              waiting = false;
+              clearTimeout(waitTimer);
+            }
+            if (!dragFrom && target && !differs(target, frame.stage_um)) target = null;
             place();
-            if (target) request(); else note.style.display = "none";
+            if (target) request();
+            note.style.display = waiting || target ? "block" : "none";
           });
-          img.src = model.get("image_src");
+          img.src = frame.src;
 
           box.addEventListener("pointerdown", (e) => {
             const [x, y] = target || model.get("stage_um");
@@ -194,7 +203,7 @@ def _(anywidget, traitlets):
         }
         export default { render };
         """
-        image_src = traitlets.Unicode("").tag(sync=True)
+        frame = traitlets.Dict({"src": "", "stage_um": [0.0, 0.0], "um_per_px": 0.1}).tag(sync=True)
         display_px = traitlets.Int(512).tag(sync=True)
         um_per_display_px = traitlets.Float(0.1).tag(sync=True)
         stage_limit_um = traitlets.Float(200.0).tag(sync=True)
@@ -599,8 +608,12 @@ def _(
         )
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
-    stage_view.widget.um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
-    stage_view.widget.image_src = _png_src(_rgb)
+    _um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
+    stage_view.widget.um_per_display_px = _um_per_display_px
+    # The frame carries the stage position it was recorded at (see StageView).
+    stage_view.widget.frame = {
+        "src": _png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
+    }
     # The focus knobs stop where this objective touches the coverslip; `ack` tells
     # them the frame is done, so they may send the next focus position.
     focus_drive.widget.limit_um = contact_focus_position_um(presets.OBJECTIVES[settings.objective_name])
@@ -791,8 +804,8 @@ def _(
     frames_adu, help_css, hints_on, histogram_view, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
     presets, readout, settings, shutter_open, with_help,
 ):
-    # Everything that changes with each frame, shown in place (LiveHtml).
-    _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
+    # Everything that changes with each frame, shown in place (LiveHtml), below
+    # the image: nothing above the image may change height, or it would move.
     # Warnings follow the didactic-hints switch: with hints off, students must
     # recognize a missing immersion medium from the image alone.
     _status = microscope.immersion_status(settings)
@@ -819,7 +832,7 @@ def _(
         _warning += mo.callout(mo.md(PREVIEW_NOTE.format(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
-    live_notes.widget.html = help_css + _warning + _drag_hint.text
+    live_notes.widget.html = help_css + _warning
     _details = (
         '<details data-key="details" style="margin-top:10px"><summary style="cursor:pointer;'
         'font:600 13px sans-serif;color:#374151">Details (all numbers)</summary>' + readout.text + "</details>"
@@ -831,14 +844,20 @@ def _(
 
 
 @app.cell
-def _(help_css, live_details, live_notes, mo, panel, stage_view):
+def _(help_css, hints_on, live_details, live_notes, mo, panel, stage_view, with_help):
     # The page layout: built once (and when the control panel changes), never per frame.
+    # Image column: a fixed one-line hint, the image, then everything that changes
+    # (notes, histogram, numbers), so the image itself never moves. In narrow
+    # windows, where the columns stack, the image comes first.
+    _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
     mo.Html(
         help_css
+        + "<style>@media (max-width: 880px) { .ms-image-column { order: -1; } }</style>"
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
         + '<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">'
         + f'<div style="flex:0 0 320px;max-width:320px">{panel.text}</div>'
-        + f'<div style="flex:0 0 auto;max-width:512px">{live_notes.text}{stage_view.text}{live_details.text}</div>'
+        + '<div class="ms-image-column" style="flex:0 0 auto;max-width:512px">'
+        + f"{_drag_hint.text}{stage_view.text}{live_notes.text}{live_details.text}</div>"
         + "</div>"
     )
     return
