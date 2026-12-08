@@ -119,13 +119,28 @@ class Specimen:
             highs.append(high_um)
         return min(lows), max(highs)
 
-    def translated(self, dx_um: float, dy_um: float) -> "Specimen":
-        """The same specimen moved by (dx, dy) in the sample plane (a stage movement)."""
+    @cached_property
+    def _bead_xy_um(self) -> np.ndarray:
+        """(n_beads, 2) array of bead X, Y positions, for fast selection."""
+        return np.array([b.position_um[:2] for b in self.beads], dtype=float).reshape(-1, 2)
+
+    def translated(self, dx_um: float, dy_um: float, keep_beads_within_um: float | None = None) -> "Specimen":
+        """The same specimen moved by (dx, dy) in the sample plane (a stage movement).
+
+        With `keep_beads_within_um`, only beads that land within that distance
+        of the origin (in X and Y) are kept: a field of view needs only its own
+        beads, and moving thousands of others costs time.
+        """
         def shift(p):
             return (p[0] + dx_um, p[1] + dy_um, p[2])
+        beads = self.beads
+        if keep_beads_within_um is not None and beads:
+            moved_um = self._bead_xy_um + (dx_um, dy_um)
+            near = np.flatnonzero(np.all(np.abs(moved_um) <= keep_beads_within_um, axis=1))
+            beads = tuple(beads[i] for i in near)
         return Specimen(
             self.name,
-            tuple(replace(b, position_um=shift(b.position_um)) for b in self.beads),
+            tuple(replace(b, position_um=shift(b.position_um)) for b in beads),
             tuple(replace(e, center_um=shift(e.center_um)) for e in self.ellipsoids),
             tuple(b.translated(dx_um, dy_um) for b in self.blobs),
         )
