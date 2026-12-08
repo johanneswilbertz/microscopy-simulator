@@ -21,14 +21,13 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Chooses the sample on the stage. Cultured cells are flat, irregular cells (thickest over the "
-        "nucleus) in three colors: DAPI (nucleus, blue), EGFP (vesicles, green), mCherry (cytoplasm, red; "
-        "transfected, so some cells stay dark). A few cells are rounded up in mitosis. Each bead on "
-        "the bead slide carries all three dyes.",
-        image="Beads are smaller than the resolution limit, so each one shows the microscope's "
-        "point spread function (PSF). Cells show how thick samples produce out-of-focus haze.",
-        trade_offs="Use beads to judge resolution and focus; use cells to see why widefield images "
-        "of thick samples look blurry even when 'in focus'.",
+        physics="Chooses the sample. Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm (transfected, "
+        "so some cells stay dark), a few in mitosis. Live cells: Hoechst nuclei (DAPI needs fixed cells), "
+        "cytosolic EGFP and mCherry-labeled mitochondria (thin tubules). Each bead carries all three dyes.",
+        image="Beads are below the resolution limit, so each shows the point spread function (PSF). "
+        "Thick cells add out-of-focus haze; mitochondria above or below focus blur out at 100x.",
+        trade_offs="Beads: judge resolution and focus. Cells: see why thick samples look blurry even "
+        "'in focus'. Live cells are harmed by the imaging light: use as little as the image allows.",
     ),
     "objective": HelpEntry(
         label="Objective",

@@ -44,10 +44,11 @@ from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
 from .illumination import beam_radius_um, field_mean, irradiance_profile
 from .specimens import Specimen, bead_slide
-from .cells import cell_culture
+from .cells import cell_culture, live_cell_culture
 
 SPECIMEN_FACTORIES = {
-    "Cultured cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
+    "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
+    "Live cells (Hoechst, EGFP, mito-mCherry)": lambda: live_cell_culture(seed=1),
     "Multi-color beads (sub-resolution)": lambda: bead_slide(
         250, field_um=340.0, seed=1, labels=("DAPI", "EGFP", "mCherry"),
     ),

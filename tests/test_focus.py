@@ -13,7 +13,7 @@ from microscope_sim.presets import (
     CAMERA_PIXEL_SIZE_UM, EGFP, FOCUS_RANGE_UM, FOCUS_TRAVEL_UM, OBJECTIVES,
 )
 
-CELLS = "Cultured cells (DAPI, EGFP, mCherry)"
+CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
 OBJ_10X, OBJ_63X = OBJECTIVES["10x / 0.30 Dry"], OBJECTIVES["63x / 1.40 Oil"]
 
 

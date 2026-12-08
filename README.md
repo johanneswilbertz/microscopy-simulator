@@ -52,7 +52,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [ ] Phototoxicity (with a live-cell specimen)
 - [ ] $Z$-stacks & deconvolution
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
-- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), mitochondria and cytoskeleton for cultured cells
+- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
 - [ ] Guided challenges
@@ -99,7 +99,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 
 ### Dyes, spectra, laser lines & filter cubes *(implemented)*
 
-- **Dyes:** DAPI (358/461 nm), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
+- **Dyes:** DAPI (358/461 nm), Hoechst 33342 (350/461 nm; ε ≈ 45,000 M⁻¹cm⁻¹, QY ≈ 0.4 when bound to DNA), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
 - **Spectra:** smooth approximations, namely a two-sided Gaussian plus a red vibronic shoulder for emission. They are tuned to the values that matter for the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm, EGFP ~0.1 at 405 nm, mCherry ~0.09 at 488 nm) and the emission tails.
 - **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off with its own power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
 - **Image formation per dye:** each dye is imaged with its own emission-wavelength PSF. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
@@ -141,7 +141,8 @@ Specimens are procedural 3D volumes, reproducible from a seed:
 
 - **Available:** adherent cultured cells (U2OS-like, ~50 % confluent) with DAPI-stained nuclei, EGFP-labeled vesicles and cytosolic mCherry; a slide of sub-resolution multi-color beads (each bead carries all three dyes).
 - **Cell-to-cell variation (biology-grounded):** spread area varies log-normally (median ~1,250 µm²) with irregular outlines and lamellipodia; cells are in G1/S/G2 (DAPI signal from 2N to 4N, larger nuclei in G2) or ~5 % in mitosis (rounded, with a metaphase plate or two anaphase plates). Nuclei have grainy chromatin, 1-4 DAPI-poor nucleoli, a brighter rim and heterochromatin foci. mCherry is mostly cytoplasmic (nuclear level 15-35 % of the cytoplasm, modeled in 3D) and mimics transient transfection: ~30 % of cells do not express it and expression varies ~10-fold between the rest. Stain textures are smoothed random noise, so they have no preferred direction. Vesicles cluster around the nucleus. Simplification: mitotic cells are capped at 6.5 µm height (real: 12-18 µm) to limit the number of simulated depth planes.
-- **Planned:** mitochondria and cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
+- **Live cells:** the same kind of culture (interphase only) with live-cell labels: Hoechst 33342 nuclei (cell-permeant, unlike DAPI), cytosolic EGFP from a stable line (~3 % silenced cells, ~1.5-fold spread) and mitochondria with matrix-targeted mCherry. Mitochondria are smooth random tubules (median ~3 µm, 0.8-12 µm; ~0.15 µm of tubule per µm² of cell, ~200 µm per cell), denser around the nucleus and spread over the cytoplasm height. They are drawn as chains of points 0.1 µm apart, so each tubule is as thin as a point (real: ~0.3 µm, close to the resolution limit).
+- **Planned:** cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
 
 | Planned label | Target | Excitation line |
 |---------------|--------|-----------------|

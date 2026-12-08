@@ -56,3 +56,16 @@ def test_camera_rejects_invalid_values():
         replace(SCMOS_CAMERA, quantum_efficiency=1.5)
     with pytest.raises(ValueError):
         replace(SCMOS_CAMERA, gain_e_per_adu=0.0)
+
+
+def test_default_laser_power_is_one_of_the_slider_steps():
+    from microscope_sim.presets import DEFAULT_LASER_POWER_MW, LASER_POWER_STEPS_MW
+    assert DEFAULT_LASER_POWER_MW in LASER_POWER_STEPS_MW
+
+
+def test_hoechst_is_a_blue_dna_stain_excited_at_405():
+    """Hoechst 33342 sits with DAPI in the blue channel (UV-absorbing, blue-emitting)."""
+    from microscope_sim.presets import FLUOROPHORES
+    hoechst, dapi = FLUOROPHORES["Hoechst"], FLUOROPHORES["DAPI"]
+    assert abs(hoechst.emission_wavelength_nm - dapi.emission_wavelength_nm) < 10
+    assert hoechst.excitation_wavelength_nm < 405 < hoechst.emission_wavelength_nm

@@ -191,7 +191,19 @@ MCHERRY = Fluorophore(
     photostability_half_life_s=96.0,  # Shaner et al. 2005, Table 1
 )
 
-FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, EGFP, MCHERRY)}
+# Hoechst 33342: cell-permeant DNA stain for live cells (DAPI needs fixed or
+# permeabilized cells). DNA-bound: absorption peak ~350 nm, emission 461 nm,
+# epsilon ~45,000 /M/cm, quantum yield ~0.4 (approximate literature values;
+# it is excited at 405 nm on the absorption tail, like DAPI). Its UV/violet
+# excitation and DNA binding make it strongly phototoxic in live cells.
+HOECHST = Fluorophore(
+    "Hoechst", 350.0, 461.0, extinction_coefficient_per_m_cm=45_000.0, quantum_yield=0.40,
+    excitation_sigma_blue_nm=25.0, excitation_sigma_red_nm=30.0,
+    emission_sigma_blue_nm=22.0, emission_sigma_red_nm=45.0,
+    photostability_half_life_s=20.0,  # estimate, as for DAPI
+)
+
+FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY)}
 
 
 @dataclass(frozen=True)
@@ -320,6 +332,10 @@ STAGE_LIMIT_UM: float = 200.0
 # and light spills onto the sample around the field. The beam is imaged into
 # the sample through the objective, so its size scales with 1/M like the field.
 BEAM_RADIUS_PER_FIELD_WIDTH: float = 1.4
+
+# Laser power when the app starts: low enough to focus a live sample at 100x for
+# ~30 s before the first phototoxic signs (488 nm), bright enough to see cells.
+DEFAULT_LASER_POWER_MW: float = 0.02
 
 # Roughly logarithmic steps: light levels span several orders of magnitude.
 LASER_POWER_STEPS_MW: tuple[float, ...] = (

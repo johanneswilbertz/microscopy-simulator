@@ -4,10 +4,12 @@ import numpy as np
 import pytest
 
 from microscope_sim.specimens import (
-    Bead, Ellipsoid, Specimen, bead_slide, bead_spectrum, rasterize,
+    Bead, Ellipsoid, PointCloud, Specimen, bead_slide, bead_spectrum, rasterize,
 )
 from microscope_sim.blobs import Blob
-from microscope_sim.cells import DAPI_PER_2N, cell_culture, cultured_cell
+from microscope_sim.cells import (
+    DAPI_PER_2N, MITO_POINT_SPACING_UM, MITO_TUBULE_UM_PER_UM2, cell_culture, cultured_cell, live_cell_culture,
+)
 
 PIXEL_63X_NM = 6500.0 / 63.0
 PIXEL_10X_NM = 650.0
@@ -90,6 +92,38 @@ def test_material_outside_grid_is_dropped():
     far_bead = Bead((50.0, 0.0, 0.0), fluorophores=100.0)
     volume = rasterize(Specimen("b", beads=(far_bead,)), PIXEL_63X_NM, 16, _planes(0, 0, 0.14))
     assert volume.sum() == 0.0
+
+
+# --- Point clouds (many points, e.g. mitochondria) ---------------------
+
+def test_point_cloud_conserves_amounts_and_stays_within_half_a_pixel():
+    """Nearest pixel in XY, linear in Z: totals exact, each point within half a pixel."""
+    rng = np.random.default_rng(0)
+    positions_um = np.column_stack((rng.uniform(-0.6, 0.6, (50, 2)), rng.uniform(0.0, 0.5, 50)))
+    z_planes_um = _planes(0.0, 0.5, 0.14)
+    pixel_um = PIXEL_63X_NM / 1000
+    coords_um = (np.arange(16) - 8) * pixel_um
+    for point_um in positions_um:
+        cloud = PointCloud(point_um[None, :], np.array([37.0]), "mCherry")
+        volume = rasterize(Specimen("p", clouds=(cloud,)), PIXEL_63X_NM, 16, z_planes_um).astype(float)
+        assert volume.sum() == pytest.approx(37.0, rel=1e-6)
+        x_um = (volume.sum(axis=(0, 1)) * coords_um).sum() / volume.sum()
+        y_um = (volume.sum(axis=(0, 2)) * coords_um).sum() / volume.sum()
+        z_um = (volume.sum(axis=(1, 2)) * z_planes_um).sum() / volume.sum()
+        assert abs(x_um - point_um[0]) <= pixel_um / 2 + 1e-9 and abs(y_um - point_um[1]) <= pixel_um / 2 + 1e-9
+        assert z_um == pytest.approx(point_um[2], abs=1e-6)  # Z centroid exact
+    many = PointCloud(positions_um, np.full(50, 37.0), "mCherry")
+    volume = rasterize(Specimen("p", clouds=(many,)), PIXEL_63X_NM, 16, z_planes_um)
+    assert volume.sum(dtype=np.float64) == pytest.approx(50 * 37.0, rel=1e-6)
+
+
+def test_point_cloud_translation_and_field_selection():
+    cloud = PointCloud(np.array([[0.0, 0.0, 1.0], [30.0, 0.0, 2.0]]), np.array([1.0, 2.0]), "mCherry")
+    moved = Specimen("p", clouds=(cloud,)).translated(5.0, -1.0, keep_beads_within_um=10.0).clouds[0]
+    np.testing.assert_allclose(moved.positions_um, [[5.0, -1.0, 1.0]])  # the far point is left out
+    np.testing.assert_allclose(moved.fluorophores, [1.0])
+    assert Specimen("p", clouds=(cloud,)).labels == ("mCherry",)
+    assert Specimen("p", clouds=(cloud,)).only("EGFP").clouds == ()
 
 
 def test_bead_spectrum_at_pixel_center_equals_fft_of_delta():
@@ -296,7 +330,7 @@ def test_coarse_pixels_see_the_mean_texture_of_their_area():
 def test_idle_texture_preparation_covers_every_cell():
     from microscope_sim.blobs import _texture_field
     from microscope_sim.microscope import VirtualMicroscope
-    name = "Cultured cells (DAPI, EGFP, mCherry)"
+    name = "Fixed cells (DAPI, EGFP, mCherry)"
     microscope = VirtualMicroscope(seed=0)
     while not microscope.prepare_textures(name, time_budget_ms=50.0):
         pass
@@ -305,3 +339,39 @@ def test_idle_texture_preparation_covers_every_cell():
     for key in textured:
         _texture_field(*key)
     assert _texture_field.cache_info().misses == before.misses  # all were prepared
+
+
+# --- Live cells -------------------------------------------------------------
+
+def _live_culture():
+    return live_cell_culture(seed=1, field_um=200.0)
+
+
+def test_live_cells_carry_live_cell_labels_only():
+    """Live cells: Hoechst (DAPI needs fixation), cytosolic EGFP, mito-mCherry; no mitoses."""
+    specimen = _live_culture()
+    assert specimen.labels == ("EGFP", "Hoechst", "mCherry")
+    assert [c.label for c in specimen.clouds] == ["mCherry"] and not specimen.ellipsoids and not specimen.beads
+    bodies = [b for b in specimen.blobs if b.label == "EGFP"]
+    assert sum(b.density_per_um3 > 0 for b in bodies) >= 0.9 * len(bodies)  # stable line: nearly all express
+
+
+def test_mitochondria_lie_in_the_cytoplasm_with_the_planned_density():
+    specimen = _live_culture()
+    bodies = [b for b in specimen.blobs if b.label == "EGFP"]
+    nuclei = [b for b in specimen.blobs if b.label == "Hoechst"]
+    points_um = specimen.clouds[0].positions_um
+    in_body = np.zeros(len(points_um), dtype=bool)
+    in_nucleus = np.zeros(len(points_um), dtype=bool)
+    for blob, inside in [(b, in_body) for b in bodies] + [(n, in_nucleus) for n in nuclei]:
+        inside |= blob.normalized_radius(points_um[:, 0] - blob.center_um[0], points_um[:, 1] - blob.center_um[1]) < 1
+    assert in_body.all() and not in_nucleus.any()
+    length_per_area = len(points_um) * MITO_POINT_SPACING_UM / sum(np.pi * np.prod(b.semi_axes_um) for b in bodies)
+    assert length_per_area == pytest.approx(MITO_TUBULE_UM_PER_UM2, rel=0.1)
+    assert points_um[:, 2].min() >= 0.0 and points_um[:, 2].max() < 5.0
+
+
+def test_live_culture_is_deterministic_for_a_seed():
+    a, b = _live_culture(), live_cell_culture(seed=1, field_um=200.0)
+    np.testing.assert_array_equal(a.clouds[0].positions_um, b.clouds[0].positions_um)
+    assert a.blobs == b.blobs

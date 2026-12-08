@@ -410,7 +410,7 @@ def _(
                     label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
                 ),
                 "laser_power_mw": mo.ui.slider(
-                    steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                    steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
                     label=HELP["channel_laser_power_mw"].label,
                 ),
                 "exposure_ms": mo.ui.slider(
@@ -430,7 +430,7 @@ def _(
         # Single-channel mode: every laser line has its own power slider.
         "laser_power_mw": mo.ui.dictionary({
             f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
                 label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
             )
             for nm in presets.LASER_LINES_NM
