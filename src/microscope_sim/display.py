@@ -66,6 +66,30 @@ def to_display_rgb(
     return rgb
 
 
+NICE_SCALE_BAR_MANTISSAS: tuple[int, ...] = (1, 2, 5)
+
+
+def scale_bar_length_um(field_of_view_um: float, target_fraction: float = 0.25) -> float:
+    """Length of the image scale bar: the longest "nice" length (1, 2 or 5 x 10^n um)
+    that is at most `target_fraction` of the field-of-view width.
+
+    Round numbers are easy to read off; with steps of at most 2.5x the bar stays
+    between 10 % and 25 % of the image width. Examples (512 px sCMOS): 10x
+    (333 um field) -> 50 um, 40x (83 um) -> 20 um, 63x (53 um) -> 10 um.
+    """
+    if field_of_view_um <= 0 or not 0 < target_fraction <= 1:
+        raise ValueError("Field of view and target fraction must be positive (fraction <= 1)")
+    limit_um = field_of_view_um * target_fraction
+    exponent = int(np.floor(np.log10(limit_um)))
+    candidates = [m * 10.0**e for e in (exponent - 1, exponent) for m in NICE_SCALE_BAR_MANTISSAS]
+    return max(c for c in candidates if c <= limit_um * (1 + 1e-9))
+
+
+def scale_bar_label(length_um: float) -> str:
+    """Text under the bar: '50 µm', '0.5 µm' (no trailing zeros)."""
+    return f"{length_um:g} µm"
+
+
 def false_color_overlay(
     frames_adu: list[np.ndarray],
     limits_adu: list[tuple[float, float]],
