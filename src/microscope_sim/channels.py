@@ -72,3 +72,22 @@ def illumination_time_s(channels: list[ChannelSetting], mode: str) -> dict[str, 
         return {c.channel_name: c.exposure_ms / 1000.0 for c in channels}
     total_s = acquisition_time_s(channels, mode)
     return {c.channel_name: total_s for c in channels}
+
+
+def illumination_schedule(
+    acquisitions: dict[str, AcquisitionSettings], channels: list[ChannelSetting], mode: str,
+) -> list[tuple[AcquisitionSettings, float]]:
+    """Which light reaches the sample during live multi-channel imaging, and for
+    what fraction of the time: (settings, duty) pairs for VirtualMicroscope.illuminate.
+
+    The camera cycles through the channels continuously. Sequential: each
+    channel's laser is on only during its own exposure (the lasers are
+    blanked while the turret turns). Simultaneous: all channel lasers stay on
+    for the whole cycle, including the filter-wheel moves.
+    """
+    if not channels:
+        return []
+    if mode == SIMULTANEOUS:  # every frame has all lasers on; light the sample once, all the time
+        return [(acquisitions[channels[0].channel_name], 1.0)]
+    cycle_s = acquisition_time_s(channels, mode)
+    return [(acquisitions[c.channel_name], c.exposure_ms / 1000.0 / cycle_s) for c in channels]

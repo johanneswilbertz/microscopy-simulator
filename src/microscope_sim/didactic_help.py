@@ -140,6 +140,28 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Long exposures blur moving samples, slow down acquisition and increase the light "
         "dose (bleaching). Too long and bright structures saturate (check with the Hi/Lo LUT).",
     ),
+    "shutter": HelpEntry(
+        label="Shutter",
+        physics="Opens or closes the excitation light path. Open (live): the lasers light the sample "
+        "continuously while the camera streams images. Closed: no light reaches the sample.",
+        image="With the shutter closed the camera sees only its own dark noise (a black image). With "
+        "photobleaching on, an open shutter makes the image fade over time.",
+        trade_offs="Light bleaches the sample even while you are only reading or thinking: close the "
+        "shutter whenever you are not looking. In live mode, shorter exposures do not save light; "
+        "the laser stays on between frames.",
+    ),
+    "photobleaching": HelpEntry(
+        label="Photobleaching",
+        physics="Every absorbed photon has a small chance of destroying the dye molecule for good "
+        "(EGFP survives ~400,000 absorptions on average, DAPI far fewer). The dose that matters is "
+        "laser power x time, concentrated on the field of view: at the same power, 100x bleaches "
+        "~6x faster than 40x.",
+        image="The field dims fastest in the middle, where the round laser beam is strongest, and "
+        "through the whole depth. The beam is wider than the view: move the stage to see a round "
+        "bleached spot, and its soft edge reaching sample you have not looked at yet.",
+        trade_offs="Off is a practice mode; real samples always bleach. Switching off keeps the "
+        "bleaching done so far (reload the page for a fresh sample). Use the lowest usable laser power.",
+    ),
     "binning": HelpEntry(
         label="Camera binning",
         physics="2 x 2 binning adds the signal of four neighbouring pixels into one bigger pixel.",
@@ -153,9 +175,28 @@ HELP: dict[str, HelpEntry] = {
         physics="Maps the camera's 0-65,535 grey levels to the 256 levels of the screen. "
         "This changes only the display, never the recorded data.",
         image="'Raw 16-bit' shows the full camera range: dim data look almost black. 'Auto contrast' "
-        "stretches the darkest to brightest pixels over the screen range.",
-        trade_offs="Auto contrast can make a noisy, nearly empty image look bright, and hides "
-        "saturation. Judge exposure from the numbers (max ADU) and the Hi/Lo LUT, not the display.",
+        "re-stretches every frame from its darkest to brightest pixels. 'Manual' keeps the black and "
+        "white levels you set.",
+        trade_offs="Auto contrast can make a noisy, nearly empty image look bright, hides saturation, "
+        "and hides fading (it re-brightens a bleaching sample). Use Manual to compare frames. Judge "
+        "exposure from the numbers (max ADU) and the Hi/Lo LUT, not the display.",
+    ),
+    "manual_display_range": HelpEntry(
+        label="Black / white (ADU)",
+        physics="Pixels at or below the black level are shown black, pixels at or above the white "
+        "level white, and everything between as a linear grey ramp. The recorded data are unchanged.",
+        image="Raising black hides the camera offset and background; lowering white brightens dim "
+        "structures. The levels stay fixed from frame to frame, so a bleaching sample visibly darkens.",
+        trade_offs="Same levels = fair comparison between frames, fields or samples. Setting white far "
+        "below the brightest pixels makes them look saturated on screen although the camera is not.",
+    ),
+    "manual_display_from_image": HelpEntry(
+        label="Set from image",
+        physics="Copies the current auto-contrast levels (darkest to brightest pixels of this frame) "
+        "into the black / white slider, once.",
+        image="The image looks as with Auto contrast, but the levels then stay put.",
+        trade_offs="Press it before an experiment, not between the frames you want to compare: "
+        "re-adjusting the display between frames hides real intensity changes.",
     ),
     "hilo_lut": HelpEntry(
         label="Hi/Lo LUT",
@@ -244,3 +285,9 @@ IMMERSION_WARNINGS: dict[str, str] = {
     "of spherical aberration blur the image, and oil on a dry lens must be cleaned off. "
     "Remove the drop (choose 'None') when using dry objectives.",
 }
+
+
+SHUTTER_CLOSED_NOTE = (
+    "**Shutter closed:** no light reaches the sample, so nothing bleaches and the camera shows only "
+    "its dark noise. Open the shutter to see the sample again."
+)

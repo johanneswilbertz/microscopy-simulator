@@ -3,7 +3,8 @@
 import numpy as np
 
 from microscope_sim.display import (
-    HI_COLOR_RGB, LO_COLOR_RGB, auto_contrast_limits, full_range_limits, to_display_rgb,
+    HI_COLOR_RGB, LO_COLOR_RGB, auto_contrast_limits, full_range_limits, manual_range_steps_adu,
+    snap_range_to_steps, to_display_rgb,
 )
 from microscope_sim.presets import SCMOS_CAMERA as CAM
 
@@ -37,3 +38,12 @@ def test_contrast_limits():
     black, white = auto_contrast_limits(adu)
     assert 100 <= black < 110 and 1090 < white <= 1100
     assert auto_contrast_limits(np.full((8, 8), 100, np.uint16)) == (100.0, 101.0)
+
+
+def test_manual_slider_is_fine_for_dim_images_and_reaches_full_range():
+    steps = manual_range_steps_adu(CAM.max_adu)
+    assert steps[0] == 0 and steps[-1] == CAM.max_adu and steps == sorted(set(steps))
+    assert len([s for s in steps if s <= 500]) >= 100  # dim images (a few hundred ADU) are tunable
+    assert snap_range_to_steps(101.0, 437.0, steps) == (100, 440)
+    black, white = snap_range_to_steps(300.0, 300.0, steps)
+    assert white > black  # never a zero-width display range

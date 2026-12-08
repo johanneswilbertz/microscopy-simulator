@@ -4,7 +4,7 @@ A virtual fluorescence microscope that runs in your web browser. Choose an objec
 
 **Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads).
 
-> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, the camera and stage navigation work today; photobleaching and $Z$-stacks are next. See the [Roadmap](#project-roadmap).
+> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, photobleaching with a live shutter, the camera and stage navigation work today; $Z$-stacks are next. See the [Roadmap](#project-roadmap).
 
 ---
 
@@ -21,7 +21,7 @@ Learning this on a real microscope takes booked instrument time, expensive sampl
 **This simulator joins these pieces into one fluorescence sandbox:**
 
 - **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
-- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Coming next: $Z$-stacks and photobleaching.
+- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. Coming next: $Z$-stacks.
 - **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
 - **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
@@ -48,7 +48,8 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Parfocality, working distance, coarse & fine focus
 - [x] Fluorescence spectra, laser lines, filter cubes & bleed-through (live view)
 - [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
-- [ ] Photobleaching & phototoxicity
+- [x] Photobleaching: live shutter, light dose from laser power and field size, round Gaussian bleached spots (on/off for practice)
+- [ ] Phototoxicity (with a live-cell specimen)
 - [ ] $Z$-stacks & deconvolution
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
 - [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), mitochondria and cytoskeleton for cultured cells
@@ -118,9 +119,18 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 - **Simultaneous excitation:** all channel lasers stay on behind the quad-band dichroic; a fast emission filter wheel (~0.05 s per change) picks each channel's band. Faster, but every dye is lit during every frame, so cross-excitation adds bleed-through (e.g. DAPI, excited at 405 nm, leaking into the GFP channel) and the light dose per dye rises.
 - **Display:** false-color overlay (blue / green / magenta / grey, readable with red-green color blindness), each channel auto-contrasted separately, plus a strip of single grey channels. The readout shows photons per molecule of every dye in every channel, the time per multi-channel image and how long each laser lights the sample.
 
+### Photobleaching *(implemented)*
+
+- **Model:** every absorbed photon destroys a molecule with probability Φ_b, so the surviving fraction is exp(−Φ_b · k_exc · t). k_exc is the same excitation rate that sets the image brightness: it follows laser power, the dye's absorption at each laser line (cross-excitation bleaches too) and the field size (at the same power, 100x bleaches (100/40)² ≈ 6x faster than 40x).
+- **Bleaching yields** from the photostability of Shaner et al. 2005 (*Nat. Methods* 2:905; time from 1,000 to 500 emitted photons/s per molecule under widefield arc-lamp light): EGFP t½ = 174 s, mCherry 96 s. DAPI has no comparable published value; t½ = 20 s is an estimate (it fades and photoconverts quickly under UV). Bleaching is linear in irradiance; above ~100 W/cm² real proteins deviate.
+- **Where:** the laser beam is round and Gaussian, $I(r) = I_0\,e^{-2r^2/w^2}$, with its $1/e^2$ radius $w$ = 1.4x the camera field width, so it overfills the camera. The image corners get ~60 % of the center irradiance (uneven illumination, visible in the image), and bleaching is strongest in the middle and reaches the sample around the field. Laser power and irradiance figures are means over the camera field. Light passes through the full depth of the sample, so bleaching is stored as a 2D map per dye over stage coordinates (4 µm grid; the beam is ≥ 90 µm wide). Moving the stage reveals a round, soft-edged bleached spot.
+- **Time:** with the shutter open, the sample is lit continuously in real time (live view); closing the shutter stops bleaching and shows the camera's dark frame. In live multi-channel imaging, sequential mode lights each laser only during its own exposure, simultaneous excitation keeps all lasers on.
+- **Practice mode:** photobleaching starts switched off, so beginners can learn exposure and power first. Bleaching done so far stays when it is switched off; reloading the page gives a fresh sample.
+- **Approximation:** the image is dimmed by the surviving fraction after optical blurring. The same is done for the uneven illumination. Both vary over tens of µm, much more slowly than the blur, so the error is negligible. Not modelled: blinking, recovery, DAPI photoconversion.
+
 ### Planned models
 
-- **Photobleaching & phototoxicity:** fluorescence fading with cumulative light dose across exposures and $Z$-stacks; stress phenotypes in live samples.
+- **Phototoxicity:** stress phenotypes (cell rounding, blebbing) in a live-cell specimen.
 - **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
 - **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
 

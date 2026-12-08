@@ -41,6 +41,7 @@ def _():
     import base64
     import html
     import io
+    import time
 
     import anywidget
     import marimo as mo
@@ -51,12 +52,16 @@ def _():
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
     from microscope_sim.channels import (
-        EXCITATION_MODES, ChannelSetting, acquisition_time_s, channel_acquisitions, illumination_time_s,
+        EXCITATION_MODES, ChannelSetting, acquisition_time_s, channel_acquisitions, illumination_schedule,
+        illumination_time_s,
     )
-    from microscope_sim.didactic_help import FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, WAIT_MESSAGES
+    from microscope_sim.didactic_help import (
+        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
+    )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.display import (
-        auto_contrast_limits, false_color_overlay, full_range_limits, to_display_rgb,
+        auto_contrast_limits, false_color_overlay, full_range_limits, manual_range_steps_adu,
+        snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
@@ -65,12 +70,12 @@ def _():
 
     return (
         AcquisitionSettings, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
-        PREVIEW_NOTE,
+        PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         auto_contrast_limits, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
-        field_of_view_um, full_range_limits, html, illumination_time_s, io,
-        is_saturated, mo, np, pixel_size_at_sample_nm, presets, snap_stage_um,
-        to_display_rgb, traitlets,
+        field_of_view_um, full_range_limits, html, illumination_schedule, illumination_time_s, io,
+        is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, snap_range_to_steps,
+        snap_stage_um, time, to_display_rgb, traitlets,
     )
 
 
@@ -80,7 +85,21 @@ def _(VirtualMicroscope, in_browser, mo):
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0 if in_browser else 800.0)
     # Bumped when exact optics finish in the background: the image is then recomputed.
     get_optics_version, set_optics_version = mo.state(0)
-    return get_optics_version, microscope, set_optics_version
+    # Bumped when live illumination has visibly bleached the sample: the image is then re-recorded.
+    get_bleach_version, set_bleach_version = mo.state(0)
+    # Wall-clock bookkeeping of the live light dose (not a UI value): time of the
+    # last dose update, and the remaining fluorescence shown in the last image.
+    live_clock = {"t": None, "shown": {}}
+    # Manual display levels (black, white ADU). They are replaced, and the slider is
+    # rebuilt, only by "Set from image" or by switching to Manual; dragging the
+    # slider does not go through this state. `shown_frames` keeps the last frames
+    # so those two actions can measure their auto-contrast levels.
+    get_manual_levels, set_manual_levels = mo.state((90, 400))
+    shown_frames = {"adu": {}}
+    return (
+        get_bleach_version, get_manual_levels, get_optics_version, live_clock, microscope, set_bleach_version,
+        set_manual_levels, set_optics_version, shown_frames,
+    )
 
 
 @app.cell
@@ -293,11 +312,51 @@ def _(anywidget, traitlets):
 
 
 @app.cell
-def _(EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, presets):
+def _(anywidget, mo, traitlets):
+    class LiveHtml(anywidget.AnyWidget):
+        """Display-only HTML that is replaced in place when `html` changes.
+
+        Notes, channel strip and readout change with every frame (e.g. once a
+        second while live bleaching fades the image). Updating them this way
+        leaves the rest of the page alone, so the controls next to them never
+        re-render and clicks on them are never lost.
+        """
+
+        _esm = r"""
+        function render({ model, el }) {
+          const show = () => { el.innerHTML = model.get("html"); };
+          show();
+          model.on("change:html", show);
+        }
+        export default { render };
+        """
+        html = traitlets.Unicode("").tag(sync=True)
+
+    # Not student controls: the parts of the page that change with every frame.
+    live_notes = mo.ui.anywidget(LiveHtml())
+    live_details = mo.ui.anywidget(LiveHtml())
+    return live_details, live_notes
+
+
+@app.cell
+def _(
+    EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mo, presets,
+    set_manual_levels, shown_frames,
+):
     # Every student control lives in this dictionary; its key must have an entry
     # in HELP. mo.ui.dictionary (not a plain dict) is required: marimo only
     # re-runs dependent cells for controls it can track.
     raw_range_label = "Raw 16-bit (0 - 65,535)"
+    manual_range_label = "Manual"
+
+    def levels_from_image():
+        """Auto-contrast levels of the frames on screen (widest over all channels)."""
+        limits = [auto_contrast_limits(adu) for adu in shown_frames["adu"].values()]
+        return (min(b for b, _ in limits), max(w for _, w in limits)) if limits else (90, 400)
+
+    def _on_display_range(choice):
+        if choice == manual_range_label:  # start Manual from what the student was looking at
+            set_manual_levels(levels_from_image())
     controls = mo.ui.dictionary({
         "specimen": mo.ui.dropdown(
             options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
@@ -354,13 +413,18 @@ def _(EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, pre
             steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
             label=HELP["exposure_ms"].label,
         ),
+        "shutter": mo.ui.radio(
+            options=["Open (live)", "Closed"], value="Open (live)", inline=True, label=HELP["shutter"].label,
+        ),
+        # Off by default: a practice mode to learn exposure and power without losing the sample.
+        "photobleaching": mo.ui.switch(value=False, label=HELP["photobleaching"].label),
         "binning": mo.ui.dropdown(
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
         ),
         "display_range": mo.ui.dropdown(
-            options=["Auto contrast", raw_range_label], value="Auto contrast",
-            label=HELP["display_range"].label,
+            options=["Auto contrast", manual_range_label, raw_range_label], value="Auto contrast",
+            label=HELP["display_range"].label, on_change=_on_display_range,
         ),
         "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
         "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
@@ -375,7 +439,30 @@ def _(EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, mo, pre
     # Not a student control: an invisible timer that lets the app precompute
     # focus positions while the student is idle (browsers have no threads here).
     idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
-    return controls, focus_drive, idle_timer, raw_range_label, stage_view
+    return controls, focus_drive, idle_timer, levels_from_image, manual_range_label, raw_range_label, stage_view
+
+
+@app.cell
+def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, snap_range_to_steps):
+    # Manual black / white levels. Rebuilt only when the levels are *set* (button,
+    # switching to Manual), so dragging it never redraws the control panel.
+    _steps = manual_range_steps_adu(microscope.camera.max_adu)
+    manual_display_range = mo.ui.range_slider(
+        steps=_steps, value=list(snap_range_to_steps(*get_manual_levels(), _steps)),
+        label=HELP["manual_display_range"].label, show_value=True, full_width=True,
+    )
+    return (manual_display_range,)
+
+
+@app.cell
+def _(HELP, levels_from_image, mo, set_manual_levels):
+    # Its own cell: marimo never re-runs the cell whose callback set the state,
+    # so the button must not live in the cell that rebuilds the slider.
+    manual_display_from_image = mo.ui.button(
+        label=HELP["manual_display_from_image"].label,
+        on_click=lambda _: set_manual_levels(levels_from_image()),
+    )
+    return (manual_display_from_image,)
 
 
 @app.cell
@@ -404,14 +491,26 @@ def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus
     if multi_channel:
         acquisitions = channel_acquisitions(settings, channel_settings, excitation_mode)
         settings = next(iter(acquisitions.values()), settings)  # for readouts shared by all frames
+        # Live multi-channel: the camera cycles through the channels; which light is on, how long.
+        light_schedule = illumination_schedule(acquisitions, channel_settings, excitation_mode)
     else:
         acquisitions = {"Camera": settings}
-    return acquisitions, channel_settings, excitation_mode, multi_channel, settings
+        light_schedule = [(settings, 1.0)]  # live single channel: the lasers stay on
+    shutter_open = controls["shutter"].value == "Open (live)"
+    bleaching_on = controls["photobleaching"].value
+    return (
+        acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, multi_channel, settings,
+        shutter_open,
+    )
 
 
 @app.cell
-def _(WAIT_MESSAGES, acquisitions, get_optics_version, microscope, mo, settings):
+def _(
+    WAIT_MESSAGES, acquisitions, get_bleach_version, get_optics_version, live_clock, microscope, mo, settings,
+    shutter_open,
+):
     get_optics_version()  # re-run when the exact optics of a preview are done
+    get_bleach_version()  # re-run when live light has visibly bleached the sample
     microscope.set_view(list(acquisitions.values()))  # keep all channels' optics cached together
     # Frames whose exact optics are not computed yet are shown as a quick
     # preview; a background cell computes the optics in short slices.
@@ -421,6 +520,8 @@ def _(WAIT_MESSAGES, acquisitions, get_optics_version, microscope, mo, settings)
     }
 
     def _record():
+        if not shutter_open:  # no light on the sample: the camera records only its dark noise
+            return {name: microscope.dark_frame(s) for name, s in acquisitions.items()}
         return {name: microscope.acquire(s, preview=name in preview_reasons) for name, s in acquisitions.items()}
 
     # Rendering the specimen at a new stage position takes a moment: explain it.
@@ -433,14 +534,15 @@ def _(WAIT_MESSAGES, acquisitions, get_optics_version, microscope, mo, settings)
         _names = {"objective": settings.objective_name, "specimen": settings.specimen_name}
         with mo.status.spinner(title=_title.format(**_names), subtitle=_explanation.format(**_names)):
             frames_adu = _record()
+    live_clock["shown"] = {name: microscope.fluorescence_remaining(s) for name, s in acquisitions.items()}
     return frames_adu, preview_reasons
 
 
 @app.cell
 def _(
     Image, auto_contrast_limits, base64, contact_focus_position_um, controls, false_color_overlay, focus_drive,
-    frames_adu, full_range_limits, io, microscope, mo, multi_channel, np, pixel_size_at_sample_nm, presets,
-    raw_range_label, settings, stage_view, to_display_rgb,
+    frames_adu, full_range_limits, io, manual_display_range, manual_range_label, microscope, mo, multi_channel, np,
+    pixel_size_at_sample_nm, presets, raw_range_label, settings, shown_frames, stage_view, to_display_rgb,
 ):
     camera = microscope.camera
     _hilo = controls["hilo_lut"].value
@@ -448,6 +550,8 @@ def _(
     def _limits(adu):
         if controls["display_range"].value == raw_range_label:
             return full_range_limits(camera)
+        if controls["display_range"].value == manual_range_label:
+            return tuple(float(v) for v in manual_display_range.value)
         return auto_contrast_limits(adu)
 
     def _png_src(rgb, size_px=None):
@@ -460,6 +564,7 @@ def _(
 
     # Display limits of every frame (each channel is stretched on its own).
     display_limits = {name: _limits(adu) for name, adu in frames_adu.items()}
+    shown_frames["adu"] = frames_adu
     channel_strip = mo.Html("")
     if not multi_channel:
         _rgb = to_display_rgb(frames_adu["Camera"], *display_limits["Camera"], camera, hilo=_hilo)
@@ -500,7 +605,7 @@ def _(
 def _(
     acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
     frames_adu, illumination_time_s, is_saturated, microscope, mo, multi_channel, np,
-    pixel_size_at_sample_nm, presets, settings, snap_stage_um,
+    pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
 ):
     _camera = microscope.camera
     _objective = presets.OBJECTIVES[settings.objective_name]
@@ -552,9 +657,15 @@ def _(
 | Display black / white | {_black:,.0f} / {_white:,.0f} ADU |
 | Photons per molecule | {_photons(settings)} |
 """
+    _remaining = {}
+    for _s in acquisitions.values():
+        _remaining.update(microscope.fluorescence_remaining(_s))
+    _remaining_text = " · ".join(f"{dye} {100 * r:.0f} %" for dye, r in _remaining.items()) or "-"
     readout = mo.md(
         _per_frame
-        + f"""| Camera offset (no light) | {_camera.offset_adu} ADU |
+        + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
+| Fluorescence remaining in view | {_remaining_text} |
+| Camera offset (no light) | {_camera.offset_adu} ADU |
 | Irradiance per laser line | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
@@ -568,7 +679,7 @@ def _(
 
 
 @app.cell
-def _(HELP, controls, focus_drive, html, mo, presets):
+def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo, presets):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
     help_css = """<style>
@@ -621,17 +732,22 @@ def _(HELP, controls, focus_drive, html, mo, presets):
         _items += [with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on)
                    for label in controls["laser_power_mw"] if label in _on]
         _items += [_item("exposure_ms")]
-    _items += [_item(key) for key in ("binning", "display_range", "hilo_lut", "didactic_hints")]
+    _items += [_item(key) for key in ("shutter", "photobleaching", "binning", "display_range")]
+    if controls["display_range"].value == manual_range_label:
+        _items += [with_help("manual_display_range", manual_display_range, hints_on),
+                   with_help("manual_display_from_image", manual_display_from_image, hints_on)]
+    _items += [_item(key) for key in ("hilo_lut", "didactic_hints")]
     panel = mo.vstack(_items, gap=1.1)
     return help_css, hints_on, panel, with_help
 
 
 @app.cell
 def _(
-    FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css,
-    hints_on, microscope, mo, multi_channel, panel, preview_reasons, presets, readout, settings, stage_view,
-    with_help,
+    FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip,
+    frames_adu, help_css, hints_on, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
+    presets, readout, settings, shutter_open, with_help,
 ):
+    # Everything that changes with each frame, shown in place (LiveHtml).
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
     # Warnings follow the didactic-hints switch: with hints off, students must
     # recognize a missing immersion medium from the image alone.
@@ -651,18 +767,28 @@ def _(
         )), kind="danger").text + _warning
     if multi_channel and not frames_adu:
         _warning += mo.callout(mo.md("Switch on at least one channel."), kind="info").text
-    if preview_reasons:  # always shown: it explains why the image looks simplified
+    if not shutter_open:  # always shown: it explains the black image
+        _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
+    elif preview_reasons:  # always shown: it explains why the image looks simplified
         _title, _explanation = WAIT_MESSAGES[next(iter(preview_reasons.values()))]
         _names = {"objective": settings.objective_name, "specimen": settings.specimen_name}
         _warning += mo.callout(mo.md(PREVIEW_NOTE.format(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
+    live_notes.widget.html = help_css + _warning + _drag_hint.text
+    live_details.widget.html = help_css + channel_strip.text + readout.text
+    return
+
+
+@app.cell
+def _(help_css, live_details, live_notes, mo, panel, stage_view):
+    # The page layout: built once (and when the control panel changes), never per frame.
     mo.Html(
         help_css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
         + '<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">'
         + f'<div style="flex:0 0 320px;max-width:320px">{panel.text}</div>'
-        + f'<div style="flex:0 0 auto;max-width:512px">{_warning}{_drag_hint.text}{stage_view.text}{channel_strip.text}{readout.text}</div>'
+        + f'<div style="flex:0 0 auto;max-width:512px">{live_notes.text}{stage_view.text}{live_details.text}</div>'
         + "</div>"
     )
     return
@@ -675,17 +801,37 @@ def _(idle_timer, mo):
 
 
 @app.cell
-def _(acquisitions, display_limits, idle_timer, microscope, preview_reasons, set_optics_version, settings):
+def _(
+    acquisitions, bleaching_on, display_limits, idle_timer, light_schedule, live_clock, microscope,
+    preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, time,
+):
     _SLICE_MS = 400.0  # per 0.5 s timer tick: a click waits at most ~0.4 s
     # Runs after each new frame is sent to the screen (display_limits comes
     # from that cell) and on every timer tick (twice a second). Each run is a
     # short slice of background work (most of the half second between ticks),
     # so the student's own changes get through between ticks:
+    # - live light dose: with the shutter open and photobleaching on, the
+    #   sample is bleached for the real time that passed; once the change is
+    #   visible (0.5 %), the image is re-recorded;
     # - while a preview is shown: compute the exact optics; as soon as one
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
     #   the remaining optics and precompute nearby focus positions for every channel.
     idle_timer.value, display_limits  # dependencies only
+    _now_s = time.monotonic()
+    if shutter_open and bleaching_on and light_schedule:
+        if live_clock["t"] is not None:
+            microscope.illuminate(light_schedule, _now_s - live_clock["t"])
+            _visible = any(
+                abs(remaining - live_clock["shown"].get(name, {}).get(dye, 1.0)) > 0.005
+                for name, s in acquisitions.items()
+                for dye, remaining in microscope.fluorescence_remaining(s).items()
+            )
+            if _visible:
+                set_bleach_version(lambda v: v + 1)
+        live_clock["t"] = _now_s
+    else:
+        live_clock["t"] = None
     if preview_reasons:
         _waiting = [acquisitions[name] for name in preview_reasons]
         microscope.build_optics(_waiting, time_budget_ms=_SLICE_MS)
