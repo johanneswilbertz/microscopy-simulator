@@ -21,10 +21,19 @@
   (function () {
     var READY_TEXT = "Drag the image to move the stage";  // shown by the app once ready
     var started = Date.now();
+    function pageShows(text) {  // also look inside widgets, which keep their content in shadow roots
+      var roots = [document.body];
+      while (roots.length) {
+        var root = roots.pop();
+        if ((root.innerText || root.textContent || "").indexOf(text) !== -1) return true;
+        root.querySelectorAll("*").forEach(function (e) { if (e.shadowRoot) roots.push(e.shadowRoot); });
+      }
+      return false;
+    }
     var timer = setInterval(function () {
       var boot = document.getElementById("ms-boot");
       if (!boot) { clearInterval(timer); return; }
-      if (document.body.innerText.indexOf(READY_TEXT) !== -1) { boot.remove(); clearInterval(timer); return; }
+      if (pageShows(READY_TEXT)) { boot.remove(); clearInterval(timer); return; }
       if (Date.now() - started > 150000) {  // something may be wrong: let the student see the page
         document.getElementById("ms-boot-note").textContent =
           "This is taking unusually long. Check your internet connection and reload the page. Click to hide this message.";

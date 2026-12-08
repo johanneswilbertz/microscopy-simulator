@@ -24,6 +24,22 @@ def full_range_limits(camera: Camera) -> tuple[float, float]:
     return 0.0, float(camera.max_adu)
 
 
+def manual_range_steps_adu(max_adu: int) -> list[int]:
+    """Grey levels a manual black/white slider can stop at: fine steps where dim
+    images live (a few hundred ADU), coarse ones near the top of the 16-bit range."""
+    ladder = (range(0, 200, 2), range(200, 1000, 10), range(1000, 5000, 50),
+              range(5000, 20000, 250), range(20000, max_adu, 1000))
+    return [v for part in ladder for v in part if v < max_adu] + [int(max_adu)]
+
+
+def snap_range_to_steps(black_adu: float, white_adu: float, steps: list[int]) -> tuple[int, int]:
+    """Nearest slider stops to a (black, white) pair; white stays above black."""
+    values = np.asarray(steps)
+    black = int(np.abs(values - black_adu).argmin())
+    white = max(int(np.abs(values - white_adu).argmin()), min(black + 1, len(steps) - 1))
+    return int(values[black]), int(values[white])
+
+
 def auto_contrast_limits(
     adu: np.ndarray, low_percentile: float = 0.1, high_percentile: float = 99.9
 ) -> tuple[float, float]:

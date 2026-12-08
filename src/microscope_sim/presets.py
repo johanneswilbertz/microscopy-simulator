@@ -159,6 +159,11 @@ class Fluorophore:
     excitation_sigma_red_nm: float = 14.0
     emission_sigma_blue_nm: float = 10.0
     emission_sigma_red_nm: float = 30.0
+    # Photostability as defined by Shaner et al. 2005 (Nat. Methods 2:905, Table 1):
+    # time for the emission of a molecule population to fall from 1,000 to
+    # 500 photons/s per molecule under widefield arc-lamp illumination
+    # (<= 10 W/cm^2). The bleaching quantum yield follows from it (bleaching.py).
+    photostability_half_life_s: float = 100.0
 
 
 # Widths chosen to reproduce typical published spectra where it matters for
@@ -168,16 +173,22 @@ DAPI = Fluorophore(
     "DAPI", 358.0, 461.0, extinction_coefficient_per_m_cm=27_000.0, quantum_yield=0.62,
     excitation_sigma_blue_nm=25.0, excitation_sigma_red_nm=30.0,
     emission_sigma_blue_nm=22.0, emission_sigma_red_nm=45.0,
+    # No standardized value published; DNA-bound DAPI fades visibly within
+    # tens of seconds under UV (and photoconverts). Estimate: less stable than
+    # the fluorescent proteins below, more stable than fluorescein (5.2 s).
+    photostability_half_life_s=20.0,
 )
 EGFP = Fluorophore(
     "EGFP", 488.0, 507.0, extinction_coefficient_per_m_cm=56_000.0, quantum_yield=0.60,
     excitation_sigma_blue_nm=40.0, excitation_sigma_red_nm=14.0,
     emission_sigma_blue_nm=10.0, emission_sigma_red_nm=30.0,
+    photostability_half_life_s=174.0,  # Shaner et al. 2005, Table 1
 )
 MCHERRY = Fluorophore(
     "mCherry", 587.0, 610.0, extinction_coefficient_per_m_cm=72_000.0, quantum_yield=0.22,
     excitation_sigma_blue_nm=45.0, excitation_sigma_red_nm=15.0,
     emission_sigma_blue_nm=15.0, emission_sigma_red_nm=30.0,
+    photostability_half_life_s=96.0,  # Shaner et al. 2005, Table 1
 )
 
 FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, EGFP, MCHERRY)}
@@ -302,6 +313,13 @@ FINE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (0.05, 0.25)
 
 # The stage can move the field center up to this far from the slide center (X and Y).
 STAGE_LIMIT_UM: float = 200.0
+
+# Widefield laser illumination: a round Gaussian beam centered on the optical
+# axis, 1/e^2 radius = this x the camera field width. Overfilling the camera
+# like this is typical: the image corners get ~60 % of the center irradiance,
+# and light spills onto the sample around the field. The beam is imaged into
+# the sample through the objective, so its size scales with 1/M like the field.
+BEAM_RADIUS_PER_FIELD_WIDTH: float = 1.4
 
 # Roughly logarithmic steps: light levels span several orders of magnitude.
 LASER_POWER_STEPS_MW: tuple[float, ...] = (

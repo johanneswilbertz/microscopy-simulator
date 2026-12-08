@@ -2,9 +2,9 @@
 
 Physical model (epi-fluorescence widefield, laser/LED with a fixed output power)
 ------------------------------------------------------------------------------
-1. Irradiance. `laser_power_mw` is the total excitation power arriving at the
-   specimen plane, spread uniformly over the field of view (field stop matched
-   to the camera):
+1. Irradiance. `laser_power_mw` is the excitation power arriving on the
+   camera's field of view; the irradiance here is its mean over that field
+   (the round Gaussian beam profile around this mean: illumination.py):
 
        fov_area_um2           = (N_px * camera_pixel_size_um / M)^2      ~ 1 / M^2
        irradiance_mw_per_um2  = laser_power_mw / fov_area_um2            ~ M^2
@@ -140,6 +140,33 @@ def line_powers_mw(lasers_on_nm: tuple[float, ...], laser_power_mw: float | tupl
     return dict(zip(lasers_on_nm, map(float, laser_power_mw)))
 
 
+def excitation_rate_through_cube_per_s(
+    fluorophore: Fluorophore,
+    objective: Objective,
+    cube: FilterCube,
+    lasers_on_nm: tuple[float, ...],
+    laser_power_mw: float | tuple[float, ...],
+    camera_pixel_size_um: float,
+    image_size_px: int,
+) -> float:
+    """Absorbed photons per second for one molecule of this dye in the illuminated field.
+
+    k = sum over usable lines [k_exc(lambda_line, P_line, a(lambda_line))]:
+    every laser line that is on and passes the cube's excitation filter
+    delivers its power, spread over the field of view (`laser_power_mw` is
+    one value for all lines or one per line in `lasers_on_nm`). The same
+    rate drives emission (photons_per_molecule) and photobleaching (bleaching.py).
+    """
+    area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
+    powers_mw = line_powers_mw(lasers_on_nm, laser_power_mw)
+    return sum(
+        excitation_rate_per_s(
+            irradiance_mw_per_um2(powers_mw[nm], area_um2), fluorophore, nm, relative_excitation(fluorophore, nm),
+        )
+        for nm in usable_laser_lines_nm(cube, lasers_on_nm)
+    )
+
+
 def photons_per_molecule(
     fluorophore: Fluorophore,
     objective: Objective,
@@ -153,19 +180,12 @@ def photons_per_molecule(
 ) -> float:
     """Mean photons from one molecule of this dye reaching the camera through a filter cube.
 
-    N = sum over usable lines [k_exc(lambda_line, P_line, a(lambda_line))] * QY * eta * T_optics * F_em * t
-    Every laser line that is on and passes the cube's excitation filter
-    delivers its power: `laser_power_mw` is one value for all lines or one
-    per line in `lasers_on_nm`. a(lambda) and F_em come from spectra.py.
-    Zero if no line passes or the dye emits nothing in the emission band.
+    N = k_exc (excitation_rate_through_cube_per_s) * QY * eta * T_optics * F_em * t.
+    a(lambda) and F_em come from spectra.py. Zero if no laser line passes the
+    cube or the dye emits nothing in the emission band.
     """
-    area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
-    powers_mw = line_powers_mw(lasers_on_nm, laser_power_mw)
-    k_exc = sum(
-        excitation_rate_per_s(
-            irradiance_mw_per_um2(powers_mw[nm], area_um2), fluorophore, nm, relative_excitation(fluorophore, nm),
-        )
-        for nm in usable_laser_lines_nm(cube, lasers_on_nm)
+    k_exc = excitation_rate_through_cube_per_s(
+        fluorophore, objective, cube, lasers_on_nm, laser_power_mw, camera_pixel_size_um, image_size_px,
     )
     na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)
     eta = collection_efficiency(na_eff, objective.immersion.refractive_index)

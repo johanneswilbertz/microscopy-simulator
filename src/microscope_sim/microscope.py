@@ -33,13 +33,16 @@ from .imaging import (
 )
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
-    fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2, line_powers_mw, photons_per_molecule,
+    excitation_rate_through_cube_per_s, fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2,
+    line_powers_mw, photons_per_molecule,
 )
 from .presets import (
     EGFP, FLUOROPHORES, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX, IMMERSION_MEDIA, OBJECTIVES,
     SCMOS_CAMERA, STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
 from .blobs import prepare_texture
+from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
+from .illumination import beam_radius_um, field_mean, irradiance_profile
 from .specimens import Specimen, bead_slide
 from .cells import cell_culture
 
@@ -109,6 +112,8 @@ class VirtualMicroscope:
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
         self._textures_ready: set[str] = set()  # specimens whose stain textures are generated
+        self._bleach_maps: dict[tuple[str, str], BleachMap] = {}  # (specimen, dye) -> bleaching so far
+        self._illumination: dict[float, np.ndarray] = {}  # sample pixel size -> beam profile
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -337,6 +342,10 @@ class VirtualMicroscope:
         beyond, the sum gets the extra geometric defocus blur (focus.py).
         With `preview`, a quick approximation (half resolution, Gaussian PSF)
         is used instead, each preview pixel shared out over 2 x 2 camera pixels.
+        Each dye image is weighted by the uneven laser illumination
+        (illumination.py) and dimmed by its surviving fraction (bleaching.py).
+        Both are applied after the optical blur: they vary over tens of um,
+        far more slowly than the blur.
         """
         edge_um, extra_um = self._focus_edge_um(settings)
         photons = self.dye_photons(settings)
@@ -347,7 +356,11 @@ class VirtualMicroscope:
                 dye_image = np.repeat(np.repeat(half, 2, axis=0), 2, axis=1) / 4.0
             else:
                 dye_image = self.imager(settings, label).image_at(edge_um)
-            image += np.float32(photons[label]) * dye_image
+            weight = self.illumination(settings)
+            survival = self.survival(settings, label)
+            if survival is not None:  # bleached molecules emit nothing, at every depth
+                weight = weight * survival
+            image += np.float32(photons[label]) * dye_image * weight
         if extra_um == 0.0:
             return image
         objective = OBJECTIVES[settings.objective_name]
@@ -408,3 +421,89 @@ class VirtualMicroscope:
                 return False
         self._textures_ready.add(specimen_name)
         return True
+
+    # --- Photobleaching (bleaching.py) -----------------------------------
+
+    def _bleach_map(self, specimen_name: str, label: str) -> BleachMap:
+        if (specimen_name, label) not in self._bleach_maps:
+            widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
+            reach_um = BEAM_REACH * beam_radius_um(widest_fov_um)
+            self._bleach_maps[(specimen_name, label)] = BleachMap(STAGE_LIMIT_UM + reach_um + 5.0)
+        return self._bleach_maps[(specimen_name, label)]
+
+    def _fov_um(self, magnification: float) -> float:
+        return IMAGE_SIZE_PX * self.camera.pixel_size_um / magnification
+
+    def _field(self, settings: AcquisitionSettings) -> tuple[tuple[float, float], float, float]:
+        """(center of pixel (N/2, N/2) in specimen coordinates, camera pixel at the sample, field width), in um."""
+        magnification = OBJECTIVES[settings.objective_name].magnification
+        pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, magnification) / 1000.0
+        return snap_stage_um(settings.stage_xy_um, pixel_um), pixel_um, IMAGE_SIZE_PX * pixel_um
+
+    def illumination(self, settings: AcquisitionSettings) -> np.ndarray:
+        """Relative excitation irradiance at each camera pixel (Gaussian beam, mean 1 over the field)."""
+        _, pixel_um, width_um = self._field(settings)
+        key = round(pixel_um, 9)
+        if key not in self._illumination:
+            self._illumination[key] = irradiance_profile(IMAGE_SIZE_PX, pixel_um, beam_radius_um(width_um))
+        return self._illumination[key]
+
+    def bleach_rates_per_s(self, settings: AcquisitionSettings) -> dict[str, float]:
+        """Mean bleaching depth per second over the field for each dye: Phi_b * k_exc.
+
+        k_exc counts every laser line that reaches the sample through the
+        cube's excitation filter, so one channel's laser also bleaches other
+        dyes that absorb it (cross-excitation).
+        """
+        objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
+        return {
+            label: bleach_quantum_yield(self.fluorophores[label]) * excitation_rate_through_cube_per_s(
+                self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
+                self.camera.pixel_size_um, IMAGE_SIZE_PX,
+            )
+            for label in self.specimen(settings.specimen_name).labels
+        }
+
+    def illuminate(self, schedule: list[tuple[AcquisitionSettings, float]], seconds: float) -> None:
+        """Bleach the sample with `seconds` of illumination.
+
+        `schedule`: (settings, duty) pairs; each light path is on for the
+        fraction `duty` of the time (e.g. one frame of a sequential
+        multi-channel cycle; channels.illumination_schedule). The Gaussian
+        beam (illumination.py) is centered on the field and lights the full
+        depth of the sample; its peak is 1 / field_mean x the field's mean.
+        """
+        for settings, duty in schedule:
+            center_um, pixel_um, width_um = self._field(settings)
+            beam_center_um = (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
+            radius_um = beam_radius_um(width_um)
+            peak_per_mean = 1.0 / field_mean(width_um, radius_um)
+            for label, rate_per_s in self.bleach_rates_per_s(settings).items():
+                if rate_per_s > 0.0 and duty > 0.0:
+                    self._bleach_map(settings.specimen_name, label).add_beam(
+                        beam_center_um, radius_um, rate_per_s * duty * seconds * peak_per_mean,
+                    )
+
+    def survival(self, settings: AcquisitionSettings, label: str, size_px: int = IMAGE_SIZE_PX) -> np.ndarray | None:
+        """Surviving fraction of a dye at each pixel (size_px samples across the field), or None if unbleached."""
+        if (settings.specimen_name, label) not in self._bleach_maps:
+            return None
+        center_um, pixel_um, width_um = self._field(settings)
+        scale = IMAGE_SIZE_PX / size_px
+        return self._bleach_maps[(settings.specimen_name, label)].survival(
+            (center_um[0] + (scale - 1) * pixel_um / 2, center_um[1] + (scale - 1) * pixel_um / 2),
+            width_um / size_px, size_px,
+        )
+
+    def fluorescence_remaining(self, settings: AcquisitionSettings) -> dict[str, float]:
+        """Mean surviving fraction of each visible dye over the field of view (1.0 = unbleached)."""
+        remaining = {}
+        for label in self.visible_dyes(settings):
+            survival = self.survival(settings, label, size_px=64)
+            remaining[label] = 1.0 if survival is None else float(survival.mean())
+        return remaining
+
+    def dark_frame(self, settings: AcquisitionSettings) -> np.ndarray:
+        """Camera frame with the shutter closed: no light, only the camera's offset and read noise."""
+        dark = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
+        return acquire_frame(dark, self.camera, self._rng, settings.binning)

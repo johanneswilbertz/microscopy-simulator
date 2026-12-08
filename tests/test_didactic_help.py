@@ -9,6 +9,7 @@ from microscope_sim.didactic_help import HELP
 
 APP_FILES = sorted(Path(__file__).resolve().parents[1].joinpath("app").glob("*.py"))
 NOT_STUDENT_CONTROLS = {"refresh", "dictionary"}  # invisible idle timer; the controls container
+DISPLAY_ONLY = {"live_notes", "live_details"}  # widgets that only show changing text, no input
 
 
 def _is_mo_ui_call(node: ast.AST) -> bool:
@@ -62,6 +63,8 @@ def test_app_files_exist():
 def test_every_ui_control_has_a_help_entry(path):
     calls, keyed = _controls(ast.parse(path.read_text(encoding="utf-8")))
     for call in calls:
+        if keyed.get(id(call)) in DISPLAY_ONLY:
+            continue
         assert id(call) in keyed, f"{path.name}:{call.lineno}: create controls inside mo.ui.dictionary({...}) or assign them to a variable"
         assert keyed[id(call)] in HELP, f"{path.name}:{call.lineno}: no HELP entry '{keyed[id(call)]}'"
 
