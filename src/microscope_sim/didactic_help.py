@@ -215,6 +215,17 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Find interesting regions at low magnification first, then switch to a high-NA "
         "objective. Every new position is exposed to light: survey quickly and with low power.",
     ),
+    "histogram": HelpEntry(
+        label="Pixel intensity histogram",
+        physics="Counts how many camera pixels have each grey level (ADU), one curve per channel. The "
+        "count axis is logarithmic, so the many background pixels and the few bright ones both show.",
+        image="Left peak: camera offset (~100 ADU) plus background and noise. Tail to the right: your "
+        "structures. A red bar at the right end: saturated pixels. Dashed lines: the display black and "
+        "white levels.",
+        trade_offs="A good exposure spreads the signal well away from the offset peak without reaching "
+        "the camera maximum. A bright-looking image can still be a tiny tail: auto contrast hides this, "
+        "the histogram does not.",
+    ),
     "didactic_hints": HelpEntry(
         label="Didactic hints",
         physics="Shows or hides these explanations when you hover over a control.",

@@ -110,7 +110,8 @@ The guiding rule: model physics wherever the effect is **visible** to a student;
 - **Excitation** uses each dye's absorption cross-section (from its extinction coefficient) at the laser wavelength, and its quantum yield.
 - **Collection** uses the exact solid-angle fraction $\eta = \tfrac{1}{2}\left(1 - \sqrt{1 - (\text{NA}/n)^2}\right)$ rather than the $\text{NA}^2$ approximation, times the emission-path transmission.
 - **Camera (sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning.
-- **Display:** auto-contrast (0.1–99.9 percentile) or raw 16-bit range, and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
+- **Display:** auto-contrast (0.1–99.9 percentile), manual black / white levels (fixed between frames, so fading and exposure changes stay visible) or the raw 16-bit range, and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
+- **Histogram:** pixel counts per grey level under the image, all channels overlaid in their colors, on a logarithmic count axis (the background peak and the few bright pixels show together). Dashed lines mark the display black / white levels, a red bar saturated pixels; brightest pixel and saturated fraction are always shown. All other numbers sit in a collapsed *Details* section.
 
 ### Multi-channel acquisition *(implemented)*
 
@@ -164,7 +165,8 @@ The project is split into three layers. Lower layers never depend on higher ones
   • presets.py (hardware, fluorophores, constants)
   • psf.py, aberrations.py, imaging.py
   • specimens.py
-  • photon_budget.py, camera.py, display.py
+  • photon_budget.py, camera.py, display.py, histogram.py
+  • illumination.py, bleaching.py
 ```
 
 - **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo` and `anywidget` (mouse interaction). All run in the browser through Pyodide/WebAssembly.
