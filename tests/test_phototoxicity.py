@@ -7,13 +7,14 @@ import pytest
 
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.cells import MITO_POINT_SPACING_UM
+from microscope_sim.didactic_help import PHOTOTOXICITY_WARNINGS
 from microscope_sim.phototoxicity import (
     BLEB_GRID_UM, BLEB_HEIGHT_RANGE_UM, BLEB_REACH_UM, BLEB_ROOT_INSIDE_UM, DAMAGE_STEPS, PhototoxicityTracker,
     bleb_points, crossing_times_s, fragmented,
     phototoxic_weight, stress_changes,
 )
 from microscope_sim.presets import (
-    CHANNELS, MITO_FRAGMENTATION_DOSE_J_PER_CM2, PHOTOTOXIC_ONSET_S, PHOTOTOXIC_WEIGHT_PER_LINE,
+    BLEBBING_DOSE_J_PER_CM2, CHANNELS, MITO_FRAGMENTATION_DOSE_J_PER_CM2, PHOTOTOXIC_ONSET_S, PHOTOTOXIC_WEIGHT_PER_LINE,
 )
 
 LIVE = "Live cells (Hoechst, EGFP, mito-mCherry)"
@@ -192,3 +193,37 @@ def test_light_damage_changes_the_image_but_without_bleaching():
     after = microscope.mean_photon_image(mito)
     assert after.sum() == pytest.approx(before.sum(), rel=0.1)  # same molecules, moved (a few in or out of view)
     assert np.abs(after - before).sum() > 0.05 * before.sum()  # clearly different structure (haze stays)
+
+
+# --- Status for readouts and warnings -----------------------------------------
+
+def test_status_predicts_when_cells_in_view_will_be_damaged():
+    microscope = VirtualMicroscope()
+    assert microscope.phototoxicity_status([(replace(_settings(), specimen_name=FIXED), 1.0)]) is None
+    tracker, index, center_um = _central_cell(microscope)
+    live_view = [(_settings(stage_xy_um=center_um), 1.0)]
+    status = microscope.phototoxicity_status(live_view)
+    assert status.cells_in_view >= 1 and status.max_dose_j_per_cm2 == 0.0
+    assert 20.0 < status.seconds_to_damage < 40.0  # default power at 100x: ~half a minute
+    microscope.illuminate(live_view, 10.0)
+    later = microscope.phototoxicity_status(live_view)
+    assert later.seconds_to_damage == pytest.approx(status.seconds_to_damage - 10.0, rel=0.02)
+    half_duty = microscope.phototoxicity_status([(live_view[0][0], 0.5)])  # e.g. one of two channels
+    assert half_duty.dose_rate_j_per_cm2_s == pytest.approx(later.dose_rate_j_per_cm2_s / 2)
+
+
+def test_status_counts_stressed_cells_and_warnings_can_be_filled_in():
+    microscope = VirtualMicroscope()
+    _, _, center_um = _central_cell(microscope)
+    dapi_view = [(_settings("DAPI", stage_xy_um=center_um), 1.0)]
+    microscope.illuminate(dapi_view, 20.0, bleach=False)
+    microscope.let_time_pass(10.0)
+    status = microscope.phototoxicity_status(dapi_view)
+    assert status.fragmenting_cells >= 1 and status.blebbing_cells >= 1
+    assert status.max_dose_j_per_cm2 > BLEBBING_DOSE_J_PER_CM2
+    text = PHOTOTOXICITY_WARNINGS["damaged"].format(
+        fragmenting=status.fragmenting_cells, cells=status.cells_in_view, dose=status.max_dose_j_per_cm2,
+        blebbing=PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=status.blebbing_cells),
+    )
+    assert "blebbing" in text and "{" not in text
+    assert "{" not in PHOTOTOXICITY_WARNINGS["soon"].format(seconds=12.3)

@@ -56,7 +56,8 @@ def _():
         illumination_time_s,
     )
     from microscope_sim.didactic_help import (
-        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
+        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+        SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -71,7 +72,7 @@ def _():
 
     return (
         AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
-        PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
+        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, full_range_limits, histogram_svg, html, illumination_schedule, illumination_time_s, io,
@@ -690,7 +691,7 @@ def _(
 @app.cell
 def _(
     acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
-    frames_adu, illumination_time_s, is_saturated, microscope, mo, multi_channel, np,
+    frames_adu, illumination_time_s, is_saturated, light_schedule, microscope, mo, multi_channel, np,
     pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
 ):
     _camera = microscope.camera
@@ -747,11 +748,21 @@ def _(
     for _s in acquisitions.values():
         _remaining.update(microscope.fluorescence_remaining(_s))
     _remaining_text = " · ".join(f"{dye} {100 * r:.0f} %" for dye, r in _remaining.items()) or "-"
+    # Live cells: light dose and damage of the cells in view (phototoxicity.py).
+    phototox_status = microscope.phototoxicity_status(light_schedule) if light_schedule else None
+    _phototox_rows = "" if phototox_status is None else (
+        f"| Light dose rate, most exposed cell in view | {phototox_status.dose_rate_j_per_cm2_s:.3g} J/cm²/s "
+        f"(488 nm equivalent; live view) |\n"
+        f"| Light dose received, most exposed cell in view | {phototox_status.max_dose_j_per_cm2:,.1f} J/cm² "
+        f"(mitochondria fragment above 60, blebbing above 600) |\n"
+        f"| Stressed cells in view | {phototox_status.fragmenting_cells} fragmenting · "
+        f"{phototox_status.blebbing_cells} blebbing (of {phototox_status.cells_in_view}) |\n"
+    )
     readout = mo.md(
         _per_frame
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
 | Fluorescence remaining in view | {_remaining_text} |
-| Camera offset (no light) | {_camera.offset_adu} ADU |
+{_phototox_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
 | Irradiance per laser line | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
@@ -761,7 +772,7 @@ def _(
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """
     )
-    return (readout,)
+    return phototox_status, readout
 
 
 @app.cell
@@ -833,9 +844,10 @@ def _(
 
 @app.cell
 def _(
-    FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip,
-    frames_adu, help_css, hints_on, histogram_view, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
-    presets, readout, settings, shutter_open, with_help,
+    FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+    SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css, hints_on, histogram_view, live_details,
+    live_notes, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
+    shutter_open, with_help,
 ):
     # Everything that changes with each frame, shown in place (LiveHtml), below
     # the image: nothing above the image may change height, or it would move.
@@ -857,6 +869,18 @@ def _(
         )), kind="danger").text + _warning
     if multi_channel and not frames_adu:
         _warning += mo.callout(mo.md("Switch on at least one channel."), kind="info").text
+    # Live cells (hints only: with hints off, students must spot damaged cells in the image).
+    _tox = phototox_status if hints_on else None
+    if _tox is not None and _tox.fragmenting_cells:
+        _blebbing = PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=_tox.blebbing_cells) if _tox.blebbing_cells else ""
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["damaged"].format(
+            fragmenting=_tox.fragmenting_cells, cells=_tox.cells_in_view, blebbing=_blebbing,
+            dose=_tox.max_dose_j_per_cm2,
+        )), kind="danger").text
+    elif (_tox is not None and shutter_open and _tox.seconds_to_damage is not None
+          and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage)),
+                               kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif preview_reasons:  # always shown: it explains why the image looks simplified

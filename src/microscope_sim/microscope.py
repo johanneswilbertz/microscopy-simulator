@@ -44,7 +44,7 @@ from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
 from .illumination import beam_radius_um, field_mean, irradiance_profile
 from .phototoxicity import (
-    DAMAGE_STEPS, STRESS_REFRESH_S, PhototoxicityTracker, phototoxic_weight, stress_changes,
+    DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
 from .spectra import usable_laser_lines_nm
 from .specimens import Specimen, bead_slide
@@ -67,6 +67,18 @@ MIN_RELATIVE_SIGNAL = 1.0e-3
 # optics are computed in the background (see `build_optics`).
 PREVIEW_REASONS = ("startup", "objective", "immersion", "color")
 PREVIEW_CACHE_SIZE = 8
+
+
+@dataclass(frozen=True)
+class PhototoxicityStatus:
+    """Light damage of the living cells in the field of view (for readouts and warnings)."""
+
+    cells_in_view: int
+    dose_rate_j_per_cm2_s: float  # 488 nm equivalent, at the most exposed cell in view
+    max_dose_j_per_cm2: float  # most exposed cell in view
+    seconds_to_damage: float | None  # until the next cell in view reaches the first threshold (None: never)
+    fragmenting_cells: int  # first sign developing or done
+    blebbing_cells: int
 
 
 @dataclass(frozen=True)
@@ -560,6 +572,39 @@ class VirtualMicroscope:
         """Signed point cloud the stress signs add to one dye's image, or None."""
         shown = self._stress.get(specimen_name)
         return None if shown is None else shown[2].get(label)
+
+    def _cell_dose_rates(self, schedule: list[tuple[AcquisitionSettings, float]], centers_um: np.ndarray) -> np.ndarray:
+        """Dose rate (J/cm^2/s, 488 nm equivalent) at each cell center under the live light schedule:
+        each light path's field-mean rate x duty, shaped by the Gaussian beam."""
+        rates = np.zeros(len(centers_um))
+        for settings, duty in schedule:
+            center_um, pixel_um, width_um = self._field(settings)
+            radius_um = beam_radius_um(width_um)
+            r2 = np.sum((centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)) ** 2, axis=1)
+            profile = np.exp(-2.0 * r2 / radius_um**2) / field_mean(width_um, radius_um)
+            rates += duty * self.phototoxic_dose_rate(settings) * profile
+        return rates
+
+    def phototoxicity_status(self, schedule: list[tuple[AcquisitionSettings, float]]) -> PhototoxicityStatus | None:
+        """Light damage of the living cells in view under this live light schedule (None: no living cells)."""
+        settings = schedule[0][0]
+        tracker = self.phototoxicity(settings.specimen_name)
+        if tracker is None:
+            return None
+        center_um, _, width_um = self._field(settings)
+        in_view = np.all(np.abs(tracker.cell_centers_um - center_um) <= width_um / 2, axis=1)
+        if not in_view.any():
+            return PhototoxicityStatus(0, 0.0, 0.0, None, 0, 0)
+        doses = tracker.cell_doses_j_per_cm2()[in_view]
+        rates = self._cell_dose_rates(schedule, tracker.cell_centers_um[in_view])
+        progress = tracker.progress()[in_view]
+        healthy = (doses < THRESHOLDS_J_PER_CM2[0]) & (rates > 0.0)
+        to_damage_s = (THRESHOLDS_J_PER_CM2[0] - doses[healthy]) / rates[healthy]
+        return PhototoxicityStatus(
+            int(in_view.sum()), float(rates.max()), float(doses.max()),
+            float(to_damage_s.min()) if to_damage_s.size else None,
+            int((progress[:, 0] > 0).sum()), int((progress[:, 1] > 0).sum()),
+        )
 
     def let_time_pass(self, seconds: float, skip: set[str] = frozenset()) -> None:
         """Advance the clock of living specimens (light damage keeps developing in the dark)."""

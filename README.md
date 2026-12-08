@@ -49,7 +49,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Fluorescence spectra, laser lines, filter cubes & bleed-through (live view)
 - [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
 - [x] Photobleaching: live shutter, light dose from laser power and field size, round Gaussian bleached spots (on/off for practice)
-- [ ] Phototoxicity (with a live-cell specimen)
+- [x] Phototoxicity (with a live-cell specimen)
 - [ ] $Z$-stacks & deconvolution
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
 - [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
@@ -129,7 +129,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Practice mode:** photobleaching starts switched off, so beginners can learn exposure and power first. Bleaching done so far stays when it is switched off; reloading the page gives a fresh sample.
 - **Approximation:** the image is dimmed by the surviving fraction after optical blurring. The same is done for the uneven illumination. Both vary over tens of µm, much more slowly than the blur, so the error is negligible. Not modelled: blinking, recovery, DAPI photoconversion.
 
-### Phototoxicity *(in progress: dose model and visible signs done; readout and warnings next)*
+### Phototoxicity *(implemented)*
 
 - **Only living cells** (the live-cell specimen) are harmed; fixed cells and beads are not. Always on (independent of the photobleaching switch); the sample's clock keeps running with the shutter closed.
 - **Light dose** in J/cm² (irradiance × time), combined over laser lines as a 488 nm equivalent with per-joule weights from U2OS survival after equal doses (Wäldchen et al. 2015, *Sci. Rep.* 5:15348): 405 nm ×40, 488 nm ×1, 561 nm ×1/30, 640 nm ×1/100. DNA-bound Hoechst 33342 photosensitizes: 405 nm ×1.5 more (×60) in Hoechst-stained cells. Only lines that pass the cube's excitation filter count.
@@ -137,6 +137,8 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Thresholds** (488 nm equivalent): mitochondria fragment above 60 J/cm² (early stress, cf. PhotoFiTT: effects at ~60 J/cm² at 475 nm), the membrane blebs above 600 J/cm². Each sign develops over ~60 s after its threshold dose is reached, also in the dark, and does not recover.
 - **What this means:** at the default 0.02 mW, 488 nm live view at 100x (~1.8 W/cm²) reaches the first threshold after ~30 s; at 40x after ~3.5 min. Hoechst imaging at 405 nm doses ~60× faster: about 1 s of live view at 100x.
 - **Visible signs:** fragmented mitochondria (fission: each tubule falls apart into short rods of 0.5–1.5 µm and swollen puncta with gaps between them; fragments drift 0.1–0.4 µm, turn slightly and vary in brightness, while each cell's total mCherry is conserved) and blebs (4–8 lobed, EGFP-filled bulges reaching 2–4 µm beyond the cell outline; flat domes about as thick as the thin cell edge, adding cytosol only where the cell is not already, so they continue the edge without a seam or a bright spot). They grow in quarter steps, with at most one image update every 3 s; each update renders only the change (a small point cloud with signed amounts) and adds it to the cached specimen spectra (the image is linear in the specimen), so cell bodies and optics are not recomputed.
+- **Feedback:** Details shows the dose rate and dose of the most exposed cell in view and how many cells are stressed. With didactic hints on, a warning below the image predicts when the cells in view will reach a damaging dose (shown within 2 minutes of it), and a note explains the damage once it appears. With hints off, students must recognize damaged cells in the image.
+- **Photobleaching switch:** turns on when live cells are chosen (a real live experiment always bleaches) and off for fixed samples; students can still change it.
 - **Not modelled:** repair at low dose rates (slow imaging is safer in reality than here), cell-to-cell variation in sensitivity.
 
 ### Planned models
