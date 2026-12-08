@@ -337,6 +337,25 @@ BEAM_RADIUS_PER_FIELD_WIDTH: float = 1.4
 # ~30 s before the first phototoxic signs (488 nm), bright enough to see cells.
 DEFAULT_LASER_POWER_MW: float = 0.02
 
+# --- Phototoxicity (phototoxicity.py) ---------------------------------------
+# Light damages living cells mostly through endogenous absorbers (flavins,
+# porphyrins) that make reactive oxygen species; blue and violet light are far
+# more harmful per joule than red. Weights: damage per J/cm^2 relative to
+# 488 nm, from U2OS survival after equal doses (Waeldchen et al. 2015, Sci Rep
+# 5:15348): 405 nm kills at ~1.2 kJ/cm^2, 488 nm at ~48 kJ/cm^2 (x40), 561 nm
+# needs ~30x and 640 nm ~100x the 488 nm dose for similar harm.
+PHOTOTOXIC_WEIGHT_PER_LINE: dict[float, float] = {405.0: 40.0, 488.0: 1.0, 561.0: 1.0 / 30.0, 640.0: 1.0 / 100.0}
+# DNA-bound Hoechst 33342 absorbs 405 nm light and makes it more damaging
+# (photosensitization): x1.5 for 405 nm when the cells are Hoechst-stained.
+HOECHST_405_SENSITIZATION: float = 1.5
+# Doses (J/cm^2, 488 nm equivalent) at which visible stress begins. Early
+# signs appear far below lethal doses (PhotoFiTT: effects at ~60 J/cm^2, 475 nm).
+MITO_FRAGMENTATION_DOSE_J_PER_CM2: float = 60.0  # tubular mitochondria break into fragments
+BLEBBING_DOSE_J_PER_CM2: float = 600.0  # plasma membrane blebs
+# Damage is not instant: once a threshold dose is reached, the change develops
+# over about a minute, also after the light is switched off.
+PHOTOTOXIC_ONSET_S: float = 60.0
+
 # Roughly logarithmic steps: light levels span several orders of magnitude.
 LASER_POWER_STEPS_MW: tuple[float, ...] = (
     0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0,

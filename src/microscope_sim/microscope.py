@@ -43,6 +43,8 @@ from .presets import (
 from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
 from .illumination import beam_radius_um, field_mean, irradiance_profile
+from .phototoxicity import PhototoxicityTracker, phototoxic_weight
+from .spectra import usable_laser_lines_nm
 from .specimens import Specimen, bead_slide
 from .cells import cell_culture, live_cell_culture
 
@@ -115,6 +117,7 @@ class VirtualMicroscope:
         self._textures_ready: set[str] = set()  # specimens whose stain textures are generated
         self._bleach_maps: dict[tuple[str, str], BleachMap] = {}  # (specimen, dye) -> bleaching so far
         self._illumination: dict[float, np.ndarray] = {}  # sample pixel size -> beam profile
+        self._phototoxicity: dict[str, PhototoxicityTracker] = {}  # living specimen -> light dose and stress
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -425,11 +428,14 @@ class VirtualMicroscope:
 
     # --- Photobleaching (bleaching.py) -----------------------------------
 
+    def _beam_map_half_extent_um(self) -> float:
+        """Half width of maps that record light: the stage range plus the widest beam's reach."""
+        widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
+        return STAGE_LIMIT_UM + BEAM_REACH * beam_radius_um(widest_fov_um) + 5.0
+
     def _bleach_map(self, specimen_name: str, label: str) -> BleachMap:
         if (specimen_name, label) not in self._bleach_maps:
-            widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
-            reach_um = BEAM_REACH * beam_radius_um(widest_fov_um)
-            self._bleach_maps[(specimen_name, label)] = BleachMap(STAGE_LIMIT_UM + reach_um + 5.0)
+            self._bleach_maps[(specimen_name, label)] = BleachMap(self._beam_map_half_extent_um())
         return self._bleach_maps[(specimen_name, label)]
 
     def _fov_um(self, magnification: float) -> float:
@@ -466,7 +472,7 @@ class VirtualMicroscope:
         }
 
     def illuminate(self, schedule: list[tuple[AcquisitionSettings, float]], seconds: float) -> None:
-        """Bleach the sample with `seconds` of illumination.
+        """Bleach the sample, and dose its living cells, with `seconds` of illumination.
 
         `schedule`: (settings, duty) pairs; each light path is on for the
         fraction `duty` of the time (e.g. one frame of a sequential
@@ -474,16 +480,51 @@ class VirtualMicroscope:
         beam (illumination.py) is centered on the field and lights the full
         depth of the sample; its peak is 1 / field_mean x the field's mean.
         """
+        trackers = {s.specimen_name: self.phototoxicity(s.specimen_name) for s, _ in schedule}
+        doses_before = {name: t.cell_doses_j_per_cm2() for name, t in trackers.items() if t is not None}
         for settings, duty in schedule:
+            if duty <= 0.0:
+                continue
             center_um, pixel_um, width_um = self._field(settings)
             beam_center_um = (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
             radius_um = beam_radius_um(width_um)
             peak_per_mean = 1.0 / field_mean(width_um, radius_um)
             for label, rate_per_s in self.bleach_rates_per_s(settings).items():
-                if rate_per_s > 0.0 and duty > 0.0:
+                if rate_per_s > 0.0:
                     self._bleach_map(settings.specimen_name, label).add_beam(
                         beam_center_um, radius_um, rate_per_s * duty * seconds * peak_per_mean,
                     )
+            tracker = trackers[settings.specimen_name]
+            if tracker is not None:
+                tracker.dose_map.add_beam(beam_center_um, radius_um,
+                                          self.phototoxic_dose_rate(settings) * duty * seconds * peak_per_mean)
+        for name, dose_before in doses_before.items():
+            trackers[name].advance(seconds, dose_before)
+        self.let_time_pass(seconds, skip=set(doses_before))
+
+    # --- Phototoxicity (phototoxicity.py) --------------------------------
+
+    def phototoxicity(self, specimen_name: str) -> PhototoxicityTracker | None:
+        """Light dose and stress of the specimen's living cells (None for fixed samples and beads)."""
+        if specimen_name not in self._phototoxicity:
+            centers_um = self.specimen(specimen_name).living_cell_centers_um
+            if not centers_um:
+                return None
+            self._phototoxicity[specimen_name] = PhototoxicityTracker(centers_um, self._beam_map_half_extent_um())
+        return self._phototoxicity[specimen_name]
+
+    def phototoxic_dose_rate(self, settings: AcquisitionSettings) -> float:
+        """488 nm equivalent dose rate (J/cm^2 per s), mean over the field, of the lines reaching the sample."""
+        usable_nm = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
+        hoechst = "Hoechst" in self.specimen(settings.specimen_name).labels
+        return sum(phototoxic_weight(nm, hoechst) * w_per_cm2
+                   for nm, w_per_cm2 in self.irradiance_w_per_cm2(settings).items() if nm in usable_nm)
+
+    def let_time_pass(self, seconds: float, skip: set[str] = frozenset()) -> None:
+        """Advance the clock of living specimens (light damage keeps developing in the dark)."""
+        for name, tracker in self._phototoxicity.items():
+            if name not in skip:
+                tracker.advance(seconds)
 
     def survival(self, settings: AcquisitionSettings, label: str, size_px: int = IMAGE_SIZE_PX) -> np.ndarray | None:
         """Surviving fraction of a dye at each pixel (size_px samples across the field), or None if unbleached."""

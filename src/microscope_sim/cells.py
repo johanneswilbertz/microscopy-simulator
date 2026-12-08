@@ -351,14 +351,16 @@ def live_cell_culture(seed: int, field_um: float = 450.0, confluency: float = 0.
                                          LIVE_LABELS)
         return body, nucleus, []
 
-    blobs, positions, amounts = [], [], []
+    blobs, positions, amounts, centers_um = [], [], [], []
     for body, nucleus, _, _, _ in _placed_cells(rng, field_um, confluency, make_cell):
         blobs += [b for b in (body, nucleus) if b.density_per_um3 > 0]
+        centers_um.append(body.center_um)
         points_um = _mitochondria(rng, body, nucleus)
         positions.append(points_um)
         amounts.append(np.full(len(points_um), MITO_FLUOROPHORES_PER_POINT * float(rng.lognormal(0, 0.3))))
     mitochondria = PointCloud(np.concatenate(positions), np.concatenate(amounts), "mCherry")
-    return Specimen(name="Live cells", blobs=tuple(blobs), clouds=(mitochondria,))
+    return Specimen(name="Live cells", blobs=tuple(blobs), clouds=(mitochondria,),
+                    living_cell_centers_um=tuple(centers_um))
 
 
 def cultured_cell(seed: int, n_vesicles: int = 40) -> Specimen:

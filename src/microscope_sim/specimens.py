@@ -113,10 +113,12 @@ class Specimen:
     ellipsoids: tuple[Ellipsoid, ...] = ()
     blobs: tuple[Blob, ...] = ()
     clouds: tuple[PointCloud, ...] = ()
+    # Living cells react to light (phototoxicity.py); empty for fixed samples and beads.
+    living_cell_centers_um: tuple[tuple[float, float], ...] = ()
 
     @cached_property
     def _hash(self) -> int:
-        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds))
+        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cell_centers_um))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -174,6 +176,7 @@ class Specimen:
             tuple(replace(e, center_um=shift(e.center_um)) for e in self.ellipsoids),
             tuple(b.translated(dx_um, dy_um) for b in self.blobs),
             tuple(c.translated(dx_um, dy_um, keep_beads_within_um) for c in self.clouds),
+            tuple((x + dx_um, y + dy_um) for x, y in self.living_cell_centers_um),
         )
 
 

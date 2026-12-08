@@ -92,6 +92,12 @@ class BleachMap:
         """Fractional grid index of positions, measured between cell centers."""
         return (position_um - self.origin_um) / self.step_um - 0.5
 
+    def values_at(self, points_um: np.ndarray) -> np.ndarray:
+        """Map value (bilinear) at (n, 2) specimen points (x, y) in um."""
+        rows = self._cell_index(points_um[:, 1])
+        cols = self._cell_index(points_um[:, 0])
+        return ndimage.map_coordinates(self.depth, (rows, cols), order=1, mode="nearest")
+
     def survival(self, center_um: tuple[float, float], pixel_um: float, size_px: int) -> np.ndarray | None:
         """Surviving fraction exp(-B) at the centers of an image's pixels (rows = y),
         or None if nothing in this field was bleached (the common, fast case).
