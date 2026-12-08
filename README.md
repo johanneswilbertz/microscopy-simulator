@@ -10,15 +10,15 @@ A virtual fluorescence microscope that runs in your web browser. Choose an objec
 
 ## Why This Simulator? (The Gap It Fills)
 
-Many students treat a microscope like a phone camera: point, click, done. In reality, every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture.
+In microscopic imaging every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture. It requires time, practice, and a solid theoretical understanding to design optimal microscopy experiments.
 
-Learning this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Existing free online resources help only partly:
+Doing this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Also, many student are afraid "to break something" when starting microscopy. Existing free online resources help only partly:
 
 - **Tutorial applets** usually explain one topic at a time (a filter cube, a single 2D image) with fixed, disconnected examples.
 - **Virtual slide viewers** let you browse scanned slides, mostly 2D brightfield or histology, but you can't change how the image was taken.
 - **Research software** for computing microscope optics is accurate but needs programming or command-line skills.
 
-**This simulator joins these pieces into one fluorescence sandbox:**
+**This simulator joins these pieces into a single fluorescence imaging experience:**
 
 - **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
 - **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. Coming next: $Z$-stacks.
@@ -64,7 +64,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 
 This section describes the physical models, so you can judge what the images do and do not represent. The full specification is in [docs/SPEC.md](docs/SPEC.md).
 
-The guiding rule: model physics wherever the effect is **visible** to a student; simplify where a more exact model would change nothing a human can see. Every simplification is documented in the code.
+The guiding rule: model physics wherever the effect is **visible** to a student. I chose to simplify where a more exact model would change nothing a human can see, in order to make the computation lighter and allow the "in browser" experience. Every simplification is documented in the code.
 
 ### Image formation & 3D widefield PSF *(implemented)*
 
