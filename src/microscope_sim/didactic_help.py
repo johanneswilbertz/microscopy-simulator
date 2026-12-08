@@ -21,14 +21,13 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Chooses the sample on the stage. Cultured cells are flat, irregular cells (thickest over the "
-        "nucleus) in three colors: DAPI (nucleus, blue), EGFP (vesicles, green), mCherry (cytoplasm, red; "
-        "transfected, so some cells stay dark). A few cells are rounded up in mitosis. Each bead on "
-        "the bead slide carries all three dyes.",
-        image="Beads are smaller than the resolution limit, so each one shows the microscope's "
-        "point spread function (PSF). Cells show how thick samples produce out-of-focus haze.",
-        trade_offs="Use beads to judge resolution and focus; use cells to see why widefield images "
-        "of thick samples look blurry even when 'in focus'.",
+        physics="Chooses the sample. Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm (transfected, "
+        "so some cells stay dark), a few in mitosis. Live cells: Hoechst nuclei (DAPI needs fixed cells), "
+        "cytosolic EGFP and mCherry-labeled mitochondria (thin tubules). Each bead carries all three dyes.",
+        image="Beads are below the resolution limit, so each shows the point spread function (PSF). "
+        "Thick cells add out-of-focus haze; mitochondria above or below focus blur out at 100x.",
+        trade_offs="Beads: judge resolution and focus. Cells: see why thick samples look blurry even "
+        "'in focus'. Live cells are harmed by the imaging light: use as little as the image allows.",
     ),
     "objective": HelpEntry(
         label="Objective",
@@ -86,7 +85,8 @@ HELP: dict[str, HelpEntry] = {
         "fluorophore emits in proportion to the irradiance (power per area).",
         image="More power gives a brighter image and relatively less noise, until pixels saturate.",
         trade_offs="Signal grows with power x exposure, but so does the light dose: photobleaching and "
-        "phototoxicity. Use the lowest power that gives enough signal-to-noise.",
+        "phototoxicity. Use the lowest power that gives enough signal-to-noise. Live cells: per "
+        "joule, 405 nm harms ~40x more than 488 nm, 561 nm ~30x less.",
     ),
     "acquisition_mode": HelpEntry(
         label="Acquisition",
@@ -148,7 +148,8 @@ HELP: dict[str, HelpEntry] = {
         "photobleaching on, an open shutter makes the image fade over time.",
         trade_offs="Light bleaches the sample even while you are only reading or thinking: close the "
         "shutter whenever you are not looking. In live mode, shorter exposures do not save light; "
-        "the laser stays on between frames.",
+        "the laser stays on between frames. Closing it stops further light damage to live cells, but "
+        "damage already done keeps developing.",
     ),
     "photobleaching": HelpEntry(
         label="Photobleaching",
@@ -159,8 +160,8 @@ HELP: dict[str, HelpEntry] = {
         image="The field dims fastest in the middle, where the round laser beam is strongest, and "
         "through the whole depth. The beam is wider than the view: move the stage to see a round "
         "bleached spot, and its soft edge reaching sample you have not looked at yet.",
-        trade_offs="Off is a practice mode; real samples always bleach. Switching off keeps the "
-        "bleaching done so far (reload the page for a fresh sample). Use the lowest usable laser power.",
+        trade_offs="On for live cells; off (practice mode) for fixed samples, though real ones bleach "
+        "too. Switching off keeps past bleaching. Use the lowest usable power.",
     ),
     "binning": HelpEntry(
         label="Camera binning",
@@ -302,3 +303,21 @@ SHUTTER_CLOSED_NOTE = (
     "**Shutter closed:** no light reaches the sample, so nothing bleaches and the camera shows only "
     "its dark noise. Open the shutter to see the sample again."
 )
+
+
+# Phototoxicity notes below the image for live cells (follow the didactic-hints switch:
+# with hints off, students must recognize damaged cells in the image). Placeholders
+# are filled from microscope.PhototoxicityStatus.
+PHOTOTOXICITY_WARNING_LEAD_S = 120.0  # warn when cells in view are this close to damage
+PHOTOTOXICITY_WARNINGS: dict[str, str] = {
+    "soon": "**The light is harming these live cells.** At these settings the most exposed cell in view "
+    "reaches a damaging light dose in **~{seconds:.0f} s**; its mitochondria then fragment over the "
+    "following minute, even with the shutter closed. Lower the laser power, prefer longer wavelengths "
+    "(per joule, 405 nm is ~40x more harmful than 488 nm), find and focus at lower magnification, and "
+    "close the shutter while you think.",
+    "damaged": "**Light damage:** {fragmenting} of {cells} cells in view have fragmenting mitochondria"
+    "{blebbing}. The imaging light did this (dose up to {dose:,.0f} J/cm², 488 nm equivalent), and it is "
+    "permanent: these cells no longer behave normally, so data from them would be wrong. Move to a "
+    "fresh area and image more gently.",
+    "blebbing": ", and {blebbing} are blebbing (membrane bulges at the edge)",
+}

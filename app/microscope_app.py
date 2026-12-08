@@ -56,7 +56,8 @@ def _():
         illumination_time_s,
     )
     from microscope_sim.didactic_help import (
-        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
+        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+        SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -71,7 +72,7 @@ def _():
 
     return (
         AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
-        PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
+        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, full_range_limits, histogram_svg, html, illumination_schedule, illumination_time_s, io,
@@ -86,7 +87,7 @@ def _(VirtualMicroscope, in_browser, mo):
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0 if in_browser else 800.0)
     # Bumped when exact optics finish in the background: the image is then recomputed.
     get_optics_version, set_optics_version = mo.state(0)
-    # Bumped when live illumination has visibly bleached the sample: the image is then re-recorded.
+    # Bumped when live light has visibly changed the sample (bleaching, phototoxic damage): the image is re-recorded.
     get_bleach_version, set_bleach_version = mo.state(0)
     # Wall-clock bookkeeping of the live light dose (not a UI value): time of the
     # last dose update, and the remaining fluorescence shown in the last image.
@@ -97,9 +98,13 @@ def _(VirtualMicroscope, in_browser, mo):
     # so those two actions can measure their auto-contrast levels.
     get_manual_levels, set_manual_levels = mo.state((90, 400))
     shown_frames = {"adu": {}}
+    # Photobleaching switch position set by choosing a specimen: on for live cells
+    # (a real live experiment always bleaches), off (practice mode) otherwise.
+    # The student can flip it afterwards; it is reset only by a specimen change.
+    get_bleaching_default, set_bleaching_default = mo.state(False)
     return (
-        get_bleach_version, get_manual_levels, get_optics_version, live_clock, microscope, set_bleach_version,
-        set_manual_levels, set_optics_version, shown_frames,
+        get_bleach_version, get_bleaching_default, get_manual_levels, get_optics_version, live_clock, microscope,
+        set_bleach_version, set_bleaching_default, set_manual_levels, set_optics_version, shown_frames,
     )
 
 
@@ -366,8 +371,8 @@ def _(anywidget, mo, traitlets):
 
 @app.cell
 def _(
-    EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mo, presets,
-    set_manual_levels, shown_frames,
+    EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope, mo, presets,
+    set_bleaching_default, set_manual_levels, shown_frames,
 ):
     # Every student control lives in this dictionary; its key must have an entry
     # in HELP. mo.ui.dictionary (not a plain dict) is required: marimo only
@@ -387,6 +392,7 @@ def _(
         "specimen": mo.ui.dropdown(
             options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
             label=HELP["specimen"].label,
+            on_change=lambda name: set_bleaching_default(bool(microscope.specimen(name).living_cells)),
         ),
         "objective": mo.ui.dropdown(
             options=list(presets.OBJECTIVES), value="40x / 0.75 Dry", label=HELP["objective"].label,
@@ -410,7 +416,7 @@ def _(
                     label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
                 ),
                 "laser_power_mw": mo.ui.slider(
-                    steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                    steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
                     label=HELP["channel_laser_power_mw"].label,
                 ),
                 "exposure_ms": mo.ui.slider(
@@ -430,7 +436,7 @@ def _(
         # Single-channel mode: every laser line has its own power slider.
         "laser_power_mw": mo.ui.dictionary({
             f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
                 label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
             )
             for nm in presets.LASER_LINES_NM
@@ -442,8 +448,6 @@ def _(
         "shutter": mo.ui.radio(
             options=["Open (live)", "Closed"], value="Open (live)", inline=True, label=HELP["shutter"].label,
         ),
-        # Off by default: a practice mode to learn exposure and power without losing the sample.
-        "photobleaching": mo.ui.switch(value=False, label=HELP["photobleaching"].label),
         "binning": mo.ui.dropdown(
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
@@ -481,6 +485,15 @@ def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, snap_rang
 
 
 @app.cell
+def _(HELP, get_bleaching_default, mo):
+    # Its own cell, rebuilt only when a specimen change sets the default: off for
+    # fixed samples (a practice mode to learn exposure and power without losing
+    # the sample), on for live cells (realistic: every live experiment bleaches).
+    photobleaching = mo.ui.switch(value=get_bleaching_default(), label=HELP["photobleaching"].label)
+    return (photobleaching,)
+
+
+@app.cell
 def _(HELP, levels_from_image, mo, set_manual_levels):
     # Its own cell: marimo never re-runs the cell whose callback set the state,
     # so the button must not live in the cell that rebuilds the slider.
@@ -492,7 +505,7 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 
 
 @app.cell
-def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus_drive, stage_view):
+def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus_drive, photobleaching, stage_view):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
     multi_channel = controls["acquisition_mode"].value == "Multi-channel"
@@ -523,7 +536,7 @@ def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus
         acquisitions = {"Camera": settings}
         light_schedule = [(settings, 1.0)]  # live single channel: the lasers stay on
     shutter_open = controls["shutter"].value == "Open (live)"
-    bleaching_on = controls["photobleaching"].value
+    bleaching_on = photobleaching.value
     return (
         acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, multi_channel, settings,
         shutter_open,
@@ -678,7 +691,7 @@ def _(
 @app.cell
 def _(
     acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
-    frames_adu, illumination_time_s, is_saturated, microscope, mo, multi_channel, np,
+    frames_adu, illumination_time_s, is_saturated, light_schedule, microscope, mo, multi_channel, np,
     pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
 ):
     _camera = microscope.camera
@@ -735,11 +748,21 @@ def _(
     for _s in acquisitions.values():
         _remaining.update(microscope.fluorescence_remaining(_s))
     _remaining_text = " · ".join(f"{dye} {100 * r:.0f} %" for dye, r in _remaining.items()) or "-"
+    # Live cells: light dose and damage of the cells in view (phototoxicity.py).
+    phototox_status = microscope.phototoxicity_status(light_schedule) if light_schedule else None
+    _phototox_rows = "" if phototox_status is None else (
+        f"| Light dose rate, most exposed cell in view | {phototox_status.dose_rate_j_per_cm2_s:.3g} J/cm²/s "
+        f"(488 nm equivalent; live view) |\n"
+        f"| Light dose received, most exposed cell in view | {phototox_status.max_dose_j_per_cm2:,.1f} J/cm² "
+        f"(mitochondria fragment above 60, blebbing above 600) |\n"
+        f"| Stressed cells in view | {phototox_status.fragmenting_cells} fragmenting · "
+        f"{phototox_status.blebbing_cells} blebbing (of {phototox_status.cells_in_view}) |\n"
+    )
     readout = mo.md(
         _per_frame
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
 | Fluorescence remaining in view | {_remaining_text} |
-| Camera offset (no light) | {_camera.offset_adu} ADU |
+{_phototox_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
 | Irradiance per laser line | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
@@ -749,11 +772,14 @@ def _(
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """
     )
-    return (readout,)
+    return phototox_status, readout
 
 
 @app.cell
-def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo, presets):
+def _(
+    HELP, controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo,
+    photobleaching, presets,
+):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
     help_css = """<style>
@@ -806,7 +832,8 @@ def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_displ
         _items += [with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on)
                    for label in controls["laser_power_mw"] if label in _on]
         _items += [_item("exposure_ms")]
-    _items += [_item(key) for key in ("shutter", "photobleaching", "binning", "display_range")]
+    _items += [_item("shutter"), with_help("photobleaching", photobleaching, hints_on)]
+    _items += [_item(key) for key in ("binning", "display_range")]
     if controls["display_range"].value == manual_range_label:
         _items += [with_help("manual_display_range", manual_display_range, hints_on),
                    with_help("manual_display_from_image", manual_display_from_image, hints_on)]
@@ -817,9 +844,10 @@ def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_displ
 
 @app.cell
 def _(
-    FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip,
-    frames_adu, help_css, hints_on, histogram_view, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
-    presets, readout, settings, shutter_open, with_help,
+    FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+    SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css, hints_on, histogram_view, live_details,
+    live_notes, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
+    shutter_open, with_help,
 ):
     # Everything that changes with each frame, shown in place (LiveHtml), below
     # the image: nothing above the image may change height, or it would move.
@@ -841,6 +869,18 @@ def _(
         )), kind="danger").text + _warning
     if multi_channel and not frames_adu:
         _warning += mo.callout(mo.md("Switch on at least one channel."), kind="info").text
+    # Live cells (hints only: with hints off, students must spot damaged cells in the image).
+    _tox = phototox_status if hints_on else None
+    if _tox is not None and _tox.fragmenting_cells:
+        _blebbing = PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=_tox.blebbing_cells) if _tox.blebbing_cells else ""
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["damaged"].format(
+            fragmenting=_tox.fragmenting_cells, cells=_tox.cells_in_view, blebbing=_blebbing,
+            dose=_tox.max_dose_j_per_cm2,
+        )), kind="danger").text
+    elif (_tox is not None and shutter_open and _tox.seconds_to_damage is not None
+          and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage)),
+                               kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif preview_reasons:  # always shown: it explains why the image looks simplified
@@ -896,9 +936,12 @@ def _(
     # from that cell) and on every timer tick (twice a second). Each run is a
     # short slice of background work (most of the half second between ticks),
     # so the student's own changes get through between ticks:
-    # - live light dose: with the shutter open and photobleaching on, the
-    #   sample is bleached for the real time that passed; once the change is
-    #   visible (0.5 %), the image is re-recorded;
+    # - live light dose: with the shutter open, the real time that passed
+    #   doses living cells (phototoxicity, always on) and, with photobleaching
+    #   on, bleaches the sample; once bleaching is visible (0.5 %), the image is
+    #   re-recorded. The sample's clock also runs with the shutter closed, so
+    #   light damage keeps developing in the dark; when its signs advance, the
+    #   image is re-recorded;
     # - while a preview is shown: compute the exact optics; as soon as one
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
@@ -908,19 +951,21 @@ def _(
     # that delays the next frame.
     idle_timer.value, display_limits  # dependencies only
     _now_s = time.monotonic()
-    if shutter_open and bleaching_on and light_schedule:
-        if live_clock["t"] is not None:
-            microscope.illuminate(light_schedule, _now_s - live_clock["t"])
-            _visible = any(
-                abs(remaining - live_clock["shown"].get(name, {}).get(dye, 1.0)) > 0.005
-                for name, s in acquisitions.items()
-                for dye, remaining in microscope.fluorescence_remaining(s).items()
-            )
-            if _visible:
-                set_bleach_version(lambda v: v + 1)
-        live_clock["t"] = _now_s
+    _elapsed_s = 0.0 if live_clock["t"] is None else _now_s - live_clock["t"]
+    live_clock["t"] = _now_s
+    if shutter_open and light_schedule:
+        microscope.illuminate(light_schedule, _elapsed_s, bleach=bleaching_on)
+        _visible = bleaching_on and any(
+            abs(remaining - live_clock["shown"].get(name, {}).get(dye, 1.0)) > 0.005
+            for name, s in acquisitions.items()
+            for dye, remaining in microscope.fluorescence_remaining(s).items()
+        )
+        if _visible:
+            set_bleach_version(lambda v: v + 1)
     else:
-        live_clock["t"] = None
+        microscope.let_time_pass(_elapsed_s)
+    if microscope.update_stress(settings.specimen_name):
+        set_bleach_version(lambda v: v + 1)
     if stage_dragging:
         pass
     elif preview_reasons:

@@ -8,7 +8,7 @@ import pytest
 from microscope_sim.imaging import EXACT_BEAD_LIMIT, ImagerCache, ImagingSetup, WidefieldImager
 from microscope_sim.presets import OBJECTIVES
 from microscope_sim.psf import psf_3d, psf_plane_energy_nm2, radial_psf
-from microscope_sim.specimens import Bead, Ellipsoid, Specimen, bead_slide
+from microscope_sim.specimens import Bead, Ellipsoid, PointCloud, Specimen, bead_slide
 from microscope_sim.cells import cell_culture, cultured_cell
 
 WAVELENGTH_NM = 520.0
@@ -301,3 +301,20 @@ def test_otfs_for_the_current_focus_come_first():
         partial.image_at(5.5)
     complete = WidefieldImager(SMALL, specimen, focus_range)
     np.testing.assert_allclose(partial.image_at(0.4), complete.image_at(0.4), atol=1e-6)
+
+
+def test_added_changes_image_like_a_specimen_that_contains_them():
+    """Image is linear in the specimen: base + set_changes(cloud) == imaging base and cloud together."""
+    base = Specimen("base", ellipsoids=(Ellipsoid((0.3, -0.2, 0.5), (0.8, 0.6, 0.4), 500.0),))
+    rng = np.random.default_rng(2)
+    cloud = PointCloud(np.column_stack((rng.uniform(-1, 1, (40, 2)), rng.uniform(0.2, 0.8, 40))),
+                       rng.uniform(-50, 100, 40), "EGFP")
+    stage_um = (0.4, -0.3)
+    combined = Specimen("both", ellipsoids=base.ellipsoids, clouds=(cloud,))
+    expected = WidefieldImager(SMALL, combined, (-0.5, 1.5), stage_um).image_at(0.5)
+    imager = WidefieldImager(SMALL, base, (-0.5, 1.5), stage_um)
+    plain = imager.image_at(0.5)
+    imager.set_changes(cloud)
+    np.testing.assert_allclose(imager.image_at(0.5), expected, atol=1e-3 * np.abs(expected).max())
+    imager.set_changes(None)  # removing the changes restores the plain image
+    np.testing.assert_allclose(imager.image_at(0.5), plain, atol=1e-3 * np.abs(plain).max())

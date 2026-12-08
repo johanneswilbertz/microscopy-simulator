@@ -31,6 +31,6 @@ def test_beam_scales_with_the_field_so_magnification_concentrates_light():
 def test_flat_sample_shows_the_uneven_illumination():
     """The same fluorophores image brighter in the middle of the field than in the corners."""
     microscope = VirtualMicroscope(seed=0)
-    settings = AcquisitionSettings("Cultured cells (DAPI, EGFP, mCherry)", "40x / 0.75 Dry", 1.5, 1.0, 100.0)
+    settings = AcquisitionSettings("Fixed cells (DAPI, EGFP, mCherry)", "40x / 0.75 Dry", 1.5, 1.0, 100.0)
     profile = microscope.illumination(settings)
     assert profile.max() > 1.0 > profile.min()
