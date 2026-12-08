@@ -118,6 +118,11 @@ def _(anywidget, traitlets):
         pointer. Frames recorded for an older position (e.g. the exact optics
         finishing, or a live-bleaching refresh while the stage request is
         still queued) therefore never make the picture jump back.
+
+        `dragging` tells Python that the mouse button is still down: it then
+        records quick preview frames (about 3x faster), and the exact frame
+        once the stage is released. Position and drag state travel together,
+        so a release costs exactly one exact frame.
         """
 
         _esm = r"""
@@ -146,13 +151,18 @@ def _(anywidget, traitlets):
             const shown = frame.stage_um, t = target || shown, scale = frame.um_per_px || umPerPx();
             img.style.transform = `translate(${(shown[0] - t[0]) / scale}px,${(shown[1] - t[1]) / scale}px)`;
           };
-          const request = () => {  // ask Python for the newest position, one request at a time
-            if (waiting || !target || !differs(target, model.get("stage_um"))) return;
+          const request = () => {  // send the newest position and drag state, one request at a time
+            if (waiting) return;
+            const move = target && differs(target, model.get("stage_um"));
+            const dragging = dragFrom !== null;
+            const dragEnded = !dragging && model.get("dragging");  // Python still records previews
+            if (!move && !dragEnded) return;
             waiting = true;
             note.style.display = "block";
             clearTimeout(waitTimer);
             waitTimer = setTimeout(() => { waiting = false; request(); }, 15000);  // never get stuck
-            model.set("stage_um", target);
+            if (move) model.set("stage_um", target);
+            model.set("dragging", dragging);
             model.save_changes();
           };
           model.on("change:frame", () => {
@@ -164,7 +174,7 @@ def _(anywidget, traitlets):
             }
             if (!dragFrom && target && !differs(target, frame.stage_um)) target = null;
             place();
-            if (target) request();
+            request();  // the newest position, or the end of the drag, if not sent yet
             note.style.display = waiting || target ? "block" : "none";
           });
           img.src = frame.src;
@@ -194,9 +204,8 @@ def _(anywidget, traitlets):
             box.style.cursor = "grab";
             if (!target || !differs(target, model.get("stage_um"))) {  // a click, or no real movement
               if (!waiting) { target = null; place(); }
-              return;
             }
-            request();
+            request();  // the end of the drag: Python records the exact frame
           };
           box.addEventListener("pointerup", release);
           box.addEventListener("pointercancel", release);
@@ -208,6 +217,7 @@ def _(anywidget, traitlets):
         um_per_display_px = traitlets.Float(0.1).tag(sync=True)
         stage_limit_um = traitlets.Float(200.0).tag(sync=True)
         stage_um = traitlets.List([0.0, 0.0]).tag(sync=True)
+        dragging = traitlets.Bool(False).tag(sync=True)
 
     return (StageView,)
 
@@ -523,7 +533,7 @@ def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus
 @app.cell
 def _(
     WAIT_MESSAGES, acquisitions, get_bleach_version, get_optics_version, live_clock, microscope, mo, settings,
-    shutter_open,
+    shutter_open, stage_view,
 ):
     get_optics_version()  # re-run when the exact optics of a preview are done
     get_bleach_version()  # re-run when live light has visibly bleached the sample
@@ -535,15 +545,20 @@ def _(
         for name, s in acquisitions.items() if not microscope.optics_ready(s)
     }
 
+    # While the stage is dragged, quick preview frames keep the image moving
+    # (~3x faster); the exact frame follows when the mouse is released.
+    stage_dragging = bool(stage_view.widget.dragging)
+
     def _record():
         if not shutter_open:  # no light on the sample: the camera records only its dark noise
             return {name: microscope.dark_frame(s) for name, s in acquisitions.items()}
-        return {name: microscope.acquire(s, preview=name in preview_reasons) for name, s in acquisitions.items()}
+        return {name: microscope.acquire(s, preview=stage_dragging or name in preview_reasons)
+                for name, s in acquisitions.items()}
 
     # Rendering the specimen at a new stage position takes a moment: explain it.
     _reason = next(filter(None, (microscope.pending_preparation(s) for name, s in acquisitions.items()
                                  if name not in preview_reasons)), None)
-    if _reason is None:
+    if _reason is None or stage_dragging:
         frames_adu = _record()
     else:
         _title, _explanation = WAIT_MESSAGES[_reason]
@@ -551,7 +566,7 @@ def _(
         with mo.status.spinner(title=_title.format(**_names), subtitle=_explanation.format(**_names)):
             frames_adu = _record()
     live_clock["shown"] = {name: microscope.fluorescence_remaining(s) for name, s in acquisitions.items()}
-    return frames_adu, preview_reasons
+    return frames_adu, preview_reasons, stage_dragging
 
 
 @app.cell
@@ -571,7 +586,9 @@ def _(
         return auto_contrast_limits(adu)
 
     def _png_src(rgb, size_px=None):
-        image = Image.fromarray(rgb)
+        # Grey pictures (no colored Hi/Lo pixels) are sent as 1-channel PNGs: 3x less to encode.
+        gray = np.array_equal(rgb[..., 0], rgb[..., 1]) and np.array_equal(rgb[..., 0], rgb[..., 2])
+        image = Image.fromarray(rgb[..., 0] if gray else rgb)
         if size_px:
             image = image.resize((size_px, size_px), Image.Resampling.BOX)
         buffer = io.BytesIO()
@@ -872,7 +889,7 @@ def _(idle_timer, mo):
 @app.cell
 def _(
     acquisitions, bleaching_on, display_limits, idle_timer, light_schedule, live_clock, microscope,
-    preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, time,
+    preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, stage_dragging, time,
 ):
     _SLICE_MS = 400.0  # per 0.5 s timer tick: a click waits at most ~0.4 s
     # Runs after each new frame is sent to the screen (display_limits comes
@@ -886,6 +903,9 @@ def _(
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
     #   the remaining optics and precompute nearby focus positions for every channel.
+    # While the stage is being dragged, only the light dose is kept: optics
+    # for positions the stage is just passing through would be wasted work
+    # that delays the next frame.
     idle_timer.value, display_limits  # dependencies only
     _now_s = time.monotonic()
     if shutter_open and bleaching_on and light_schedule:
@@ -901,7 +921,9 @@ def _(
         live_clock["t"] = _now_s
     else:
         live_clock["t"] = None
-    if preview_reasons:
+    if stage_dragging:
+        pass
+    elif preview_reasons:
         _waiting = [acquisitions[name] for name in preview_reasons]
         microscope.build_optics(_waiting, time_budget_ms=_SLICE_MS)
         if any(microscope.frame_ready(_s) for _s in _waiting):

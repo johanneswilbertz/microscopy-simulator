@@ -334,7 +334,9 @@ class WidefieldImager:
         self.stage_xy_um = stage_xy_um
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
 
-        in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1]) if any(stage_xy_um) else specimen
+        # Only beads on the internal grid (plus a margin) can reach the image.
+        grid_half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
+        in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=grid_half_um + 1.0)
         self._specimen_spectra = self._compute_specimen_spectra(in_view)
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
         max_offset = self._plane_lattice[-1] - self._focus_lattice[0]
