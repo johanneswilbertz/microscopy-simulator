@@ -1,7 +1,7 @@
 # Project Specification: Educational Widefield Light Microscopy Simulator
 
 ## 1. Mission & Educational Philosophy
-Build an interactive, browser-based widefield light microscopy simulator in Python for beginners learning optical microscopy. Students often treat a microscope like a simple digital camera; this simulator must teach them the **physical trade-offs, hardware limits, and real-world imaging consequences** of light and lenses through hands-on experimentation.
+Build an interactive, browser-based widefield light microscopy simulator in Python for beginners learning optical microscopy. Students often treat a microscope like a simple digital camera. This simulator teaches them the **physical trade-offs, hardware limits, and real-world imaging consequences** of light and lenses through hands-on experimentation.
 
 ## 2. Core Microscope Controls & Optical Physics to Simulate
 Implement a modular Python physics engine (`src/microscope_sim/`) that generates synthetic 3D specimens and accurately models:
