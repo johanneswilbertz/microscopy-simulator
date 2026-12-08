@@ -59,6 +59,7 @@ def _():
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
     )
     from microscope_sim.focus import contact_focus_position_um
+    from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
     from microscope_sim.display import (
         auto_contrast_limits, false_color_overlay, full_range_limits, manual_range_steps_adu,
         snap_range_to_steps, to_display_rgb,
@@ -69,11 +70,11 @@ def _():
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
 
     return (
-        AcquisitionSettings, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
+        AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
         PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
-        auto_contrast_limits, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
-        field_of_view_um, full_range_limits, html, illumination_schedule, illumination_time_s, io,
+        adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
+        field_of_view_um, full_range_limits, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, snap_range_to_steps,
         snap_stage_um, time, to_display_rgb, traitlets,
     )
@@ -324,7 +325,13 @@ def _(anywidget, mo, traitlets):
 
         _esm = r"""
         function render({ model, el }) {
-          const show = () => { el.innerHTML = model.get("html"); };
+          const show = () => {
+            // Keep collapsible sections (<details data-key=...>) open across updates.
+            const open = new Set([...el.querySelectorAll("details[data-key]")]
+              .filter((d) => d.open).map((d) => d.dataset.key));
+            el.innerHTML = model.get("html");
+            el.querySelectorAll("details[data-key]").forEach((d) => { if (open.has(d.dataset.key)) d.open = true; });
+          };
           show();
           model.on("change:html", show);
         }
@@ -603,6 +610,43 @@ def _(
 
 @app.cell
 def _(
+    ChannelHistogram, adu_counts, axis_upper_adu, controls, display_limits, frames_adu, histogram_svg,
+    is_saturated, microscope, mo, multi_channel, np, presets, raw_range_label,
+):
+    # Overlaid pixel-intensity histograms of all channels, with the key exposure numbers.
+    _camera = microscope.camera
+    _raw = controls["display_range"].value == raw_range_label
+    _channels, _summary = [], []
+    if frames_adu:
+        _brightest = max(int(adu.max()) for adu in frames_adu.values())
+        _whites = [white for _, white in display_limits.values()]
+        _upper = _camera.max_adu + 1 if _raw else axis_upper_adu(max([_brightest] + _whites), _camera.max_adu)
+        for _name, _adu in frames_adu.items():
+            _color = presets.CHANNELS[_name].color_rgb if multi_channel else (0.3, 0.3, 0.3)
+            _saturated_pct = 100.0 * float(np.mean(is_saturated(_adu, _camera)))
+            _channels.append(ChannelHistogram(
+                _name, _color, adu_counts(_adu, _upper), *display_limits[_name], _saturated_pct > 0.0,
+            ))
+            _r, _g, _b = (int(255 * c) for c in _color)
+            _label = f'<span style="color:rgb({_r},{_g},{_b})">&#9632;</span> {_name}: ' if multi_channel else ""
+            _summary.append(f"{_label}brightest <b>{int(_adu.max()):,}</b> ADU of {_camera.max_adu:,}"
+                            f" · saturated <b>{_saturated_pct:.2f} %</b>")
+        _axis_note = ("" if _upper > _camera.max_adu else
+                      f"<br>Axis zoomed to 0 - {_upper:,} ADU (camera range 0 - {_camera.max_adu:,})")
+        histogram_view = mo.Html(
+            '<div style="margin:8px 0 2px 0">'
+            + histogram_svg(_channels, _upper, next(iter(frames_adu.values())).size)
+            + '<div style="font:12px sans-serif;color:#374151;line-height:1.5">'
+            + "<br>".join(_summary)
+            + f'<span style="color:#6b7280">{_axis_note}</span></div></div>'
+        )
+    else:
+        histogram_view = mo.Html("")
+    return (histogram_view,)
+
+
+@app.cell
+def _(
     acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
     frames_adu, illumination_time_s, is_saturated, microscope, mo, multi_channel, np,
     pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
@@ -744,7 +788,7 @@ def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_displ
 @app.cell
 def _(
     FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip,
-    frames_adu, help_css, hints_on, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
+    frames_adu, help_css, hints_on, histogram_view, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
     presets, readout, settings, shutter_open, with_help,
 ):
     # Everything that changes with each frame, shown in place (LiveHtml).
@@ -776,7 +820,13 @@ def _(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
     live_notes.widget.html = help_css + _warning + _drag_hint.text
-    live_details.widget.html = help_css + channel_strip.text + readout.text
+    _details = (
+        '<details data-key="details" style="margin-top:10px"><summary style="cursor:pointer;'
+        'font:600 13px sans-serif;color:#374151">Details (all numbers)</summary>' + readout.text + "</details>"
+    )
+    live_details.widget.html = (
+        help_css + channel_strip.text + with_help("histogram", histogram_view, hints_on).text + _details
+    )
     return
 
 
