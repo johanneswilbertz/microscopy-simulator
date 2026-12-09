@@ -72,6 +72,37 @@ MOUNTANT = ImmersionMedium(name="Mountant (glycerol-based)", refractive_index=1.
 
 SPECIMEN_MEDIA: dict[str, ImmersionMedium] = {m.name: m for m in (WATER, PBS, CULTURE_MEDIUM, MOUNTANT)}
 
+# --- Transmitted light: what unstained structures do to light ---------------
+# Refractive index of each structure (tomographic phase microscopy of cultured
+# cells, e.g. Schuermann et al. 2016: nuclei slightly BELOW the cytoplasm,
+# nucleoli clearly above). Contrast in transmitted light comes from the index
+# difference to what surrounds a structure, STRUCTURE_PARENT (None = the
+# specimen's medium): the volumes of inner structures are also counted in
+# their parent, so only the excess index is added for them.
+STRUCTURE_REFRACTIVE_INDEX: dict[str, float] = {
+    "cytoplasm": 1.360,
+    "nucleus": 1.355,
+    "nucleolus": 1.385,
+    "mitochondrion": 1.40,
+    "vesicle": 1.40,
+    "chromosomes": 1.39,
+    "polystyrene": 1.59,
+}
+STRUCTURE_PARENT: dict[str, str | None] = {
+    "cytoplasm": None,
+    "nucleus": None,  # cut out of the cytoplasm (the cell body excludes it)
+    "nucleolus": "nucleus",
+    "mitochondrion": "cytoplasm",
+    "vesicle": "cytoplasm",
+    "chromosomes": "cytoplasm",
+    "polystyrene": None,
+}
+# Intensity absorption coefficient (1/um). Unstained cells and polystyrene
+# absorb almost nothing: they are seen through their phase delay alone.
+STRUCTURE_ABSORPTION_PER_UM: dict[str, float] = {name: 0.0 for name in STRUCTURE_REFRACTIVE_INDEX}
+# Transmitted light is imaged through a green filter (standard for phase contrast).
+TRANSMITTED_WAVELENGTH_NM: float = 550.0
+
 # A drop of water or oil on the coverslip only reaches lenses whose working
 # distance is shorter than this; long-distance (low-magnification) lenses stay dry.
 MAX_IMMERSION_BRIDGE_MM: float = 1.0
