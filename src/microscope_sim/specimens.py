@@ -134,11 +134,16 @@ class Specimen:
     living_cells: tuple[LivingCell, ...] = ()
     # What the specimen sits in (presets.SPECIMEN_MEDIA): limits the collected light.
     medium: ImmersionMedium = WATER
+    # The specimen's matter for transmitted light (phase_object.py): the same
+    # geometry as unit-density volumes, labeled by structure (cytoplasm, nucleus,
+    # ...; presets.STRUCTURE_REFRACTIVE_INDEX). Rasterized, each voxel holds the
+    # structure's volume in um^3. Includes unstained cells. None: nothing to see.
+    transparent: "Specimen | None" = None
 
     @cached_property
     def _hash(self) -> int:
         return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells,
-                     self.medium))
+                     self.medium, self.transparent))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -199,6 +204,7 @@ class Specimen:
             tuple(c.translated(dx_um, dy_um, keep_beads_within_um) for c in self.clouds),
             tuple(replace(c, body=c.body.translated(dx_um, dy_um)) for c in self.living_cells),
             self.medium,
+            None if self.transparent is None else self.transparent.translated(dx_um, dy_um, keep_beads_within_um),
         )
 
 
@@ -206,17 +212,21 @@ class Specimen:
 
 def bead_slide(
     n_beads: int, field_um: float, seed: int, z_um: float = 0.0, fluorophores: float = 2000.0,
-    labels: tuple[str, ...] = ("EGFP",),
+    labels: tuple[str, ...] = ("EGFP",), diameter_um: float = 0.1,
 ) -> Specimen:
     """Sub-resolution beads scattered on one plane: the standard PSF test sample.
 
     With several labels, every bead carries all dyes (like multi-color
-    calibration beads), so all channels show the same points.
+    calibration beads), so all channels show the same points. For transmitted
+    light each bead is a polystyrene sphere of `diameter_um` in water.
     """
     rng = np.random.default_rng(seed)
     xy_um = rng.uniform(-field_um / 2, field_um / 2, size=(n_beads, 2))
     beads = tuple(Bead((float(x), float(y), z_um), fluorophores, label) for x, y in xy_um for label in labels)
-    return Specimen(name="Fluorescent bead slide", beads=beads, medium=WATER)
+    volume_um3 = np.pi / 6.0 * diameter_um**3
+    matter = Specimen("Bead slide (matter)", tuple(Bead((float(x), float(y), z_um), volume_um3, "polystyrene")
+                                                   for x, y in xy_um), medium=WATER)
+    return Specimen(name="Fluorescent bead slide", beads=beads, medium=WATER, transparent=matter)
 
 
 # --- Rasterization ---------------------------------------------------------
