@@ -10,7 +10,7 @@ from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import axial_nyquist_step_um
 from microscope_sim.presets import EGFP, OBJECTIVES, Z_STEP_SETTLE_S
 from microscope_sim.zstack import (
-    ZStackPlan, axial_nyquist_step_for, record_zstack, stack_cost, stack_duration_s,
+    ZStackPlan, axial_nyquist_step_for, max_intensity_projection, record_zstack, stack_cost, stack_duration_s,
 )
 
 CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
@@ -136,3 +136,18 @@ def test_cost_flags_undersampling_and_lens_contact():
     contact_um = contact_focus_position_um(OBJECTIVES[GFP_40X.objective_name])
     assert not _cost(microscope, GFP_40X, ZStackPlan(0.0, 2.0, 0.5)).lens_touches_coverslip
     assert _cost(microscope, GFP_40X, ZStackPlan(contact_um - 1.0, contact_um + 1.0, 0.5)).lens_touches_coverslip
+
+
+def test_max_intensity_projection_takes_each_pixel_brightest_plane():
+    frames = np.array([[[1, 9], [3, 0]], [[5, 2], [3, 7]]], dtype=np.uint16)
+    projection = max_intensity_projection(frames)
+    assert projection.dtype == np.uint16
+    assert np.array_equal(projection, [[5, 9], [3, 7]])
+
+
+def test_projection_of_noisy_planes_raises_the_background():
+    """The maximum of many noisy planes is brighter than a typical plane: background is not preserved."""
+    stack = _record(VirtualMicroscope(seed=0), GFP_40X, ZStackPlan(-1.0, 4.0, 0.5), bleach=False)
+    frames = stack.frames_adu["Camera"]
+    background = lambda image: float(np.percentile(image, 10))  # dark pixels between the cells
+    assert background(max_intensity_projection(frames)) > max(background(f) for f in frames)

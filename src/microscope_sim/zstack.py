@@ -172,3 +172,14 @@ def record_zstack(
     pixel_um = pixel_size_at_sample_nm(microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
     return ZStack(plan.planes_um, {name: np.stack(frames) for name, frames in stacks.items()},
                   plan.z_step_um, pixel_um, stack_duration_s(plan.n_planes, cycle_s))
+
+
+def max_intensity_projection(frames_adu: np.ndarray) -> np.ndarray:
+    """Brightest value of every pixel over all planes of a (planes, height, width) stack.
+
+    Shows all in-focus structures at once, but it is a maximum of noisy data:
+    the background comes out brighter and grainier than in any single plane
+    (the largest of many noise values), and out-of-focus haze from every plane
+    adds up. The result keeps the camera's ADU scale (no rescaling).
+    """
+    return frames_adu.max(axis=0)

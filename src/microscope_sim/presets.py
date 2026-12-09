@@ -367,3 +367,10 @@ LASER_POWER_STEPS_MW: tuple[float, ...] = (
 )
 EXPOSURE_STEPS_MS: tuple[float, ...] = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 BINNING_OPTIONS: tuple[int, ...] = (1, 2)
+
+# Z-stacks: step choices, and when to warn. The frame limit (planes x channels)
+# is provisional until recording speed is measured in the browser build.
+Z_STEP_OPTIONS_UM: tuple[float, ...] = (0.1, 0.2, 0.25, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0)
+ZSTACK_FRAME_WARNING: int = 100
+ZSTACK_OVERSAMPLING_FACTOR: float = 3.0  # warn when the step is this many times finer than Nyquist
+ZSTACK_RESULTS_KEPT: int = 5  # recorded stacks kept in the Results tab (browser memory)

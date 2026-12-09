@@ -9,7 +9,7 @@ from microscope_sim.didactic_help import HELP
 
 APP_FILES = sorted(Path(__file__).resolve().parents[1].joinpath("app").glob("*.py"))
 NOT_STUDENT_CONTROLS = {"refresh", "dictionary"}  # invisible idle timer; the controls container
-DISPLAY_ONLY = {"live_notes", "live_details", "live_readout"}  # widgets that only show changing text, no input
+DISPLAY_ONLY = {"live_notes", "live_details", "live_readout", "live_results", "live_zstack"}  # widgets that only show changing text, no input
 
 
 def _is_mo_ui_call(node: ast.AST) -> bool:
@@ -46,7 +46,7 @@ def _controls(tree: ast.AST) -> tuple[list[ast.Call], dict[int, str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             if _is_mo_ui_call(node.value):
-                keyed[id(node.value)] = node.targets[0].id
+                keyed.setdefault(id(node.value), node.targets[0].id)  # a HELP label key comes first
         if _is_mo_ui_call(node) and node.func.attr == "dictionary" and isinstance(node.args[0], ast.Dict):
             node = node.args[0]  # only dicts wrapped in mo.ui.dictionary are reactive
             for key, value in zip(node.keys, node.values):
