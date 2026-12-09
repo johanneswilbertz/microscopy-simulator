@@ -229,6 +229,35 @@ def bead_slide(
     return Specimen(name="Fluorescent bead slide", beads=beads, medium=WATER, transparent=matter)
 
 
+
+def microsphere_slide(
+    seed: int, medium: ImmersionMedium = WATER, n_per_material: int = 250, field_um: float = 450.0,
+    diameter_um: float = 3.0, materials: tuple[str, ...] = ("polystyrene", "silica"),
+) -> Specimen:
+    """Unstained microspheres of several materials resting on the coverslip, mixed in one field.
+
+    A transmitted-light test sample: no fluorescence. The spheres' contrast
+    is their index difference to the medium: in water both materials are
+    visible; in a glycerol mountant (n ~1.46) silica nearly vanishes while
+    polystyrene (1.59) stays visible. Spheres do not overlap (rejection sampling).
+    """
+    rng = np.random.default_rng(seed)
+    radius_um = diameter_um / 2
+    n_total = n_per_material * len(materials)
+    centers_um, placed = np.empty((n_total, 2)), 0
+    while placed < n_total:
+        candidate = rng.uniform(-field_um / 2, field_um / 2, size=2)
+        gaps_um = np.hypot(*(centers_um[:placed] - candidate).T)
+        if not placed or gaps_um.min() >= diameter_um:
+            centers_um[placed] = candidate
+            placed += 1
+    spheres = tuple(
+        Ellipsoid((float(x), float(y), radius_um), (radius_um,) * 3, 1.0, label=materials[i % len(materials)])
+        for i, (x, y) in enumerate(centers_um)
+    )
+    name = f"Microspheres {diameter_um:g} um ({' + '.join(materials)}) in {medium.name.lower()}"
+    return Specimen(name, medium=medium, transparent=Specimen(f"{name} (matter)", ellipsoids=spheres, medium=medium))
+
 # --- Rasterization ---------------------------------------------------------
 
 @dataclass(frozen=True)

@@ -87,6 +87,7 @@ STRUCTURE_REFRACTIVE_INDEX: dict[str, float] = {
     "vesicle": 1.40,
     "chromosomes": 1.39,
     "polystyrene": 1.59,
+    "silica": 1.46,  # silica microspheres (~1.45-1.46): matched by a glycerol mountant
 }
 STRUCTURE_PARENT: dict[str, str | None] = {
     "cytoplasm": None,
@@ -96,6 +97,7 @@ STRUCTURE_PARENT: dict[str, str | None] = {
     "vesicle": "cytoplasm",
     "chromosomes": "cytoplasm",
     "polystyrene": None,
+    "silica": None,
 }
 # Intensity absorption coefficient (1/um). Unstained cells and polystyrene
 # absorb almost nothing: they are seen through their phase delay alone.
