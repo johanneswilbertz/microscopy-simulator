@@ -292,6 +292,11 @@ LIGHT_PATHS: dict[str, FilterCube] = {
 CUBE_TURRET_SWITCH_S: float = 0.5
 FILTER_WHEEL_SWITCH_S: float = 0.05
 
+# Time for the motorized focus drive to move one Z-stack step and settle before
+# the next exposure (stepper focus drive; a piezo stage would take ~10 ms).
+# The light is off meanwhile, so it costs time but no light dose.
+Z_STEP_SETTLE_S: float = 0.05
+
 # Transmission of a filter inside its pass band (hard-coated interference filters).
 FILTER_PASSBAND_TRANSMISSION: float = 0.93
 # Emission path without the emission filter band (dichroic, tube lens, glass).
