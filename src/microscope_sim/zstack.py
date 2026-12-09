@@ -25,7 +25,7 @@ import numpy as np
 
 from .microscope import AcquisitionSettings, VirtualMicroscope
 from .optics import axial_nyquist_step_um, pixel_size_at_sample_nm
-from .presets import OBJECTIVES, Z_STEP_SETTLE_S
+from .presets import OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT
 
 Schedule = list[tuple[AcquisitionSettings, float]]  # (light path, duty), see channels.illumination_schedule
 
@@ -156,7 +156,11 @@ def record_zstack(
     `bleach`, and always the dose for living cells), and sample time passes for the focus move, so
     later planes show the bleaching caused by earlier ones.
     `on_plane(done, total)` is called after each plane (progress display).
+    Stacks of more than ZSTACK_FRAME_LIMIT frames (planes x channels) are refused.
     """
+    frames = plan.n_planes * len(acquisitions)
+    if frames > ZSTACK_FRAME_LIMIT:
+        raise ValueError(f"{frames} frames: more than the limit of {ZSTACK_FRAME_LIMIT}")
     stacks = {name: [] for name in acquisitions}
     for i, z_um in enumerate(plan.planes_um):
         if i:

@@ -8,7 +8,7 @@ import pytest
 from microscope_sim.focus import contact_focus_position_um
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import axial_nyquist_step_um
-from microscope_sim.presets import EGFP, OBJECTIVES, Z_STEP_SETTLE_S
+from microscope_sim.presets import EGFP, OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT, ZSTACK_FRAME_WARNING
 from microscope_sim.zstack import (
     ZStackPlan, axial_nyquist_step_for, brightest_row_px, max_intensity_projection, record_zstack, stack_cost,
     stack_duration_s, xz_aspect_ratio, xz_section,
@@ -199,3 +199,15 @@ def test_side_view_rows_and_proportions():
         xz_section(frames, 6)
     # 20 planes of 0.5 um (10 um deep) over 8 px of 2.5 um (20 um wide): half as high as wide.
     assert xz_aspect_ratio(20, 0.5, 8, 2.5) == pytest.approx(0.5)
+
+
+def test_stacks_above_the_frame_limit_are_refused():
+    """Browser limit on planes x channels: refused before any light reaches the sample."""
+    assert ZSTACK_FRAME_WARNING < ZSTACK_FRAME_LIMIT
+    microscope = VirtualMicroscope(seed=0)
+    three = {name: GFP_40X for name in ("a", "b", "c")}
+    too_many = ZStackPlan(0.0, 0.1 * (ZSTACK_FRAME_LIMIT // 3), 0.1)  # one plane more than the limit allows
+    assert too_many.n_planes * 3 > ZSTACK_FRAME_LIMIT
+    with pytest.raises(ValueError):
+        record_zstack(microscope, too_many, three, [(GFP_40X, 1.0)], 0.1)
+    assert microscope.fluorescence_remaining(GFP_40X)["EGFP"] == 1.0
