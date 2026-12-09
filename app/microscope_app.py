@@ -479,7 +479,7 @@ def _(
     })
     display_controls = mo.ui.dictionary({
         "display_range": mo.ui.dropdown(
-            options=["Auto contrast", manual_range_label], value="Auto contrast",
+            options=["Auto contrast", manual_range_label], value=manual_range_label,
             label=HELP["display_range"].label, on_change=_on_display_range,
         ),
         "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
@@ -620,15 +620,23 @@ def _(
 @app.cell
 def _(
     Image, auto_contrast_limits, base64, contact_focus_position_um, display_controls, false_color_overlay,
-    field_of_view_um, focus_drive, frames_adu, io, manual_display_range, manual_range_label, microscope, mo,
+    field_of_view_um, focus_drive, frames_adu, get_manual_levels, io, manual_display_range, manual_range_label, microscope, mo,
     multi_channel, np, pixel_size_at_sample_nm, presets, scale_bar_label, scale_bar_length_um,
-    settings, shown_frames, stage_view, to_display_rgb,
+    set_manual_levels, settings, shown_frames, stage_view, to_display_rgb,
 ):
     camera = microscope.camera
     _hilo = display_controls["hilo_lut"].value
 
+    # Manual (the default) starts each frame ("Camera" or a channel) from its own
+    # auto-contrast levels the first time it is shown; after that the levels stay
+    # put, so brighter or dimmer data (power, exposure, bleaching) stay visible.
+    _first_levels = {name: auto_contrast_limits(adu) for name, adu in frames_adu.items()
+                     if name not in get_manual_levels()}
+    if _first_levels:
+        set_manual_levels(lambda levels: {**_first_levels, **levels})
+
     def _limits(name, adu):
-        if display_controls["display_range"].value == manual_range_label:
+        if display_controls["display_range"].value == manual_range_label and name not in _first_levels:
             return tuple(float(v) for v in manual_display_range.value[name])
         return auto_contrast_limits(adu)
 
