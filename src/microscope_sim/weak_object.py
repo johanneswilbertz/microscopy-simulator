@@ -25,9 +25,13 @@ itself, shifted by f, averaged over the condenser disk. Consequences:
   in focus in brightfield, at any condenser setting (to first order).
 - Defocus d makes the pupil complex, P = exp(i 2 pi d (sqrt(n^2/lambda^2 -
   f^2) - n/lambda)), so phase becomes visible; the contrast reverses through
-  focus (H_phase(-d) = -H_phase(d)). d = focus - slab height: positive when
-  the focus is above the slab, where a positive phase bump (a converging
-  lens) appears bright (transport-of-intensity equation).
+  focus (H_phase(-d) = -H_phase(d)). d is the distance from the slab to the
+  focal plane ALONG THE LIGHT: positive when the focal plane lies downstream
+  of the slab, where a positive phase bump (a converging lens) appears
+  bright (transport-of-intensity equation). With light travelling towards
+  +z, d = focus - slab height; in an inverted microscope the transmitted
+  light comes down from the condenser (`light_direction = -1`), so a cell
+  looks bright with the focus BELOW it.
 - A thick specimen is a stack of slabs, each with its own defocus; their
   contributions add (first Born approximation: no multiple scattering).
 
@@ -47,6 +51,7 @@ import numpy as np
 import scipy.fft as sfft
 
 RADIAL_SAMPLES = 256  # samples of C(|f|) between 0 and the cut-off
+RADIAL_CACHE = 4096  # radial transfer tables kept (4 kB each)
 
 
 @dataclass(frozen=True)
@@ -104,7 +109,47 @@ def cross_coefficient(f_per_um: np.ndarray, optics: TransmittedOptics, defocus_u
     return (shifted * (weight * np.conj(p_source))[None, :]).sum(axis=1) / background
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=16)
+def _radial_pairs(optics: TransmittedOptics) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(radial sample, kz difference, weight) of every (source point, shifted pupil point) pair inside the pupil.
+
+    The defocus-free part of cross_coefficient along the radial samples:
+    C(f) = sum over pairs of weight x exp(i 2 pi d (kz(s + f) - kz(s))). The
+    condenser disk is mirror-symmetric about the frequency axis, so only
+    source points with s_y > 0 are kept, with doubled weight.
+    """
+    f_per_um = np.linspace(0.0, optics.cutoff_per_um, RADIAL_SAMPLES)
+    sx, sy, weight = condenser_source(optics)
+    radius2, k_um = optics.pupil_radius_per_um**2, optics.medium_index / (optics.wavelength_nm / 1000.0)
+    lit = sx**2 + sy**2 <= radius2
+    background = float(np.sum(weight[lit]))
+    if background == 0.0:
+        return np.zeros(0, dtype=np.intp), np.zeros(0), np.zeros(0)
+    half = lit & (sy >= 0.0)
+    sx, sy, weight = sx[half], sy[half], np.where(sy[half] > 0.0, 2.0, 1.0) * weight[half] / background
+    shifted2 = (sx[None, :] + f_per_um[:, None]) ** 2 + sy[None, :] ** 2
+    rows, cols = np.nonzero(shifted2 <= radius2)
+    kz = np.sqrt(np.clip(k_um**2 - shifted2[rows, cols], 0.0, None)) - np.sqrt(k_um**2 - sx[cols] ** 2 - sy[cols] ** 2)
+    return rows, kz, weight[cols]
+
+
+@lru_cache(maxsize=RADIAL_CACHE)
+def radial_transfer(optics: TransmittedOptics, defocus_um: float) -> tuple[np.ndarray, np.ndarray]:
+    """(H_phase, H_abs) along one radius, RADIAL_SAMPLES points from 0 to the cut-off (cached, read-only).
+
+    Same as cross_coefficient on these samples, with the pupil geometry precomputed (_radial_pairs).
+    """
+    rows, dkz, weight = _radial_pairs(optics)
+    angle = 2.0 * math.pi * defocus_um * dkz
+    c = (np.bincount(rows, weight * np.cos(angle), minlength=RADIAL_SAMPLES)
+         + 1j * np.bincount(rows, weight * np.sin(angle), minlength=RADIAL_SAMPLES))
+    h_phase, h_abs = (-2.0 * c.imag).astype(np.float32), (-2.0 * c.real).astype(np.float32)
+    for array in (h_phase, h_abs):
+        array.flags.writeable = False
+    return h_phase, h_abs
+
+
+@lru_cache(maxsize=64)
 def transfer_functions(
     optics: TransmittedOptics, defocus_um: float, pixel_um: float, shape: tuple[int, int],
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -114,11 +159,11 @@ def transfer_functions(
     pupil and condenser), which keeps a condenser or focus change cheap.
     """
     f_radial = np.linspace(0.0, optics.cutoff_per_um, RADIAL_SAMPLES)
-    c = cross_coefficient(f_radial, optics, defocus_um)
+    radial_phase, radial_abs = radial_transfer(optics, defocus_um)
     fy, fx = sfft.fftfreq(shape[0], d=pixel_um), sfft.rfftfreq(shape[1], d=pixel_um)
     f = np.hypot(fy[:, None], fx[None, :])
-    h_phase = np.interp(f, f_radial, -2.0 * c.imag, right=0.0).astype(np.float32)
-    h_abs = np.interp(f, f_radial, -2.0 * c.real, right=0.0).astype(np.float32)
+    h_phase = np.interp(f, f_radial, radial_phase, right=0.0).astype(np.float32)
+    h_abs = np.interp(f, f_radial, radial_abs, right=0.0).astype(np.float32)
     for array in (h_phase, h_abs):
         array.flags.writeable = False
     return h_phase, h_abs
@@ -126,19 +171,21 @@ def transfer_functions(
 
 def weak_object_image(
     phase_rad: np.ndarray, amplitude_loss: np.ndarray, z_planes_um, focus_um: float,
-    optics: TransmittedOptics, pixel_um: float,
+    optics: TransmittedOptics, pixel_um: float, light_direction: int = 1,
 ) -> np.ndarray:
     """Intensity relative to the clear background (1 = no specimen) of a stack of slabs (n_z, y, x).
 
     Each slab is imaged with the transfer functions for its defocus
-    (focus - slab height) and the contributions add (module docstring).
+    d = light_direction x (focus - slab height) and the contributions add
+    (module docstring). Simple and exact; brightfield.py has a faster
+    version for the app.
     """
     shape = phase_rad.shape[1:]
     total = np.zeros((shape[0], shape[1] // 2 + 1), dtype=np.complex64)
     for j, z_um in enumerate(np.asarray(z_planes_um, dtype=float)):
         if not (phase_rad[j].any() or amplitude_loss[j].any()):
             continue
-        h_phase, h_abs = transfer_functions(optics, round(focus_um - z_um, 6), pixel_um, shape)
+        h_phase, h_abs = transfer_functions(optics, round(light_direction * (focus_um - z_um), 6), pixel_um, shape)
         total += h_phase * sfft.rfft2(phase_rad[j]) + h_abs * sfft.rfft2(amplitude_loss[j])
     return 1.0 + sfft.irfft2(total, s=shape)
 

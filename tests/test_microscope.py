@@ -8,7 +8,7 @@ import pytest
 from microscope_sim.display import auto_contrast_limits, to_display_rgb
 from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope
 
-CELLS, LIVE_CELLS, BEADS = list(SPECIMEN_FACTORIES)
+CELLS, LIVE_CELLS, BEADS = list(SPECIMEN_FACTORIES)[:3]
 
 
 @pytest.fixture(scope="module")

@@ -68,9 +68,6 @@ MITO_POINT_SPACING_UM = 0.1
 MITO_LENGTH_MEDIAN_UM, MITO_LENGTH_LOG_SIGMA, MITO_LENGTH_RANGE_UM = 3.0, 0.6, (0.8, 12.0)
 MITO_TURN_STD_RAD = 0.2  # heading change per point: persistence 2 * 0.1 / 0.2^2 = 5 um
 MITO_FLUOROPHORES_PER_POINT = 50.0  # ~6x the cytosolic concentration in a 0.3 um tubule
-# Sizes of small organelles for transmitted light (their matter, not their stain).
-VESICLE_RADIUS_UM = 0.25
-MITO_DIAMETER_UM = 0.3
 
 
 NUCLEAR_MCHERRY_RANGE = (0.15, 0.35)  # nuclear / cytoplasmic mCherry concentration
@@ -272,13 +269,16 @@ def _cell_matter(body, nucleus, plates):
     Unit-density copies of the stained geometry, labeled by structure: the
     cytoplasm (cell body without the nucleus), the nucleus, its nucleoli (the
     dark spots of the DNA stain: factor < 1) and chromosome plates. Cells are
-    included whether or not they express a fluorescent protein.
+    included whether or not they express a fluorescent protein. The matter is
+    smooth: the patchiness of a stain is dye distribution, not thickness.
+    Small stained organelles (vesicles, mitochondria) are left out: in
+    brightfield they are practically invisible.
     """
-    cytoplasm = replace(body, density_per_um3=1.0, label="cytoplasm", spots=(), rim_boost=0.0,
+    cytoplasm = replace(body, density_per_um3=1.0, label="cytoplasm", spots=(), rim_boost=0.0, texture=(),
                         excluded_factor=0.0 if body.excluded is not None else 1.0)
     blobs, ellipsoids = [cytoplasm], [replace(p, fluorophores_per_um3=1.0, label="chromosomes") for p in plates]
     if nucleus is not None:
-        blobs.append(replace(nucleus, density_per_um3=1.0, label="nucleus", spots=(), rim_boost=0.0))
+        blobs.append(replace(nucleus, density_per_um3=1.0, label="nucleus", spots=(), rim_boost=0.0, texture=()))
         middle_um = nucleus.z_base_um + nucleus.height_um / 2
         for dx, dy, radius_um, factor in nucleus.spots:
             if factor < 1.0:  # a nucleolus (DNA-poor, protein-rich)
@@ -286,18 +286,6 @@ def _cell_matter(body, nucleus, plates):
                 ellipsoids.append(Ellipsoid(center, (radius_um, radius_um, min(radius_um, 0.35 * nucleus.height_um)),
                                             1.0, label="nucleolus"))
     return blobs, ellipsoids
-
-
-def _vesicle_matter(vesicles):
-    """Vesicles as small spheres of matter (volume in um^3) at the stained vesicles' positions."""
-    volume_um3 = 4.0 / 3.0 * np.pi * VESICLE_RADIUS_UM**3
-    return [Bead(v.position_um, volume_um3, "vesicle") for v in vesicles]
-
-
-def _mitochondria_matter(positions_um):
-    """Mitochondrial tubules as matter: each point stands for MITO_POINT_SPACING_UM of tubule."""
-    volume_um3 = np.pi * (MITO_DIAMETER_UM / 2) ** 2 * MITO_POINT_SPACING_UM
-    return PointCloud(positions_um, np.full(len(positions_um), volume_um3), "mitochondrion")
 
 
 def _make_cell(rng, phase):
@@ -360,7 +348,7 @@ def cell_culture(
     """
     rng = np.random.default_rng(seed)
     blobs, ellipsoids, beads = [], [], []
-    matter_blobs, matter_ellipsoids, matter_beads = [], [], []
+    matter_blobs, matter_ellipsoids = [], []
     phases, weights = list(PHASE_PROBABILITIES), list(PHASE_PROBABILITIES.values())
 
     def make_cell(rng):
@@ -377,8 +365,7 @@ def cell_culture(
         cell_blobs, cell_ellipsoids = _cell_matter(body, nucleus, plates)
         matter_blobs += cell_blobs
         matter_ellipsoids += cell_ellipsoids
-        matter_beads += _vesicle_matter(vesicles)
-    matter = Specimen("Cell culture (matter)", tuple(matter_beads), tuple(matter_ellipsoids), tuple(matter_blobs),
+    matter = Specimen("Cell culture (matter)", ellipsoids=tuple(matter_ellipsoids), blobs=tuple(matter_blobs),
                       medium=PBS)
     return Specimen(name="Cell culture", beads=tuple(beads), ellipsoids=tuple(ellipsoids), blobs=tuple(blobs),
                     medium=PBS, transparent=matter)  # fixed cells imaged in buffer
@@ -413,7 +400,7 @@ def live_cell_culture(seed: int, field_um: float = 450.0, confluency: float = 0.
         amounts.append(np.full(len(points_um), MITO_FLUOROPHORES_PER_POINT * float(rng.lognormal(0, 0.3))))
     mitochondria = PointCloud(np.concatenate(positions), np.concatenate(amounts), "mCherry")
     matter = Specimen("Live cells (matter)", ellipsoids=tuple(matter_ellipsoids), blobs=tuple(matter_blobs),
-                      clouds=(_mitochondria_matter(mitochondria.positions_um),), medium=CULTURE_MEDIUM)
+                      medium=CULTURE_MEDIUM)
     return Specimen(name="Live cells", blobs=tuple(blobs), clouds=(mitochondria,),
                     living_cells=tuple(living), medium=CULTURE_MEDIUM, transparent=matter)
 
@@ -426,6 +413,6 @@ def cultured_cell(seed: int, n_vesicles: int = 40) -> Specimen:
         body = replace(body, density_per_um3=MCHERRY_MEDIAN_PER_UM3)
     beads = _vesicles(rng, body, nucleus, n_vesicles)
     matter_blobs, matter_ellipsoids = _cell_matter(body, nucleus, [])
-    matter = Specimen("Cultured cell (matter)", tuple(_vesicle_matter(beads)), tuple(matter_ellipsoids),
-                      tuple(matter_blobs), medium=PBS)
+    matter = Specimen("Cultured cell (matter)", ellipsoids=tuple(matter_ellipsoids), blobs=tuple(matter_blobs),
+                      medium=PBS)
     return Specimen(name="Cultured cell", beads=tuple(beads), blobs=(body, nucleus), medium=PBS, transparent=matter)

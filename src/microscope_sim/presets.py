@@ -83,8 +83,6 @@ STRUCTURE_REFRACTIVE_INDEX: dict[str, float] = {
     "cytoplasm": 1.360,
     "nucleus": 1.355,
     "nucleolus": 1.385,
-    "mitochondrion": 1.40,
-    "vesicle": 1.40,
     "chromosomes": 1.39,
     "polystyrene": 1.59,
     "silica": 1.46,  # silica microspheres (~1.45-1.46): matched by a glycerol mountant
@@ -93,8 +91,6 @@ STRUCTURE_PARENT: dict[str, str | None] = {
     "cytoplasm": None,
     "nucleus": None,  # cut out of the cytoplasm (the cell body excludes it)
     "nucleolus": "nucleus",
-    "mitochondrion": "cytoplasm",
-    "vesicle": "cytoplasm",
     "chromosomes": "cytoplasm",
     "polystyrene": None,
     "silica": None,
@@ -104,6 +100,16 @@ STRUCTURE_PARENT: dict[str, str | None] = {
 STRUCTURE_ABSORPTION_PER_UM: dict[str, float] = {name: 0.0 for name in STRUCTURE_REFRACTIVE_INDEX}
 # Transmitted light is imaged through a green filter (standard for phase contrast).
 TRANSMITTED_WAVELENGTH_NM: float = 550.0
+
+# Brightfield lamp (Koehler illumination). Photons per um^2 of sample per ms
+# with the lamp at 100 % and the condenser fully open (CONDENSER_MAX_NA).
+# Calibrated so that 40x, condenser NA 0.4, lamp 30 %, 100 ms fills the
+# camera to about half its full well (a typical starting point).
+LAMP_PHOTONS_PER_UM2_PER_MS: float = 150_000.0
+CONDENSER_MAX_NA: float = 0.9  # dry universal condenser
+LAMP_DEFAULT_PERCENT: float = 30.0
+CONDENSER_DEFAULT_NA: float = 0.4
+TRANSMITTED_LAYER_STEP_UM: float = 0.125  # finest slab thickness of the transmitted-light specimen model
 
 # A drop of water or oil on the coverslip only reaches lenses whose working
 # distance is shorter than this; long-distance (low-magnification) lenses stay dry.
