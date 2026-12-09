@@ -43,6 +43,7 @@ from dataclasses import replace
 import numpy as np
 
 from .blobs import Blob
+from .presets import CULTURE_MEDIUM, PBS
 from .specimens import Bead, Ellipsoid, LivingCell, PointCloud, Specimen
 
 PHASE_PROBABILITIES = {"G1": 0.50, "S": 0.30, "G2": 0.15, "M": 0.05}
@@ -333,7 +334,8 @@ def cell_culture(
         blobs += [b for b in (body, nucleus) if b is not None and b.density_per_um3 > 0]
         ellipsoids += [replace(e, center_um=(e.center_um[0] + x_um, e.center_um[1] + y_um, e.center_um[2]))
                        for e in plates]
-    return Specimen(name="Cell culture", beads=tuple(beads), ellipsoids=tuple(ellipsoids), blobs=tuple(blobs))
+    return Specimen(name="Cell culture", beads=tuple(beads), ellipsoids=tuple(ellipsoids), blobs=tuple(blobs),
+                    medium=PBS)  # fixed cells imaged in buffer
 
 
 def live_cell_culture(seed: int, field_um: float = 450.0, confluency: float = 0.5) -> Specimen:
@@ -361,7 +363,7 @@ def live_cell_culture(seed: int, field_um: float = 450.0, confluency: float = 0.
         amounts.append(np.full(len(points_um), MITO_FLUOROPHORES_PER_POINT * float(rng.lognormal(0, 0.3))))
     mitochondria = PointCloud(np.concatenate(positions), np.concatenate(amounts), "mCherry")
     return Specimen(name="Live cells", blobs=tuple(blobs), clouds=(mitochondria,),
-                    living_cells=tuple(living))
+                    living_cells=tuple(living), medium=CULTURE_MEDIUM)
 
 
 def cultured_cell(seed: int, n_vesicles: int = 40) -> Specimen:
@@ -371,4 +373,4 @@ def cultured_cell(seed: int, n_vesicles: int = 40) -> Specimen:
     if body.density_per_um3 == 0:  # always show a single demo cell
         body = replace(body, density_per_um3=MCHERRY_MEDIAN_PER_UM3)
     beads = _vesicles(rng, body, nucleus, n_vesicles)
-    return Specimen(name="Cultured cell", beads=tuple(beads), blobs=(body, nucleus))
+    return Specimen(name="Cultured cell", beads=tuple(beads), blobs=(body, nucleus), medium=PBS)

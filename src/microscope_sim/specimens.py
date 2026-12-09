@@ -17,6 +17,7 @@ from functools import cached_property
 import numpy as np
 
 from microscope_sim.blobs import Blob
+from microscope_sim.presets import WATER, ImmersionMedium
 from microscope_sim.sampling import cubic_weights
 
 
@@ -131,10 +132,13 @@ class Specimen:
     clouds: tuple[PointCloud, ...] = ()
     # Living cells react to light (phototoxicity.py); empty for fixed samples and beads.
     living_cells: tuple[LivingCell, ...] = ()
+    # What the specimen sits in (presets.SPECIMEN_MEDIA): limits the collected light.
+    medium: ImmersionMedium = WATER
 
     @cached_property
     def _hash(self) -> int:
-        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells))
+        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells,
+                     self.medium))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -154,6 +158,7 @@ class Specimen:
             tuple(e for e in self.ellipsoids if e.label == label),
             tuple(b for b in self.blobs if b.label == label),
             tuple(c for c in self.clouds if c.label == label),
+            medium=self.medium,
         )
 
     @property
@@ -193,6 +198,7 @@ class Specimen:
             tuple(b.translated(dx_um, dy_um) for b in self.blobs),
             tuple(c.translated(dx_um, dy_um, keep_beads_within_um) for c in self.clouds),
             tuple(replace(c, body=c.body.translated(dx_um, dy_um)) for c in self.living_cells),
+            self.medium,
         )
 
 
@@ -210,7 +216,7 @@ def bead_slide(
     rng = np.random.default_rng(seed)
     xy_um = rng.uniform(-field_um / 2, field_um / 2, size=(n_beads, 2))
     beads = tuple(Bead((float(x), float(y), z_um), fluorophores, label) for x, y in xy_um for label in labels)
-    return Specimen(name="Fluorescent bead slide", beads=beads)
+    return Specimen(name="Fluorescent bead slide", beads=beads, medium=WATER)
 
 
 # --- Rasterization ---------------------------------------------------------
