@@ -89,8 +89,17 @@ def test_every_cell_is_visible_in_transmitted_light():
     nuclei = [b for b in culture.transparent.blobs if b.label == "nucleus"]
     assert len(matter_bodies) > len(stained_bodies)
     assert len(nuclei) == len([b for b in culture.blobs if b.label == "DAPI"])
-    assert {"cytoplasm", "nucleus", "nucleolus", "vesicle"} <= set(culture.transparent.labels)
-    assert "mitochondrion" in live_cell_culture(seed=1).transparent.labels
+    assert {"cytoplasm", "nucleus", "nucleolus"} <= set(culture.transparent.labels)
+    assert {"cytoplasm", "nucleus"} <= set(live_cell_culture(seed=1).transparent.labels)
+
+
+def test_cell_matter_is_smooth_and_leaves_out_small_stained_organelles():
+    """Stain texture is dye distribution, not thickness; vesicles and mitochondria are invisible in brightfield."""
+    for culture in (cell_culture(seed=1), live_cell_culture(seed=1)):
+        matter = culture.transparent
+        assert all(b.texture == () for b in matter.blobs)
+        assert not matter.beads and not matter.clouds
+        assert not {"vesicle", "mitochondrion"} & set(matter.labels)
 
 
 def test_matter_moves_with_the_stage_and_layers_are_cached():

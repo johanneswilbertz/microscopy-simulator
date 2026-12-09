@@ -23,9 +23,10 @@ HELP: dict[str, HelpEntry] = {
         label="Specimen",
         physics="Chooses the sample. Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm (transfected, "
         "so some cells stay dark), a few in mitosis. Live cells: Hoechst nuclei (DAPI needs fixed cells), "
-        "cytosolic EGFP and mCherry-labeled mitochondria (thin tubules). Each bead carries all three dyes.",
+        "cytosolic EGFP and mCherry-labeled mitochondria (thin tubules). Each bead carries all three dyes. "
+        "Microspheres: unstained, for brightfield.",
         image="Beads are below the resolution limit, so each shows the point spread function (PSF). "
-        "Thick cells add out-of-focus haze; mitochondria above or below focus blur out at 100x.",
+        "Thick cells add out-of-focus haze. A mountant hides silica microspheres.",
         trade_offs="Beads: judge resolution and focus. Cells: see why thick samples look blurry even "
         "'in focus'. Live cells are harmed by the imaging light: use as little as the image allows.",
     ),
@@ -60,6 +61,37 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
         "fine focus after switching objectives. With a short working distance (63x: 0.14 mm) the "
         "coarse knob can hit the coverslip - watch the 'Lens-coverslip gap' readout.",
+    ),
+    "illumination": HelpEntry(
+        label="Illumination",
+        physics="Fluorescence: lasers excite the dyes and only their emitted light is imaged. Brightfield: "
+        "a lamp below the condenser shines through the sample; the camera sees the light that passes "
+        "(green filter, 550 nm).",
+        image="Unstained cells and beads absorb almost no light: in brightfield they show up only through "
+        "how they bend and delay it. In perfect focus they nearly vanish; slightly defocused they "
+        "appear with bright or dark rims.",
+        trade_offs="Brightfield needs no stain and the dim lamp light is harmless (no bleaching), but "
+        "transparent cells give little contrast. Beginners close the condenser to see them - "
+        "that costs resolution (see 'Condenser aperture').",
+    ),
+    "lamp_percent": HelpEntry(
+        label="Lamp intensity (%)",
+        physics="Brightness of the transmitted-light lamp. The background brightness is lamp x "
+        "exposure x (condenser NA)², spread over the field: higher magnification = fewer photons per pixel.",
+        image="Sets how bright the clear background is. Transparent objects only modulate this "
+        "background, so their contrast in % does not change - only the noise does.",
+        trade_offs="Turn the lamp down at 10x (the camera saturates easily: white, featureless image) "
+        "and up at 63x-100x. Use the lamp, not the condenser diaphragm, to set the brightness.",
+    ),
+    "condenser_na": HelpEntry(
+        label="Condenser aperture (NA)",
+        physics="The condenser aperture diaphragm sets the cone of illumination angles (NA_c). "
+        "Resolution limit ~ lambda / (NA_objective + NA_condenser).",
+        image="Closed (small NA_c): more contrast and a deeper in-focus layer, transparent cells stand "
+        "out, with halos and fringes around edges. Open: finer detail but faint, washed-out contrast.",
+        trade_offs="Rule of thumb: about 70-80 % of the objective NA. Closing it fully makes a cell "
+        "easy to see but throws away resolution - a classic beginner habit. Opening beyond the "
+        "objective NA adds no light to the image.",
     ),
     "filter_cube": HelpEntry(
         label="Filter cube",

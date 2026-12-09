@@ -25,7 +25,7 @@ import numpy as np
 
 from .microscope import AcquisitionSettings, VirtualMicroscope
 from .optics import axial_nyquist_step_um, pixel_size_at_sample_nm
-from .presets import OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT
+from .presets import OBJECTIVES, TRANSMITTED_WAVELENGTH_NM, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT
 
 Schedule = list[tuple[AcquisitionSettings, float]]  # (light path, duty), see channels.illumination_schedule
 
@@ -101,8 +101,10 @@ def axial_nyquist_step_for(microscope: VirtualMicroscope, acquisitions: dict[str
         n = OBJECTIVES[settings.objective_name].immersion.refractive_index
         na = microscope.effective_numerical_aperture(settings)
         labels = microscope.visible_dyes(settings) or microscope.specimen(settings.specimen_name).labels
-        steps += [axial_nyquist_step_um(microscope.fluorophores[label].emission_wavelength_nm, na, n)
-                  for label in labels]
+        wavelengths_nm = [microscope.fluorophores[label].emission_wavelength_nm for label in labels]
+        if settings.brightfield or not wavelengths_nm:  # transmitted light: the green imaging wavelength
+            wavelengths_nm = [TRANSMITTED_WAVELENGTH_NM]
+        steps += [axial_nyquist_step_um(nm, na, n) for nm in wavelengths_nm]
     return min(steps)
 
 
