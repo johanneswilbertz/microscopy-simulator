@@ -296,11 +296,22 @@ HELP: dict[str, HelpEntry] = {
     "results_view": HelpEntry(
         label="View",
         physics="Single plane: one recorded focus position. Max intensity projection: every pixel "
-        "takes its brightest value over all planes.",
-        image="The projection shows all in-focus structures at once, but the background gets "
-        "brighter and grainier (the largest of many noise values) and out-of-focus haze adds up.",
+        "takes its brightest value over all planes. XZ side view: the stack cut along one image row, "
+        "Z upwards, in true proportions.",
+        image="The projection shows all in-focus structures at once, but its background is brighter "
+        "and grainier and out-of-focus haze adds up. The side view shows that haze directly.",
         trade_offs="A projection hides depth: two objects above each other look like one. Never "
         "measure intensities on a projection; use the planes.",
+    ),
+    "results_xz_row": HelpEntry(
+        label="XZ line (image row)",
+        physics="Chooses the image row the side view cuts through, marked by the yellow line on the "
+        "plane above. It starts at the row with the most signal.",
+        image="In widefield, a point looks stretched along Z (the axial PSF is 3-4x longer than the "
+        "lateral one, more at low NA), with cones of out-of-focus light above and below. Each plane "
+        "is one band, as thick as the Z step.",
+        trade_offs="Coarse Z steps make the side view blocky and can skip a small object entirely. "
+        "The stretch is optics, not the shape of the specimen: do not measure heights from it.",
     ),
     "zstack_plane": HelpEntry(
         label="Plane",
