@@ -2,11 +2,14 @@
 
 import numpy as np
 
+import pytest
+
 from microscope_sim.display import (
     HI_COLOR_RGB, LO_COLOR_RGB, auto_contrast_limits, full_range_limits, manual_range_steps_adu,
-    snap_range_to_steps, to_display_rgb,
+    scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
 )
-from microscope_sim.presets import SCMOS_CAMERA as CAM
+from microscope_sim.optics import field_of_view_um
+from microscope_sim.presets import IMAGE_SIZE_PX, OBJECTIVES, SCMOS_CAMERA as CAM
 
 
 def test_linear_mapping_black_to_white():
@@ -47,3 +50,34 @@ def test_manual_slider_is_fine_for_dim_images_and_reaches_full_range():
     assert snap_range_to_steps(101.0, 437.0, steps) == (100, 440)
     black, white = snap_range_to_steps(300.0, 300.0, steps)
     assert white > black  # never a zero-width display range
+
+
+def test_scale_bar_lengths_for_the_objectives():
+    fov = {name: field_of_view_um(IMAGE_SIZE_PX, CAM.pixel_size_um, o.magnification) for name, o in OBJECTIVES.items()}
+    assert scale_bar_length_um(fov["10x / 0.30 Dry"]) == 50.0
+    assert scale_bar_length_um(fov["40x / 0.75 Dry"]) == 20.0
+    assert scale_bar_length_um(fov["63x / 1.40 Oil"]) == 10.0
+
+
+@pytest.mark.parametrize("fov_um", [0.37, 3.0, 8.0, 33.3, 52.8, 83.2, 99.9, 100.0, 332.8, 1234.0])
+def test_scale_bar_is_a_nice_number_filling_10_to_25_percent(fov_um):
+    length_um = scale_bar_length_um(fov_um)
+    mantissa = length_um / 10.0 ** np.floor(np.log10(length_um))
+    assert any(np.isclose(mantissa, m) for m in (1, 2, 5))
+    assert 0.10 * fov_um <= length_um <= 0.25 * fov_um * (1 + 1e-9)
+
+
+def test_scale_bar_shrinks_with_magnification():
+    """Higher magnification = smaller field = shorter bar (never longer)."""
+    lengths = [scale_bar_length_um(field_of_view_um(IMAGE_SIZE_PX, CAM.pixel_size_um, m)) for m in (10, 20, 40, 63, 100)]
+    assert lengths == sorted(lengths, reverse=True)
+
+
+def test_scale_bar_label():
+    assert scale_bar_label(50.0) == "50 µm"
+    assert scale_bar_label(0.5) == "0.5 µm"
+
+
+def test_scale_bar_rejects_invalid_input():
+    with pytest.raises(ValueError):
+        scale_bar_length_um(0.0)

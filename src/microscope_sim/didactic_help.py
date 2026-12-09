@@ -212,7 +212,7 @@ HELP: dict[str, HelpEntry] = {
         physics="Dragging moves the motorized stage, so a different part of the slide lies under "
         "the objective. The image moves with the sample, as when you use the stage joystick.",
         image="New cells come into view. At high magnification the same mouse movement moves the "
-        "stage much less, because the field of view is smaller.",
+        "stage much less, because the field of view is smaller. The scale bar shows true size at the sample.",
         trade_offs="Find interesting regions at low magnification first, then switch to a high-NA "
         "objective. Every new position is exposed to light: survey quickly and with low power.",
     ),

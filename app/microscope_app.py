@@ -63,7 +63,7 @@ def _():
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
     from microscope_sim.display import (
         auto_contrast_limits, false_color_overlay, full_range_limits, manual_range_steps_adu,
-        snap_range_to_steps, to_display_rgb,
+        scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
@@ -76,8 +76,8 @@ def _():
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, full_range_limits, histogram_svg, html, illumination_schedule, illumination_time_s, io,
-        is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, snap_range_to_steps,
-        snap_stage_um, time, to_display_rgb, traitlets,
+        is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
+        scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
     )
 
 
@@ -143,8 +143,27 @@ def _(anywidget, traitlets):
           note.textContent = "Moving stage...";
           note.style.cssText = "position:absolute;left:8px;top:8px;display:none;color:#fff;" +
             "font:12px sans-serif;background:rgba(0,0,0,.6);padding:2px 6px;border-radius:3px";
-          box.append(img, note);
+          // Scale bar: drawn over the image (not into it), so it stays sharp at any
+          // binning and stays in place while the picture slides during a drag.
+          const bar = document.createElement("div");
+          bar.style.cssText = "position:absolute;right:12px;bottom:12px;display:none;pointer-events:none;" +
+            "text-align:center;color:#fff;font:600 13px sans-serif;text-shadow:0 0 3px #000,0 0 2px #000";
+          const barLabel = document.createElement("div");
+          const barLine = document.createElement("div");
+          barLine.style.cssText = "height:5px;margin-top:3px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.7)";
+          bar.append(barLabel, barLine);
+          box.append(img, note, bar);
           el.append(box);
+          const drawBar = () => {
+            const length_um = model.get("scale_bar_um");
+            bar.style.display = length_um > 0 ? "block" : "none";
+            barLine.style.width = `${length_um / model.get("um_per_display_px")}px`;
+            barLabel.textContent = model.get("scale_bar_label");
+          };
+          model.on("change:scale_bar_um", drawBar);
+          model.on("change:scale_bar_label", drawBar);
+          model.on("change:um_per_display_px", drawBar);
+          drawBar();
 
           let frame = model.get("frame");      // picture on screen: {src, stage_um, um_per_px}
           let target = null;                  // stage position under the pointer while dragging
@@ -223,6 +242,8 @@ def _(anywidget, traitlets):
         stage_limit_um = traitlets.Float(200.0).tag(sync=True)
         stage_um = traitlets.List([0.0, 0.0]).tag(sync=True)
         dragging = traitlets.Bool(False).tag(sync=True)
+        scale_bar_um = traitlets.Float(0.0).tag(sync=True)  # 0 = hidden
+        scale_bar_label = traitlets.Unicode("").tag(sync=True)
 
     return (StageView,)
 
@@ -584,9 +605,10 @@ def _(
 
 @app.cell
 def _(
-    Image, auto_contrast_limits, base64, contact_focus_position_um, controls, false_color_overlay, focus_drive,
-    frames_adu, full_range_limits, io, manual_display_range, manual_range_label, microscope, mo, multi_channel, np,
-    pixel_size_at_sample_nm, presets, raw_range_label, settings, shown_frames, stage_view, to_display_rgb,
+    Image, auto_contrast_limits, base64, contact_focus_position_um, controls, false_color_overlay, field_of_view_um,
+    focus_drive, frames_adu, full_range_limits, io, manual_display_range, manual_range_label, microscope, mo,
+    multi_channel, np, pixel_size_at_sample_nm, presets, raw_range_label, scale_bar_label, scale_bar_length_um,
+    settings, shown_frames, stage_view, to_display_rgb,
 ):
     camera = microscope.camera
     _hilo = controls["hilo_lut"].value
@@ -640,6 +662,10 @@ def _(
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
     _um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
     stage_view.widget.um_per_display_px = _um_per_display_px
+    # Scale bar from the field of view (binning changes pixel size, not the field).
+    _bar_um = scale_bar_length_um(field_of_view_um(presets.IMAGE_SIZE_PX, camera.pixel_size_um, _magnification))
+    stage_view.widget.scale_bar_um = _bar_um
+    stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
     # The frame carries the stage position it was recorded at (see StageView).
     stage_view.widget.frame = {
         "src": _png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
