@@ -10,7 +10,8 @@ from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import axial_nyquist_step_um
 from microscope_sim.presets import EGFP, OBJECTIVES, Z_STEP_SETTLE_S
 from microscope_sim.zstack import (
-    ZStackPlan, axial_nyquist_step_for, max_intensity_projection, record_zstack, stack_cost, stack_duration_s,
+    ZStackPlan, axial_nyquist_step_for, brightest_row_px, max_intensity_projection, record_zstack, stack_cost,
+    stack_duration_s, xz_aspect_ratio, xz_section,
 )
 
 CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
@@ -151,3 +152,50 @@ def test_projection_of_noisy_planes_raises_the_background():
     frames = stack.frames_adu["Camera"]
     background = lambda image: float(np.percentile(image, 10))  # dark pixels between the cells
     assert background(max_intensity_projection(frames)) > max(background(f) for f in frames)
+
+
+def _width_um(profile, center, step_um):
+    """Full width at half maximum of a peak above its local background (whole samples, in um)."""
+    above = profile - np.min(profile)
+    half = above[center] / 2.0
+    left = center
+    while left > 0 and above[left - 1] >= half:
+        left -= 1
+    right = center
+    while right < len(above) - 1 and above[right + 1] >= half:
+        right += 1
+    return (right - left + 1) * step_um
+
+
+def _bead_widths_um(objective_name, bottom_um, top_um):
+    """(lateral, axial) FWHM of the brightest bead in a fine stack, read from its side view."""
+    beads = AcquisitionSettings(BEADS, objective_name, 0.0, 0.1, 100.0)
+    stack = _record(VirtualMicroscope(seed=0), beads, ZStackPlan(bottom_um, top_um, 0.1), bleach=False)
+    frames = stack.frames_adu["Camera"]
+    plane, row, col = np.unravel_index(np.argmax(frames), frames.shape)
+    side = xz_section(frames, int(row)).astype(float)
+    assert side.shape == (len(stack.planes_um), frames.shape[2])
+    window = slice(max(col - 15, 0), col + 16)
+    return (_width_um(side[plane, window], int(col) - window.start, stack.pixel_size_um),
+            _width_um(side[:, col], int(plane), stack.z_step_um))
+
+
+def test_side_view_shows_beads_stretched_along_z_more_at_lower_na():
+    """Widefield PSF in XZ: a sub-resolution bead is longer along Z than across, and the
+    stretch grows as NA falls (axial width ~ 1/NA^2, lateral ~ 1/NA)."""
+    lateral_dry_um, axial_dry_um = _bead_widths_um("40x / 0.75 Dry", -3.0, 5.0)
+    lateral_oil_um, axial_oil_um = _bead_widths_um("63x / 1.40 Oil", -2.0, 3.0)
+    assert axial_dry_um > 3.0 * lateral_dry_um
+    assert axial_oil_um > 2.0 * lateral_oil_um
+    assert axial_dry_um / lateral_dry_um > axial_oil_um / lateral_oil_um
+
+
+def test_side_view_rows_and_proportions():
+    frames = np.zeros((4, 6, 8), dtype=np.uint16)
+    frames[:, 2, :] = np.arange(4)[:, None]  # row 2 holds each plane's index
+    assert np.array_equal(xz_section(frames, 2)[:, 0], [0, 1, 2, 3])  # bottom plane first
+    assert brightest_row_px(frames) == 2
+    with pytest.raises(ValueError):
+        xz_section(frames, 6)
+    # 20 planes of 0.5 um (10 um deep) over 8 px of 2.5 um (20 um wide): half as high as wide.
+    assert xz_aspect_ratio(20, 0.5, 8, 2.5) == pytest.approx(0.5)

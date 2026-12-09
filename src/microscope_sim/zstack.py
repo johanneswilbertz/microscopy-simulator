@@ -183,3 +183,31 @@ def max_intensity_projection(frames_adu: np.ndarray) -> np.ndarray:
     adds up. The result keeps the camera's ADU scale (no rescaling).
     """
     return frames_adu.max(axis=0)
+
+
+def xz_section(frames_adu: np.ndarray, row_px: int) -> np.ndarray:
+    """Side view of a (planes, height, width) stack along one image row: (planes, width).
+
+    Row 0 of the result is the bottom plane. Each plane is one row of data, so
+    the Z axis is sampled only every Z step: coarse steps show as thick bands.
+    In widefield, a point source looks stretched along Z here (the axial PSF is
+    several times longer than the lateral one) with out-of-focus light flaring
+    above and below it.
+    """
+    if not 0 <= row_px < frames_adu.shape[1]:
+        raise ValueError(f"Row {row_px} is outside the image (0 to {frames_adu.shape[1] - 1})")
+    return frames_adu[:, row_px, :]
+
+
+def xz_aspect_ratio(n_planes: int, z_step_um: float, width_px: int, pixel_size_um: float) -> float:
+    """Height / width of the side view in true micrometer proportions.
+
+    Height: the stack depth (n_planes x z_step_um, each plane a slab one step
+    thick). Width: the field of view along the row (width_px x pixel_size_um).
+    """
+    return n_planes * z_step_um / (width_px * pixel_size_um)
+
+
+def brightest_row_px(frames_adu: np.ndarray) -> int:
+    """Image row with the most signal summed over all planes (a good first line for the side view)."""
+    return int(np.argmax(frames_adu.sum(axis=(0, 2), dtype=np.float64)))

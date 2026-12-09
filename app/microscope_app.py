@@ -69,7 +69,9 @@ def _():
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
-    from microscope_sim.zstack import ZStackPlan, max_intensity_projection, record_zstack, stack_cost
+    from microscope_sim.zstack import (
+        ZStackPlan, brightest_row_px, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+    )
 
     return (
         AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
@@ -79,8 +81,8 @@ def _():
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
-        RESULTS_EMPTY_NOTE, RESULTS_NOTE, ZSTACK_WARNINGS, ZStackPlan, max_intensity_projection, record_zstack,
-        stack_cost,
+        RESULTS_EMPTY_NOTE, RESULTS_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px, max_intensity_projection,
+        record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
 
@@ -584,7 +586,7 @@ def _(HELP, get_results, mo):
     _titles = [record["title"] for record in reversed(get_results())] or ["(none yet)"]
     results_stack = mo.ui.dropdown(options=_titles, value=_titles[0], label=HELP["results_stack"].label, full_width=True)
     results_view = mo.ui.radio(
-        options=["Single plane", "Max intensity projection"], value="Single plane", inline=True,
+        options=["Single plane", "Max intensity projection", "XZ side view"], value="Single plane", inline=True,
         label=HELP["results_view"].label,
     )
     return results_stack, results_view
@@ -605,8 +607,8 @@ def _(HELP, mo):
 
 @app.cell
 def _(
-    HELP, auto_contrast_limits, get_results, manual_range_steps_adu, max_intensity_projection, microscope, mo,
-    results_stack, results_view, snap_range_to_steps,
+    HELP, auto_contrast_limits, brightest_row_px, get_results, manual_range_steps_adu, max_intensity_projection,
+    microscope, mo, results_stack, results_view, snap_range_to_steps,
 ):
     # The chosen stack, its plane slider (starting in the middle: the ends are
     # usually blur) and manual levels. The levels start from the auto contrast
@@ -619,13 +621,21 @@ def _(
         label=HELP["zstack_plane"].label,
     )
     _steps = manual_range_steps_adu(microscope.camera.max_adu)
-    _reference = {}
+    _reference, _rows, _start_row = {}, 1, 0
     if selected_result is not None:
         if "mip" not in selected_result:  # computed once per stack
             selected_result["mip"] = {n: max_intensity_projection(f) for n, f in selected_result["stack"].frames_adu.items()}
+            selected_result["xz_row"] = brightest_row_px(sum(f.astype(float) for f in selected_result["mip"].values())[None])
+        _rows = next(iter(selected_result["stack"].frames_adu.values())).shape[1]
+        _start_row = selected_result["xz_row"]
         _mip = results_view.value == "Max intensity projection"
         _reference = {n: selected_result["mip"][n] if _mip else f[(_n + 1) // 2 - 1]
                       for n, f in selected_result["stack"].frames_adu.items()}
+    # The side view's row (1 = top row of the picture), starting where the signal is.
+    results_xz_row = mo.ui.slider(
+        steps=list(range(1, _rows + 1)), value=_start_row + 1, show_value=True, full_width=True,
+        label=HELP["results_xz_row"].label,
+    )
     results_levels = mo.ui.dictionary({
         name: mo.ui.range_slider(
             steps=_steps, value=list(snap_range_to_steps(*auto_contrast_limits(adu), _steps)),
@@ -634,7 +644,7 @@ def _(
         )
         for name, adu in _reference.items()
     })
-    return results_levels, results_plane, selected_result
+    return results_levels, results_plane, results_xz_row, selected_result
 
 
 @app.cell
@@ -1099,15 +1109,17 @@ def _(
 @app.cell
 def _(
     hints_on, live_results, mo, presets, results_channels, results_display, results_levels, results_plane,
-    results_stack, results_view,
+    results_stack, results_view, results_xz_row,
     selected_result, with_help,
 ):
     # Results tab controls around the picture (live_results).
     _items = [with_help("results_stack", results_stack, hints_on)]
     if selected_result is not None:
         _items.append(with_help("results_view", results_view, hints_on))
-        if results_view.value == "Single plane":
+        if results_view.value != "Max intensity projection":
             _items.append(with_help("zstack_plane", results_plane, hints_on))
+        if results_view.value == "XZ side view":
+            _items.append(with_help("results_xz_row", results_xz_row, hints_on))
     _items.append(live_results)
     if selected_result is not None:
         _boxes = []
@@ -1139,8 +1151,8 @@ def _(
 def _(
     RESULTS_EMPTY_NOTE, RESULTS_NOTE, auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
     live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
-    results_metadata, results_plane,
-    results_view, scale_bar_label, scale_bar_length_um, selected_result,
+    results_metadata, results_plane, results_xz_row,
+    results_view, scale_bar_label, scale_bar_length_um, selected_result, side_view_html,
 ):
     # The Results picture: one plane or the projection, with its own contrast,
     # a scale bar, the histogram and what the stack was recorded with. A plain
@@ -1175,6 +1187,17 @@ def _(
         _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
                     if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm")
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
+        if results_view.value == "XZ side view":
+            _row = results_xz_row.value - 1
+            _rows = next(iter(_frames.values())).shape[0]
+            _line_top_px = 512 * (_row + 0.5) / _rows
+            _picture = (  # the cut line, inside the picture's box
+                _picture[: -len("</div>")] + f'<div style="position:absolute;left:0;right:0;top:{_line_top_px - 1:.1f}px;'
+                'height:2px;background:#facc15;box-shadow:0 0 2px #000"></div></div>'
+            )
+            _side = {n: xz_section(f, _row) for n, f in _stack.frames_adu.items()
+                     if results_channels.value.get(n, True)}
+            _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um)
         _note = mo.md(RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"])).text
         _meta = results_metadata(selected_result)
         live_results.widget.html = (
@@ -1182,6 +1205,50 @@ def _(
             + f'<div style="font-size:12px;color:#374151">{_note}</div>' + _meta
         )
     return
+
+
+@app.cell
+def _(compose_image, np, png_src, scale_bar_label, xz_aspect_ratio):
+    def side_view_html(sections_adu, limits, hilo, multi_channel, stack, plane_index, row_px, fov_um, bar_um):
+        """XZ side view: Z upwards, true um proportions (stretched only if too flat or too tall to see).
+
+        Every plane is drawn as one band as thick as the Z step (no interpolation),
+        so coarse sampling shows. A marker on the right points at the plane above.
+        """
+        n_planes, width_px = len(stack.planes_um), stack.frames_adu[next(iter(stack.frames_adu))].shape[2]
+        true_px = 512 * xz_aspect_ratio(n_planes, stack.z_step_um, width_px, stack.pixel_size_um)
+        height_px = int(round(min(max(true_px, 32.0), 512.0)))
+        if sections_adu:
+            rgb = compose_image({n: a[::-1] for n, a in sections_adu.items()}, limits, multi_channel, hilo)[0]
+        else:  # no channel shown
+            rgb = np.zeros((n_planes, width_px, 3), dtype=np.uint8)
+        marker_px = height_px * (1 - (plane_index + 0.5) / n_planes)
+        small = "font:12px sans-serif;color:#374151"
+        if abs(height_px - true_px) < 0.5:
+            scale = "true proportions"
+        else:
+            scale = f"Z shown {height_px / true_px:.1f}x {'stretched' if height_px > true_px else 'compressed'}"
+        tick = (f"position:absolute;top:{marker_px - 1:.1f}px;width:12px;height:3px;background:#f59e0b;"
+                "box-shadow:0 0 2px #000")
+        return (
+            f'<div style="font:600 13px sans-serif;color:#374151;margin:12px 0 2px 0">XZ side view along the yellow '
+            f"line (row {row_px + 1}) · Z upwards, {scale}</div>"
+            f'<div style="{small}">top: {stack.planes_um[-1]:+.2f} µm</div>'
+            f'<div style="position:relative;width:512px;height:{height_px}px;flex:none">'
+            f'<img src="{png_src(rgb)}" style="display:block;width:512px;height:{height_px}px;max-width:none;'
+            'border-radius:2px;image-rendering:pixelated">'
+            f'<div style="{tick};left:0"></div><div style="{tick};right:0"></div></div>'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;width:512px;{small}">'
+            f'<span>bottom: {stack.planes_um[0]:+.2f} µm · <span style="color:#b45309;font-weight:600">'
+            f"orange ticks: plane {plane_index + 1}</span></span>"
+            f'<span style="text-align:center;font-weight:600">{scale_bar_label(bar_um)}<div style="width:'
+            f'{512 * bar_um / fov_um:.1f}px;height:4px;background:#374151;margin-top:2px"></div></span></div>'
+            f'<div style="font:12px sans-serif;color:#6b7280;margin-top:4px">{n_planes} planes, '
+            f"{stack.z_step_um:g} µm apart ({n_planes * stack.z_step_um:.1f} µm deep, focus positions) across "
+            f"{fov_um:.0f} µm.</div>"
+        )
+
+    return (side_view_html,)
 
 
 @app.cell
