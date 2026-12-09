@@ -404,14 +404,17 @@ RESULTS_NOTE = (
     "Recorded in **{duration_s:.1f} s** of microscope time *(computed in {compute_s:.1f} s on this "
     "computer)*. Live view stopped after recording: open the shutter on the Live tab to continue."
 )
-# Warnings under the Z-stack cost table. "lens_contact" and "too_many_frames" are
-# always shown; the sampling warnings follow the didactic-hints switch.
+# Warnings under the Z-stack cost table. "lens_contact", "too_many_frames" and
+# "frame_limit" are always shown; the sampling warnings follow the didactic-hints switch.
 ZSTACK_WARNINGS: dict[str, str] = {
     "not_set": "Focus to the bottom and the top of your sample and press **Set bottom** and **Set top**.",
     "no_channel": "Switch on at least one channel.",
     "lens_contact": "**The stack would drive the objective into the coverslip.** Lower the top of the stack.",
-    "too_many_frames": "**{frames} frames:** more than {limit} frames take a long time to compute in "
-    "the browser. Use fewer planes (larger step, shorter range) or fewer channels.",
+    "too_many_frames": "**{frames} frames:** more than {limit} frames can take a while to compute in "
+    "the browser (up to a minute on a slow computer). Use fewer planes (larger step, shorter range) "
+    "or fewer channels.",
+    "frame_limit": "**{frames} frames: too many to record** (at most {limit} in the browser). Use a "
+    "larger step, a shorter range or fewer channels.",
     "undersampled": "**Step larger than the Nyquist step ({nyquist_um:.2f} µm):** detail between "
     "the planes is lost and cannot be recovered later.",
     "oversampled": "**Step much finer than needed** (Nyquist step {nyquist_um:.2f} µm): more planes, "

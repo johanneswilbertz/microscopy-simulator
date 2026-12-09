@@ -1359,7 +1359,10 @@ def _(
         )
         if _c.lens_touches_coverslip:  # always: it would damage the microscope
             _warnings.append(("danger", ZSTACK_WARNINGS["lens_contact"]))
-        if _frames > presets.ZSTACK_FRAME_WARNING:  # always: it decides how long the student waits
+        if _frames > presets.ZSTACK_FRAME_LIMIT:  # always: such a stack is not recorded
+            _warnings.append(("danger", ZSTACK_WARNINGS["frame_limit"].format(
+                frames=_frames, limit=presets.ZSTACK_FRAME_LIMIT)))
+        elif _frames > presets.ZSTACK_FRAME_WARNING:  # always: it decides how long the student waits
             _warnings.append(("warn", ZSTACK_WARNINGS["too_many_frames"].format(
                 frames=_frames, limit=presets.ZSTACK_FRAME_WARNING)))
         if hints_on and _c.undersampled:
@@ -1380,12 +1383,15 @@ def _(
     set_tab_switch, time, view_tab, zstack_clicks, zstack_cost, zstack_plan, zstack_record,
 ):
     # Records once per click of the Record button (the counter is ahead of the
-    # clicks handled). The lens never touches the coverslip: such a stack is not recorded.
+    # clicks handled). Stacks that would drive the lens into the coverslip, or have
+    # more frames than the browser limit, are not recorded (the cost box says why).
     if zstack_clicks.get("button") != id(zstack_record):  # a rebuilt button counts from zero again
         zstack_clicks.update(button=id(zstack_record), handled=0)
     _clicked = zstack_record.value > zstack_clicks["handled"]
     zstack_clicks["handled"] = zstack_record.value
-    if _clicked and zstack_plan is not None and not zstack_cost.lens_touches_coverslip:
+    _allowed = (zstack_plan is not None and not zstack_cost.lens_touches_coverslip
+                and zstack_plan.n_planes * len(live_setup["acquisitions"]) <= presets.ZSTACK_FRAME_LIMIT)
+    if _clicked and _allowed:
         _t0 = time.perf_counter()
         with mo.status.progress_bar(
             total=zstack_plan.n_planes, title="Recording Z-stack",
