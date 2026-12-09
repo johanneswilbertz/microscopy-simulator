@@ -57,7 +57,7 @@ def _():
     )
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
-        SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
+        RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -69,6 +69,7 @@ def _():
         SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
+    from microscope_sim.zstack import ZStackPlan, max_intensity_projection, record_zstack, stack_cost
 
     return (
         AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
@@ -78,6 +79,8 @@ def _():
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
+        RESULTS_EMPTY_NOTE, RESULTS_NOTE, ZSTACK_WARNINGS, ZStackPlan, max_intensity_projection, record_zstack,
+        stack_cost,
     )
 
 
@@ -103,9 +106,24 @@ def _(VirtualMicroscope, in_browser, mo):
     # (a real live experiment always bleaches), off (practice mode) otherwise.
     # The student can flip it afterwards; it is reset only by a specimen change.
     get_bleaching_default, set_bleaching_default = mo.state(False)
+    # Z-stacks: the stored bottom and top focus positions (None until set), the
+    # recorded stacks shown in the Results tab (oldest first, each with the
+    # settings it was recorded with), and a counter that closes the shutter
+    # after each stack (live view stops, as in acquisition software).
+    get_z_bottom, set_z_bottom = mo.state(None)
+    get_z_top, set_z_top = mo.state(None)
+    get_results, set_results = mo.state([])
+    get_live_stops, set_live_stops = mo.state(0)
+    zstack_clicks = {"handled": 0, "recorded": 0}  # Record clicks handled (each records once); stacks so far
+    # The open tab (Live / Results), kept across page rebuilds; bumping
+    # tab_switch rebuilds the page with the tab in `view_tab` open.
+    view_tab = {"tab": "Live"}
+    get_tab_switch, set_tab_switch = mo.state(0)
     return (
-        get_bleach_version, get_bleaching_default, get_manual_levels, get_optics_version, live_clock, microscope,
-        set_bleach_version, set_bleaching_default, set_manual_levels, set_optics_version, shown_frames,
+        get_bleach_version, get_bleaching_default, get_live_stops, get_manual_levels, get_optics_version, get_results,
+        get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, set_bleach_version, set_bleaching_default,
+        set_live_stops, set_manual_levels, set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top,
+        shown_frames, view_tab, zstack_clicks,
     )
 
 
@@ -389,7 +407,9 @@ def _(anywidget, mo, traitlets):
     live_notes = mo.ui.anywidget(LiveHtml())
     live_details = mo.ui.anywidget(LiveHtml())
     live_readout = mo.ui.anywidget(LiveHtml())
-    return live_details, live_notes, live_readout
+    live_zstack = mo.ui.anywidget(LiveHtml())  # Z-stack cost table and warnings
+    live_results = mo.ui.anywidget(LiveHtml())  # Results tab: picture, histogram, metadata
+    return live_details, live_notes, live_readout, live_results, live_zstack
 
 
 @app.cell
@@ -469,9 +489,6 @@ def _(
             steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
             label=HELP["exposure_ms"].label,
         ),
-        "shutter": mo.ui.radio(
-            options=["Open (live)", "Closed"], value="Open (live)", inline=True, label=HELP["shutter"].label,
-        ),
         "binning": mo.ui.dropdown(
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
@@ -492,11 +509,16 @@ def _(
         position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
         coarse_um=list(presets.COARSE_FOCUS_SENSITIVITY_UM), fine_um=list(presets.FINE_FOCUS_SENSITIVITY_UM),
     ))
+    def current_focus_um():
+        """Focus position now (read when a button is pressed, without re-running its cell)."""
+        return float(focus_drive.widget.position_um)
+
     # Not a student control: an invisible timer that lets the app precompute
     # focus positions while the student is idle (browsers have no threads here).
     idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
     return (
-        controls, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label, stage_view,
+        controls, current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label,
+        stage_view,
     )
 
 
@@ -529,6 +551,105 @@ def _(HELP, get_bleaching_default, mo):
 
 
 @app.cell
+def _(HELP, get_live_stops, mo):
+    # Its own cell: rebuilt closed after each Z-stack (live view stops, so the
+    # sample gets no light while the student looks at the result).
+    shutter = mo.ui.radio(
+        options=["Open (live)", "Closed"], value="Closed" if get_live_stops() else "Open (live)", inline=True,
+        label=HELP["shutter"].label,
+    )
+    return (shutter,)
+
+
+@app.cell
+def _(HELP, current_focus_um, mo, presets, set_z_bottom, set_z_top):
+    # Z-stack controls. The buttons store the focus position at the moment they are pressed.
+    zstack_set_bottom = mo.ui.button(
+        label=HELP["zstack_set_bottom"].label, on_click=lambda _: set_z_bottom(current_focus_um()),
+    )
+    zstack_set_top = mo.ui.button(label=HELP["zstack_set_top"].label, on_click=lambda _: set_z_top(current_focus_um()))
+    zstack_step_um = mo.ui.slider(
+        steps=list(presets.Z_STEP_OPTIONS_UM), value=0.5, show_value=True, full_width=True,
+        label=HELP["zstack_step_um"].label,
+    )
+    # A click counter (not a run button): the recording cell sets state, which
+    # re-runs cells while a run button would still read True and record again.
+    zstack_record = mo.ui.button(label=HELP["zstack_record"].label, value=0, on_click=lambda clicks: clicks + 1)
+    return zstack_record, zstack_set_bottom, zstack_set_top, zstack_step_um
+
+
+@app.cell
+def _(HELP, get_results, mo):
+    # Results tab: which stack, and how to view it (newest stack first).
+    _titles = [record["title"] for record in reversed(get_results())] or ["(none yet)"]
+    results_stack = mo.ui.dropdown(options=_titles, value=_titles[0], label=HELP["results_stack"].label, full_width=True)
+    results_view = mo.ui.radio(
+        options=["Single plane", "Max intensity projection"], value="Single plane", inline=True,
+        label=HELP["results_view"].label,
+    )
+    return results_stack, results_view
+
+
+@app.cell
+def _(HELP, mo):
+    # Results display: its own contrast, separate from live (a projection is
+    # brighter than any plane). Manual by default, like live.
+    results_display = mo.ui.dictionary({
+        "display_range": mo.ui.dropdown(
+            options=["Auto contrast", "Manual"], value="Manual", label=HELP["display_range"].label,
+        ),
+        "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
+    })
+    return (results_display,)
+
+
+@app.cell
+def _(
+    HELP, auto_contrast_limits, get_results, manual_range_steps_adu, max_intensity_projection, microscope, mo,
+    results_stack, results_view, snap_range_to_steps,
+):
+    # The chosen stack, its plane slider (starting in the middle: the ends are
+    # usually blur) and manual levels. The levels start from the auto contrast
+    # of the view (projection, or the middle plane) and stay fixed while the
+    # student browses the planes, so bleaching between planes stays visible.
+    selected_result = next((r for r in get_results() if r["title"] == results_stack.value), None)
+    _n = 1 if selected_result is None else len(selected_result["stack"].planes_um)
+    results_plane = mo.ui.slider(
+        steps=list(range(1, _n + 1)), value=(_n + 1) // 2, show_value=True, full_width=True,
+        label=HELP["zstack_plane"].label,
+    )
+    _steps = manual_range_steps_adu(microscope.camera.max_adu)
+    _reference = {}
+    if selected_result is not None:
+        if "mip" not in selected_result:  # computed once per stack
+            selected_result["mip"] = {n: max_intensity_projection(f) for n, f in selected_result["stack"].frames_adu.items()}
+        _mip = results_view.value == "Max intensity projection"
+        _reference = {n: selected_result["mip"][n] if _mip else f[(_n + 1) // 2 - 1]
+                      for n, f in selected_result["stack"].frames_adu.items()}
+    results_levels = mo.ui.dictionary({
+        name: mo.ui.range_slider(
+            steps=_steps, value=list(snap_range_to_steps(*auto_contrast_limits(adu), _steps)),
+            label=f"{HELP['manual_display_range'].label}{'' if name == 'Camera' else ', ' + name}",
+            show_value=True, full_width=True,
+        )
+        for name, adu in _reference.items()
+    })
+    return results_levels, results_plane, selected_result
+
+
+@app.cell
+def _(HELP, get_results, mo, results_stack):
+    # Which channels the merged Results picture shows (multi-channel stacks only).
+    _record = next((r for r in get_results() if r["title"] == results_stack.value), None)
+    _names = list(_record["stack"].frames_adu) if _record is not None and _record["multi_channel"] else []
+    results_channels = mo.ui.dictionary({
+        name: mo.ui.checkbox(value=True, label=HELP["results_channel_on"].label.format(channel=name))
+        for name in _names
+    })
+    return (results_channels,)
+
+
+@app.cell
 def _(HELP, levels_from_image, mo, set_manual_levels):
     # Its own cell: marimo never re-runs the cell whose callback set the state,
     # so the button must not live in the cell that rebuilds the slider.
@@ -540,7 +661,10 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 
 
 @app.cell
-def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus_drive, photobleaching, stage_view):
+def _(
+    AcquisitionSettings, ChannelSetting, acquisition_time_s, channel_acquisitions, controls, focus_drive,
+    photobleaching, shutter, stage_view,
+):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
     multi_channel = controls["acquisition_mode"].value == "Multi-channel"
@@ -570,11 +694,17 @@ def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus
     else:
         acquisitions = {"Camera": settings}
         light_schedule = [(settings, 1.0)]  # live single channel: the lasers stay on
-    shutter_open = controls["shutter"].value == "Open (live)"
+    shutter_open = shutter.value == "Open (live)"
     bleaching_on = photobleaching.value
+    # What a Z-stack would record now (the live settings), also kept with a recorded stack.
+    live_setup = {
+        "acquisitions": acquisitions, "schedule": light_schedule, "multi_channel": multi_channel,
+        "channel_settings": channel_settings, "excitation_mode": excitation_mode, "focus_um": settings.focus_um,
+        "cycle_s": acquisition_time_s(channel_settings, excitation_mode) if multi_channel else settings.exposure_ms / 1000,
+    }
     return (
-        acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, multi_channel, settings,
-        shutter_open,
+        acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, live_setup, multi_channel,
+        settings, shutter_open,
     )
 
 
@@ -619,10 +749,10 @@ def _(
 
 @app.cell
 def _(
-    Image, auto_contrast_limits, base64, contact_focus_position_um, display_controls, false_color_overlay,
-    field_of_view_um, focus_drive, frames_adu, get_manual_levels, io, manual_display_range, manual_range_label, microscope, mo,
-    multi_channel, np, pixel_size_at_sample_nm, presets, scale_bar_label, scale_bar_length_um,
-    set_manual_levels, settings, shown_frames, stage_view, to_display_rgb,
+    auto_contrast_limits, compose_image, contact_focus_position_um, display_controls, field_of_view_um, focus_drive,
+    frames_adu, get_manual_levels, manual_display_range, manual_range_label, microscope, mo, multi_channel,
+    pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um, set_manual_levels, settings,
+    shown_frames, stage_view,
 ):
     camera = microscope.camera
     _hilo = display_controls["hilo_lut"].value
@@ -640,44 +770,11 @@ def _(
             return tuple(float(v) for v in manual_display_range.value[name])
         return auto_contrast_limits(adu)
 
-    def _png_src(rgb, size_px=None):
-        # Grey pictures (no colored Hi/Lo pixels) are sent as 1-channel PNGs: 3x less to encode.
-        gray = np.array_equal(rgb[..., 0], rgb[..., 1]) and np.array_equal(rgb[..., 0], rgb[..., 2])
-        image = Image.fromarray(rgb[..., 0] if gray else rgb)
-        if size_px:
-            image = image.resize((size_px, size_px), Image.Resampling.BOX)
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG", compress_level=1)
-        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
-
     # Display limits of every frame (each channel is stretched on its own).
     display_limits = {name: _limits(name, adu) for name, adu in frames_adu.items()}
     shown_frames["adu"] = frames_adu
-    channel_strip = mo.Html("")
-    if not multi_channel:
-        _rgb = to_display_rgb(frames_adu["Camera"], *display_limits["Camera"], camera, hilo=_hilo)
-    elif not frames_adu:  # no channel switched on: a dark field
-        _rgb = np.zeros((presets.IMAGE_SIZE_PX, presets.IMAGE_SIZE_PX, 3), dtype=np.uint8)
-    else:
-        _names = list(frames_adu)
-        _rgb = false_color_overlay(
-            [frames_adu[n] for n in _names], [display_limits[n] for n in _names],
-            [presets.CHANNELS[n].color_rgb for n in _names],
-        )
-        _thumb_px = 122
-        _tiles = []
-        for _name in _names:
-            _gray = to_display_rgb(frames_adu[_name], *display_limits[_name], camera, hilo=_hilo)
-            _r, _g, _b = (int(255 * c) for c in presets.CHANNELS[_name].color_rgb)
-            _tiles.append(
-                f'<div style="text-align:center;font:12px sans-serif">'
-                f'<img src="{_png_src(_gray, _thumb_px)}" width="{_thumb_px}" height="{_thumb_px}" '
-                f'style="display:block;border-radius:3px;image-rendering:pixelated">'
-                f'<span style="color:rgb({_r},{_g},{_b});font-weight:600">&#9632;</span> {_name}</div>'
-            )
-        channel_strip = mo.Html(
-            '<div style="display:flex;gap:8px;margin:8px 0 4px 0">' + "".join(_tiles) + "</div>"
-        )
+    _rgb, _strip = compose_image(frames_adu, display_limits, multi_channel, _hilo)
+    channel_strip = mo.Html(_strip)
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
     _um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
@@ -688,7 +785,7 @@ def _(
     stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
     # The frame carries the stage position it was recorded at (see StageView).
     stage_view.widget.frame = {
-        "src": _png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
+        "src": png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
     }
     # The focus knobs stop where this objective touches the coverslip; `ack` tells
     # them the frame is done, so they may send the next focus position.
@@ -698,39 +795,71 @@ def _(
 
 
 @app.cell
-def _(
-    ChannelHistogram, adu_counts, axis_upper_adu, display_controls, display_limits, frames_adu, histogram_svg,
-    is_saturated, microscope, mo, multi_channel, np, presets,
-):
+def _(display_limits, frames_adu, histogram_html, mo, multi_channel):
     # Overlaid pixel-intensity histograms of all channels, with the key exposure numbers.
-    _camera = microscope.camera
-    _channels, _summary = [], []
-    if frames_adu:
-        _brightest = max(int(adu.max()) for adu in frames_adu.values())
-        _whites = [white for _, white in display_limits.values()]
-        _upper = axis_upper_adu(max([_brightest] + _whites), _camera.max_adu)
-        for _name, _adu in frames_adu.items():
-            _color = presets.CHANNELS[_name].color_rgb if multi_channel else (0.3, 0.3, 0.3)
-            _saturated_pct = 100.0 * float(np.mean(is_saturated(_adu, _camera)))
-            _channels.append(ChannelHistogram(
-                _name, _color, adu_counts(_adu, _upper), *display_limits[_name], _saturated_pct > 0.0,
-            ))
-            _r, _g, _b = (int(255 * c) for c in _color)
-            _label = f'<span style="color:rgb({_r},{_g},{_b})">&#9632;</span> {_name}: ' if multi_channel else ""
-            _summary.append(f"{_label}brightest <b>{int(_adu.max()):,}</b> ADU of {_camera.max_adu:,}"
-                            f" · saturated <b>{_saturated_pct:.2f} %</b>")
-        _axis_note = ("" if _upper > _camera.max_adu else
-                      f"<br>Axis zoomed to 0 - {_upper:,} ADU (camera range 0 - {_camera.max_adu:,})")
-        histogram_view = mo.Html(
-            '<div style="margin:8px 0 2px 0">'
-            + histogram_svg(_channels, _upper, next(iter(frames_adu.values())).size)
-            + '<div style="font:12px sans-serif;color:#374151;line-height:1.5">'
-            + "<br>".join(_summary)
-            + f'<span style="color:#6b7280">{_axis_note}</span></div></div>'
-        )
-    else:
-        histogram_view = mo.Html("")
+    histogram_view = mo.Html(histogram_html(frames_adu, display_limits, multi_channel))
     return (histogram_view,)
+
+
+@app.cell
+def _(
+    ChannelHistogram, Image, adu_counts, axis_upper_adu, base64, false_color_overlay, histogram_svg, io, is_saturated,
+    microscope, np, presets, to_display_rgb,
+):
+    # Picture helpers shared by the Live and Results tabs.
+    def png_src(rgb, size_px=None):
+        """PNG data URL; grey pictures (no colored Hi/Lo pixels) as 1-channel PNGs: 3x less to encode."""
+        gray = np.array_equal(rgb[..., 0], rgb[..., 1]) and np.array_equal(rgb[..., 0], rgb[..., 2])
+        image = Image.fromarray(rgb[..., 0] if gray else rgb)
+        if size_px:
+            image = image.resize((size_px, size_px), Image.Resampling.BOX)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", compress_level=1)
+        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+    def compose_image(frames_adu, limits, multi_channel, hilo):
+        """(RGB picture, HTML strip of channel thumbnails): one grey frame, or a false-color overlay."""
+        camera = microscope.camera
+        if not multi_channel:
+            return to_display_rgb(frames_adu["Camera"], *limits["Camera"], camera, hilo=hilo), ""
+        if not frames_adu:  # no channel switched on: a dark field
+            return np.zeros((presets.IMAGE_SIZE_PX, presets.IMAGE_SIZE_PX, 3), dtype=np.uint8), ""
+        names = list(frames_adu)
+        rgb = false_color_overlay([frames_adu[n] for n in names], [limits[n] for n in names],
+                                  [presets.CHANNELS[n].color_rgb for n in names])
+        thumb_px, tiles = 122, []
+        for name in names:
+            gray = to_display_rgb(frames_adu[name], *limits[name], camera, hilo=hilo)
+            r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
+            tiles.append(
+                f'<div style="text-align:center;font:12px sans-serif">'
+                f'<img src="{png_src(gray, thumb_px)}" width="{thumb_px}" height="{thumb_px}" '
+                f'style="display:block;border-radius:3px;image-rendering:pixelated">'
+                f'<span style="color:rgb({r},{g},{b});font-weight:600">&#9632;</span> {name}</div>'
+            )
+        return rgb, '<div style="display:flex;gap:8px;margin:8px 0 4px 0">' + "".join(tiles) + "</div>"
+
+    def histogram_html(frames_adu, limits, multi_channel):
+        """Overlaid histograms of all frames with brightest value and saturated fraction."""
+        if not frames_adu:
+            return ""
+        camera, channels, summary = microscope.camera, [], []
+        brightest = max(int(adu.max()) for adu in frames_adu.values())
+        upper = axis_upper_adu(max([brightest] + [white for _, white in limits.values()]), camera.max_adu)
+        for name, adu in frames_adu.items():
+            color = presets.CHANNELS[name].color_rgb if multi_channel else (0.3, 0.3, 0.3)
+            saturated_pct = 100.0 * float(np.mean(is_saturated(adu, camera)))
+            channels.append(ChannelHistogram(name, color, adu_counts(adu, upper), *limits[name], saturated_pct > 0.0))
+            r, g, b = (int(255 * c) for c in color)
+            label = f'<span style="color:rgb({r},{g},{b})">&#9632;</span> {name}: ' if multi_channel else ""
+            summary.append(f"{label}brightest <b>{int(adu.max()):,}</b> ADU of {camera.max_adu:,}"
+                           f" · saturated <b>{saturated_pct:.2f} %</b>")
+        note = "" if upper > camera.max_adu else f"<br>Axis zoomed to 0 - {upper:,} ADU (camera range 0 - {camera.max_adu:,})"
+        return ('<div style="margin:8px 0 2px 0">' + histogram_svg(channels, upper, next(iter(frames_adu.values())).size)
+                + '<div style="font:12px sans-serif;color:#374151;line-height:1.5">' + "<br>".join(summary)
+                + f'<span style="color:#6b7280">{note}</span></div></div>')
+
+    return compose_image, histogram_html, png_src
 
 
 @app.cell
@@ -822,8 +951,9 @@ def _(
 
 @app.cell
 def _(
-    HELP, controls, display_controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo,
-    photobleaching, presets,
+    HELP, controls, display_controls, focus_drive, html, live_zstack, manual_display_from_image, manual_display_range,
+    manual_range_label, mo, photobleaching, presets, shutter, zstack_record, zstack_set_bottom, zstack_set_top,
+    zstack_step_um,
 ):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
@@ -887,8 +1017,17 @@ def _(
         _items += [with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on)
                    for label in controls["laser_power_mw"] if label in _on]
         _items += [_item("exposure_ms")]
-    _items += [_item("shutter"), with_help("photobleaching", photobleaching, hints_on)]
-    _items += [_item(key) for key in ("binning", "didactic_hints")]
+    _items += [with_help("shutter", shutter, hints_on), with_help("photobleaching", photobleaching, hints_on)]
+    _items += [_item("binning")]
+    # Z-stack: range from two focus positions, step, cost table (live_zstack), record.
+    _items += [mo.Html(
+        '<div style="font:600 13px sans-serif;color:#374151;border-top:1px solid #e5e7eb;padding-top:10px">'
+        "Z-stack</div>"
+    ), mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
+                  with_help("zstack_set_top", zstack_set_top, hints_on)], justify="start", gap=0.6),
+        with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack,
+        with_help("zstack_record", zstack_record, hints_on)]
+    _items += [_item("didactic_hints")]
     panel = mo.vstack(_items, gap=1.1)
     # Display controls sit under the image, next to the histogram they act on
     # (like Brightness/Contrast in Fiji): they change only how the data are shown.
@@ -958,7 +1097,132 @@ def _(
 
 
 @app.cell
-def _(display_panel, help_css, hints_on, live_details, live_notes, live_readout, mo, panel, stage_view, with_help):
+def _(
+    hints_on, live_results, mo, presets, results_channels, results_display, results_levels, results_plane,
+    results_stack, results_view,
+    selected_result, with_help,
+):
+    # Results tab controls around the picture (live_results).
+    _items = [with_help("results_stack", results_stack, hints_on)]
+    if selected_result is not None:
+        _items.append(with_help("results_view", results_view, hints_on))
+        if results_view.value == "Single plane":
+            _items.append(with_help("zstack_plane", results_plane, hints_on))
+    _items.append(live_results)
+    if selected_result is not None:
+        _boxes = []
+        for _name in results_channels:
+            _r, _g, _b = (int(255 * c) for c in presets.CHANNELS[_name].color_rgb)
+            _box = with_help("results_channel_on", results_channels[_name], hints_on)
+            _boxes.append(mo.Html(f'<div style="border-left:4px solid rgb({_r},{_g},{_b});padding-left:8px">'
+                                  f"{_box.text}</div>"))
+        _shown = [mo.hstack(_boxes, justify="start", gap=1.2)] if _boxes else []
+        _shown.append(with_help("display_range", results_display["display_range"], hints_on))
+        if results_display["display_range"].value == "Manual":
+            for _name in results_levels:
+                _slider = with_help("manual_display_range", results_levels[_name], hints_on)
+                if _name != "Camera":
+                    _r, _g, _b = (int(255 * c) for c in presets.CHANNELS[_name].color_rgb)
+                    _slider = mo.Html(f'<div style="border-left:4px solid rgb({_r},{_g},{_b});padding-left:10px">'
+                                      f"{_slider.text}</div>")
+                _shown.append(_slider)
+        _shown.append(with_help("hilo_lut", results_display["hilo_lut"], hints_on))
+        _items.append(mo.Html(
+            '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
+            "Display (changes only how the data are shown)</div>" + mo.vstack(_shown, gap=0.8).text + "</div>"
+        ))
+    results_panel = mo.vstack(_items, gap=0.8)
+    return (results_panel,)
+
+
+@app.cell
+def _(
+    RESULTS_EMPTY_NOTE, RESULTS_NOTE, auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
+    live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
+    results_metadata, results_plane,
+    results_view, scale_bar_label, scale_bar_length_um, selected_result,
+):
+    # The Results picture: one plane or the projection, with its own contrast,
+    # a scale bar, the histogram and what the stack was recorded with. A plain
+    # picture: recorded data cannot be dragged like the live stage.
+    if selected_result is None:
+        live_results.widget.html = mo.md(RESULTS_EMPTY_NOTE).text
+    else:
+        _stack, _first = selected_result["stack"], next(iter(selected_result["acquisitions"].values()))
+        _mip = results_view.value == "Max intensity projection"
+        _k = results_plane.value - 1
+        _frames = selected_result["mip"] if _mip else {n: f[_k] for n, f in _stack.frames_adu.items()}
+        _manual = results_display["display_range"].value == "Manual"
+        _limits = {n: tuple(float(v) for v in results_levels.value[n]) if _manual else auto_contrast_limits(a)
+                   for n, a in _frames.items()}
+        _hilo, _multi = results_display["hilo_lut"].value, selected_result["multi_channel"]
+        _strip = compose_image(_frames, _limits, _multi, _hilo)[1]  # thumbnails of every channel
+        _visible = {n: f for n, f in _frames.items() if results_channels.value.get(n, True)}
+        _rgb = compose_image(_visible, _limits, _multi, _hilo)[0]  # merged picture: chosen channels only
+        _objective = presets.OBJECTIVES[_first.objective_name]
+        _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, microscope.camera.pixel_size_um, _objective.magnification)
+        _bar_um = scale_bar_length_um(_fov_um)
+        _picture = (
+            '<div style="position:relative;width:512px;height:512px">'
+            f'<img src="{png_src(_rgb)}" width="512" height="512" style="display:block;border-radius:4px;'
+            'image-rendering:pixelated">'
+            '<div style="position:absolute;right:12px;bottom:12px;color:#fff;font:600 13px sans-serif;'
+            'text-align:center;text-shadow:0 0 3px #000">'
+            f'{scale_bar_label(_bar_um)}<div style="width:{512 * _bar_um / _fov_um:.1f}px;height:5px;'
+            'background:#fff;box-shadow:0 0 3px #000;margin-top:2px"></div></div></div>'
+        )
+        _planes = _stack.planes_um
+        _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
+                    if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm")
+        _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
+        _note = mo.md(RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"])).text
+        _meta = results_metadata(selected_result)
+        live_results.widget.html = (
+            _picture + _caption_html + _strip + histogram_html(_frames, _limits, selected_result["multi_channel"])
+            + f'<div style="font-size:12px;color:#374151">{_note}</div>' + _meta
+        )
+    return
+
+
+@app.cell
+def _(mo):
+    def results_metadata(record):
+        """Collapsible table of what a recorded stack was recorded with."""
+        stack, cost = record["stack"], record["cost"]
+        first = next(iter(record["acquisitions"].values()))
+        if record["multi_channel"]:
+            light = f"{record['excitation_mode']}: " + " · ".join(
+                f"{c.channel_name} {c.laser_power_mw:g} mW, {c.exposure_ms:g} ms" for c in record["channel_settings"])
+        else:
+            lasers = " · ".join(f"{nm:.0f} nm" for nm in first.lasers_on_nm) or "none"
+            power = first.laser_power_mw if isinstance(first.laser_power_mw, tuple) else (first.laser_power_mw,)
+            light = (f"{first.filter_cube_name} · lasers {lasers} at {' / '.join(f'{p:g}' for p in power)} mW · "
+                     f"{first.exposure_ms:g} ms")
+        left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in record["remaining_after"].items()) or "-"
+        rows = [
+            ("Specimen", first.specimen_name),
+            ("Objective", f"{first.objective_name} · immersion {first.immersion_name or 'as designed'}"),
+            ("Light and exposure", light),
+            ("Camera", f"binning {first.binning} x {first.binning} · pixel {1000 * stack.pixel_size_um:.0f} nm at the sample"),
+            ("Z range", f"{stack.planes_um[0]:+.2f} to {stack.planes_um[-1]:+.2f} µm · step {stack.z_step_um:g} µm · "
+                        f"{len(stack.planes_um)} planes (Nyquist step {cost.nyquist_step_um:.2f} µm)"),
+            ("Acquisition time", f"{stack.duration_s:.1f} s (light on {cost.light_on_s:.1f} s)"),
+            ("Fluorescence left after", left + ("" if record["bleaching_on"] else " (photobleaching off)")),
+        ]
+        if cost.dose_j_per_cm2 is not None:
+            rows.append(("Light dose, most exposed live cell", f"{cost.dose_j_per_cm2:.1f} J/cm²"))
+        table = "| Setting | Value |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in rows)
+        return ('<details data-key="results-meta" open style="margin-top:8px"><summary style="cursor:pointer;'
+                'font:600 13px sans-serif;color:#374151">Recorded with</summary>' + mo.md(table).text + "</details>")
+
+    return (results_metadata,)
+
+
+@app.cell
+def _(
+    display_panel, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo, panel,
+    results_panel, stage_view, view_tab, with_help,
+):
     # The page layout: built once (and when a control panel changes), never per frame.
     # Image column: a fixed one-line hint, the image and its notes stay pinned to
     # the top of the window (position: sticky), so the image stays in view while
@@ -967,25 +1231,121 @@ def _(display_panel, help_css, hints_on, live_details, live_notes, live_readout,
     # the histogram, the display controls and the numbers. In narrow windows,
     # where the columns stack, the image comes first and is not pinned.
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
+    get_tab_switch()  # re-run to open the Results tab after recording
     _css = """<style>
     .output-area:has(.ms-layout) { overflow: visible !important; max-height: none !important; }
     .ms-pinned { position: sticky; top: 0; z-index: 5; background: #fff; padding-bottom: 4px; }
     .ms-display { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
     @media (max-width: 880px) { .ms-image-column { order: -1; } .ms-pinned { position: static; } }
     </style>"""
+    # Live: the microscope as it is now. Results: recorded stacks, never changed by the controls.
+    # Each tab carries the page styles: tab contents are rendered apart from the page (shadow DOM).
+    _live = mo.Html(
+        help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_view.text}{live_notes.text}</div>'
+        + live_details.text
+        + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
+        + "Display (changes only how the data are shown)</div>" + display_panel.text + "</div>"
+        + live_readout.text
+    )
+    view_tabs = mo.ui.tabs(
+        {"Live": _live, "Results": mo.Html(help_css + _css + results_panel.text)}, value=view_tab["tab"],
+        on_change=lambda tab: view_tab.update(tab=tab),
+    )
     mo.Html(
         help_css + _css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 320px;max-width:320px;align-self:flex-start">{panel.text}</div>'
-        + '<div class="ms-image-column" style="flex:0 0 auto;max-width:512px">'
-        + f'<div class="ms-pinned">{_drag_hint.text}{stage_view.text}{live_notes.text}</div>'
-        + live_details.text
-        + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
-        + 'Display (changes only how the data are shown)</div>' + display_panel.text + "</div>"
-        + live_readout.text + "</div>"
+        + '<div class="ms-image-column" style="flex:0 0 auto;width:512px;max-width:512px">'
+        + view_tabs.text + "</div>"
         + "</div>"
     )
+    return (view_tabs,)
+
+
+@app.cell
+def _(
+    ZSTACK_WARNINGS, ZStackPlan, bleaching_on, get_z_bottom, get_z_top, hints_on, live_setup, live_zstack, microscope,
+    mo, presets, stack_cost, zstack_step_um,
+):
+    # The cost of the planned stack, shown before recording (SPEC: time and light dose).
+    _bottom_um, _top_um = get_z_bottom(), get_z_top()
+    zstack_plan, zstack_cost, _rows, _warnings = None, None, "", []
+    if _bottom_um is None or _top_um is None:
+        _warnings.append(("info", ZSTACK_WARNINGS["not_set"]))
+    elif not live_setup["acquisitions"]:
+        _warnings.append(("info", ZSTACK_WARNINGS["no_channel"]))
+    else:  # bottom and top in either order
+        zstack_plan = ZStackPlan(min(_bottom_um, _top_um), max(_bottom_um, _top_um), float(zstack_step_um.value))
+        zstack_cost = stack_cost(microscope, zstack_plan, live_setup["acquisitions"], live_setup["schedule"],
+                                 live_setup["cycle_s"], bleach=bleaching_on)
+        _c, _frames = zstack_cost, zstack_plan.n_planes * len(live_setup["acquisitions"])
+        _left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in _c.fluorescence_remaining.items()) or "-"
+        _left += "" if bleaching_on else " (photobleaching off)"
+        _rows = (
+            f"| Range | {zstack_plan.bottom_um:+.2f} to {zstack_plan.top_um:+.2f} µm, **{_c.n_planes} planes** |\n"
+            f"| Time | **{_c.duration_s:.1f} s** (light on {_c.light_on_s:.1f} s) |\n"
+            f"| Fluorescence left after | {_left} |\n"
+            + ("" if _c.dose_j_per_cm2 is None else
+               f"| Light dose, most exposed live cell | **{_c.dose_j_per_cm2:.1f} J/cm²** |\n")
+            + f"| Axial Nyquist step | {_c.nyquist_step_um:.2f} µm |\n"
+        )
+        if _c.lens_touches_coverslip:  # always: it would damage the microscope
+            _warnings.append(("danger", ZSTACK_WARNINGS["lens_contact"]))
+        if _frames > presets.ZSTACK_FRAME_WARNING:  # always: it decides how long the student waits
+            _warnings.append(("warn", ZSTACK_WARNINGS["too_many_frames"].format(
+                frames=_frames, limit=presets.ZSTACK_FRAME_WARNING)))
+        if hints_on and _c.undersampled:
+            _warnings.append(("warn", ZSTACK_WARNINGS["undersampled"].format(nyquist_um=_c.nyquist_step_um)))
+        elif hints_on and zstack_plan.z_step_um * presets.ZSTACK_OVERSAMPLING_FACTOR < _c.nyquist_step_um:
+            _warnings.append(("info", ZSTACK_WARNINGS["oversampled"].format(nyquist_um=_c.nyquist_step_um)))
+    _set = " · ".join(f"{name}: **{'not set' if z is None else f'{z:+.2f} µm'}**"
+                      for name, z in (("Bottom", _bottom_um), ("Top", _top_um)))
+    _table = mo.md(_set).text + (mo.md("| Planned stack | |\n|---|---|\n" + _rows).text if _rows else "")
+    live_zstack.widget.html = '<div style="font-size:12px">' + _table + "".join(
+        mo.callout(mo.md(text), kind=kind).text for kind, text in _warnings) + "</div>"
+    return zstack_cost, zstack_plan
+
+
+@app.cell
+def _(
+    bleaching_on, live_clock, live_setup, microscope, mo, presets, record_zstack, set_live_stops, set_results,
+    set_tab_switch, time, view_tab, zstack_clicks, zstack_cost, zstack_plan, zstack_record,
+):
+    # Records once per click of the Record button (the counter is ahead of the
+    # clicks handled). The lens never touches the coverslip: such a stack is not recorded.
+    if zstack_clicks.get("button") != id(zstack_record):  # a rebuilt button counts from zero again
+        zstack_clicks.update(button=id(zstack_record), handled=0)
+    _clicked = zstack_record.value > zstack_clicks["handled"]
+    zstack_clicks["handled"] = zstack_record.value
+    if _clicked and zstack_plan is not None and not zstack_cost.lens_touches_coverslip:
+        _t0 = time.perf_counter()
+        with mo.status.progress_bar(
+            total=zstack_plan.n_planes, title="Recording Z-stack",
+            subtitle=f"{zstack_plan.n_planes} planes x {len(live_setup['acquisitions'])} channel(s)",
+            remove_on_exit=True,
+        ) as _bar:
+            _stack = record_zstack(
+                microscope, zstack_plan, live_setup["acquisitions"], live_setup["schedule"], live_setup["cycle_s"],
+                bleach=bleaching_on, on_plane=lambda done, total: _bar.update(),
+            )
+        _compute_s = time.perf_counter() - _t0
+        zstack_clicks["recorded"] += 1
+        _first = next(iter(live_setup["acquisitions"].values()))
+        _channels = ("/".join(live_setup["acquisitions"]) if live_setup["multi_channel"]
+                     else _first.filter_cube_name.split(" (")[0])
+        _record = {
+            **live_setup, "stack": _stack, "compute_s": _compute_s, "cost": zstack_cost, "bleaching_on": bleaching_on,
+            "remaining_after": {k: v for s in live_setup["acquisitions"].values()
+                                for k, v in microscope.fluorescence_remaining(s).items()},
+            "title": (f"Z-stack {zstack_clicks['recorded']} · {_first.specimen_name.split(' (')[0]} · "
+                      f"{_first.objective_name.split(' /')[0]} · {_channels} · {zstack_plan.n_planes} planes"),
+        }
+        set_results(lambda results: (results + [_record])[-presets.ZSTACK_RESULTS_KEPT:])
+        set_live_stops(lambda n: n + 1)  # closes the shutter: live view stops
+        view_tab["tab"] = "Results"
+        set_tab_switch(lambda n: n + 1)  # rebuild the page with the Results tab open
+        live_clock["t"] = time.monotonic()  # the stack's sample time was already counted by record_zstack
     return
 
 

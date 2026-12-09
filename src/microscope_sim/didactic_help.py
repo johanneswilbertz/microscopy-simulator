@@ -235,6 +235,82 @@ HELP: dict[str, HelpEntry] = {
         image="No effect on the image.",
         trade_offs="Turn hints off once you know the controls.",
     ),
+    "zstack_set_bottom": HelpEntry(
+        label="Set bottom",
+        physics="Stores the current focus position as the lowest plane of the Z-stack.",
+        image="The live image does not change; the stored position appears in the stack table below.",
+        trade_offs="Focus down until the structures of interest have just gone out of focus, then a "
+        "little further: the blur below the sample is part of the data (XZ view, deconvolution). "
+        "Every extra plane costs time and light.",
+    ),
+    "zstack_set_top": HelpEntry(
+        label="Set top",
+        physics="Stores the current focus position as the highest plane of the Z-stack.",
+        image="The live image does not change; the stored position appears in the stack table below.",
+        trade_offs="Focus up until the tallest structures have just gone out of focus, then a little "
+        "further. A stack that is too short cuts off the top of the cells; one that is too long "
+        "only adds blur, time and light dose.",
+    ),
+    "zstack_step_um": HelpEntry(
+        label="Z step (µm)",
+        physics="Distance the focus moves between planes. A widefield image changes along Z only up to "
+        "a finest axial detail; the axial Nyquist step lambda / (2 (n - sqrt(n² - NA²))) samples it fully.",
+        image="Smaller steps give more planes and a smoother side view; larger steps skip what lies "
+        "between the planes.",
+        trade_offs="Steps above the Nyquist step lose axial detail for good. Steps far below it cost "
+        "light, bleaching and time without new information. High-NA objectives need much finer steps.",
+    ),
+    "zstack_record": HelpEntry(
+        label="Record Z-stack",
+        physics="Moves the focus from bottom to top and records every channel at each plane. Widefield "
+        "light passes through the whole sample at every plane, so earlier planes bleach the later ones.",
+        image="Afterwards live view stops (the shutter closes) and the stack opens in the Results "
+        "tab. Open the shutter on the Live tab to continue.",
+        trade_offs="Check the cost table first. Live cells receive the light dose of every plane, even "
+        "with photobleaching off.",
+    ),
+    "view_tabs": HelpEntry(
+        label="Live / Results",
+        physics="Live shows what the camera sees now. Results keeps the Z-stacks you recorded, with "
+        "the settings they were recorded with.",
+        image="Results never changes when you change the microscope: recorded data stay as recorded.",
+        trade_offs="Only the 5 most recent stacks are kept, and all are lost when the page reloads.",
+    ),
+    "results_stack": HelpEntry(
+        label="Z-stack",
+        physics="Chooses which recorded stack is shown. Each name lists specimen, objective, channels "
+        "and number of planes.",
+        image="The picture, histogram and table below all describe the chosen stack.",
+        trade_offs="Compare stacks with Manual display levels; Auto contrast hides real brightness "
+        "differences between them.",
+    ),
+    "results_channel_on": HelpEntry(
+        label="{channel}",
+        physics="Shows or hides this channel's color in the merged picture. The recorded data stay as "
+        "they are.",
+        image="Hiding channels shows how the others overlap, e.g. whether green vesicles sit inside "
+        "the blue nucleus or only near it. The grey thumbnails and the histogram keep every channel.",
+        trade_offs="A merged picture can hide a weak channel under a bright one: look at each channel "
+        "on its own before judging colocalization.",
+    ),
+    "results_view": HelpEntry(
+        label="View",
+        physics="Single plane: one recorded focus position. Max intensity projection: every pixel "
+        "takes its brightest value over all planes.",
+        image="The projection shows all in-focus structures at once, but the background gets "
+        "brighter and grainier (the largest of many noise values) and out-of-focus haze adds up.",
+        trade_offs="A projection hides depth: two objects above each other look like one. Never "
+        "measure intensities on a projection; use the planes.",
+    ),
+    "zstack_plane": HelpEntry(
+        label="Plane",
+        physics="Chooses which plane of the recorded stack is shown. No light reaches the sample while "
+        "you browse.",
+        image="Planes above and below the cells show the widefield blur of out-of-focus light. The "
+        "numbers below the image describe the plane shown.",
+        trade_offs="Later planes can be dimmer because earlier ones bleached the sample. Compare "
+        "planes with fixed (Manual) display levels: Auto contrast hides the fading.",
+    ),
 }
 
 
@@ -305,6 +381,31 @@ SHUTTER_CLOSED_NOTE = (
     "**Shutter closed:** no light reaches the sample, so nothing bleaches and the camera shows only "
     "its dark noise. Open the shutter to see the sample again."
 )
+
+
+# Z-stacks. Shown below the image while a recorded stack is displayed; placeholders
+# are filled by the app.
+RESULTS_EMPTY_NOTE = (
+    "No Z-stack recorded yet. Set the bottom and top of the stack in the Z-stack controls and press "
+    "**Record Z-stack**."
+)
+RESULTS_NOTE = (
+    "Recorded in **{duration_s:.1f} s** of microscope time *(computed in {compute_s:.1f} s on this "
+    "computer)*. Live view stopped after recording: open the shutter on the Live tab to continue."
+)
+# Warnings under the Z-stack cost table. "lens_contact" and "too_many_frames" are
+# always shown; the sampling warnings follow the didactic-hints switch.
+ZSTACK_WARNINGS: dict[str, str] = {
+    "not_set": "Focus to the bottom and the top of your sample and press **Set bottom** and **Set top**.",
+    "no_channel": "Switch on at least one channel.",
+    "lens_contact": "**The stack would drive the objective into the coverslip.** Lower the top of the stack.",
+    "too_many_frames": "**{frames} frames:** more than {limit} frames take a long time to compute in "
+    "the browser. Use fewer planes (larger step, shorter range) or fewer channels.",
+    "undersampled": "**Step larger than the Nyquist step ({nyquist_um:.2f} µm):** detail between "
+    "the planes is lost and cannot be recovered later.",
+    "oversampled": "**Step much finer than needed** (Nyquist step {nyquist_um:.2f} µm): more planes, "
+    "light and bleaching without more information.",
+}
 
 
 # Phototoxicity notes below the image for live cells (follow the didactic-hints switch:
