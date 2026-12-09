@@ -9,7 +9,7 @@ from microscope_sim.didactic_help import HELP
 
 APP_FILES = sorted(Path(__file__).resolve().parents[1].joinpath("app").glob("*.py"))
 NOT_STUDENT_CONTROLS = {"refresh", "dictionary"}  # invisible idle timer; the controls container
-DISPLAY_ONLY = {"live_notes", "live_details"}  # widgets that only show changing text, no input
+DISPLAY_ONLY = {"live_notes", "live_details", "live_readout"}  # widgets that only show changing text, no input
 
 
 def _is_mo_ui_call(node: ast.AST) -> bool:

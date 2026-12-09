@@ -62,7 +62,7 @@ def _():
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
     from microscope_sim.display import (
-        auto_contrast_limits, false_color_overlay, full_range_limits, manual_range_steps_adu,
+        auto_contrast_limits, false_color_overlay, manual_range_steps_adu,
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
@@ -75,7 +75,7 @@ def _():
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
-        field_of_view_um, full_range_limits, histogram_svg, html, illumination_schedule, illumination_time_s, io,
+        field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
     )
@@ -92,11 +92,12 @@ def _(VirtualMicroscope, in_browser, mo):
     # Wall-clock bookkeeping of the live light dose (not a UI value): time of the
     # last dose update, and the remaining fluorescence shown in the last image.
     live_clock = {"t": None, "shown": {}}
-    # Manual display levels (black, white ADU). They are replaced, and the slider is
-    # rebuilt, only by "Set from image" or by switching to Manual; dragging the
-    # slider does not go through this state. `shown_frames` keeps the last frames
-    # so those two actions can measure their auto-contrast levels.
-    get_manual_levels, set_manual_levels = mo.state((90, 400))
+    # Manual display levels (black, white ADU) per frame: "Camera" in single-channel
+    # mode, one per channel in multi-channel mode. They are replaced, and the
+    # sliders rebuilt, only by "Set from image" or by switching to Manual; dragging
+    # a slider does not go through this state. `shown_frames` keeps the last
+    # frames so those two actions can measure their auto-contrast levels.
+    get_manual_levels, set_manual_levels = mo.state({})
     shown_frames = {"adu": {}}
     # Photobleaching switch position set by choosing a specimen: on for live cells
     # (a real live experiment always bleaches), off (practice mode) otherwise.
@@ -387,7 +388,8 @@ def _(anywidget, mo, traitlets):
     # Not student controls: the parts of the page that change with every frame.
     live_notes = mo.ui.anywidget(LiveHtml())
     live_details = mo.ui.anywidget(LiveHtml())
-    return live_details, live_notes
+    live_readout = mo.ui.anywidget(LiveHtml())
+    return live_details, live_notes, live_readout
 
 
 @app.cell
@@ -395,16 +397,17 @@ def _(
     EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope, mo, presets,
     set_bleaching_default, set_manual_levels, shown_frames,
 ):
-    # Every student control lives in this dictionary; its key must have an entry
-    # in HELP. mo.ui.dictionary (not a plain dict) is required: marimo only
-    # re-runs dependent cells for controls it can track.
-    raw_range_label = "Raw 16-bit (0 - 65,535)"
+    # Student controls live in two dictionaries; every key must have an entry in
+    # HELP. mo.ui.dictionary (not a plain dict) is required: marimo only re-runs
+    # dependent cells for controls it can track. `controls` changes what the
+    # camera records; `display_controls` only changes how a recorded frame is
+    # shown, so the frame cell never depends on it (tests/test_app_wiring.py).
     manual_range_label = "Manual"
 
     def levels_from_image():
-        """Auto-contrast levels of the frames on screen (widest over all channels)."""
-        limits = [auto_contrast_limits(adu) for adu in shown_frames["adu"].values()]
-        return (min(b for b, _ in limits), max(w for _, w in limits)) if limits else (90, 400)
+        """Manual levels with each frame on screen set to its own auto-contrast levels."""
+        shown = {name: auto_contrast_limits(adu) for name, adu in shown_frames["adu"].items()}
+        return lambda levels: {**levels, **shown}  # keeps the levels of channels not on screen
 
     def _on_display_range(choice):
         if choice == manual_range_label:  # start Manual from what the student was looking at
@@ -473,8 +476,10 @@ def _(
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
         ),
+    })
+    display_controls = mo.ui.dictionary({
         "display_range": mo.ui.dropdown(
-            options=["Auto contrast", manual_range_label, raw_range_label], value="Auto contrast",
+            options=["Auto contrast", manual_range_label], value="Auto contrast",
             label=HELP["display_range"].label, on_change=_on_display_range,
         ),
         "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
@@ -490,18 +495,27 @@ def _(
     # Not a student control: an invisible timer that lets the app precompute
     # focus positions while the student is idle (browsers have no threads here).
     idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
-    return controls, focus_drive, idle_timer, levels_from_image, manual_range_label, raw_range_label, stage_view
+    return (
+        controls, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label, stage_view,
+    )
 
 
 @app.cell
-def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, snap_range_to_steps):
-    # Manual black / white levels. Rebuilt only when the levels are *set* (button,
-    # switching to Manual), so dragging it never redraws the control panel.
+def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, presets, snap_range_to_steps):
+    # Manual black / white levels, one slider per frame ("Camera" in single-channel
+    # mode, each channel in multi-channel mode, so dim and bright channels can be
+    # balanced). Rebuilt only when the levels are *set* (button, switching to
+    # Manual), so dragging a slider never redraws the control panel.
     _steps = manual_range_steps_adu(microscope.camera.max_adu)
-    manual_display_range = mo.ui.range_slider(
-        steps=_steps, value=list(snap_range_to_steps(*get_manual_levels(), _steps)),
-        label=HELP["manual_display_range"].label, show_value=True, full_width=True,
-    )
+    _levels = get_manual_levels()
+    manual_display_range = mo.ui.dictionary({
+        name: mo.ui.range_slider(
+            steps=_steps, value=list(snap_range_to_steps(*_levels.get(name, (90, 400)), _steps)),
+            label=f"{HELP['manual_display_range'].label}{'' if name == 'Camera' else ', ' + name}",
+            show_value=True, full_width=True,
+        )
+        for name in ["Camera", *presets.CHANNELS]
+    })
     return (manual_display_range,)
 
 
@@ -605,19 +619,17 @@ def _(
 
 @app.cell
 def _(
-    Image, auto_contrast_limits, base64, contact_focus_position_um, controls, false_color_overlay, field_of_view_um,
-    focus_drive, frames_adu, full_range_limits, io, manual_display_range, manual_range_label, microscope, mo,
-    multi_channel, np, pixel_size_at_sample_nm, presets, raw_range_label, scale_bar_label, scale_bar_length_um,
+    Image, auto_contrast_limits, base64, contact_focus_position_um, display_controls, false_color_overlay,
+    field_of_view_um, focus_drive, frames_adu, io, manual_display_range, manual_range_label, microscope, mo,
+    multi_channel, np, pixel_size_at_sample_nm, presets, scale_bar_label, scale_bar_length_um,
     settings, shown_frames, stage_view, to_display_rgb,
 ):
     camera = microscope.camera
-    _hilo = controls["hilo_lut"].value
+    _hilo = display_controls["hilo_lut"].value
 
-    def _limits(adu):
-        if controls["display_range"].value == raw_range_label:
-            return full_range_limits(camera)
-        if controls["display_range"].value == manual_range_label:
-            return tuple(float(v) for v in manual_display_range.value)
+    def _limits(name, adu):
+        if display_controls["display_range"].value == manual_range_label:
+            return tuple(float(v) for v in manual_display_range.value[name])
         return auto_contrast_limits(adu)
 
     def _png_src(rgb, size_px=None):
@@ -631,7 +643,7 @@ def _(
         return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
     # Display limits of every frame (each channel is stretched on its own).
-    display_limits = {name: _limits(adu) for name, adu in frames_adu.items()}
+    display_limits = {name: _limits(name, adu) for name, adu in frames_adu.items()}
     shown_frames["adu"] = frames_adu
     channel_strip = mo.Html("")
     if not multi_channel:
@@ -679,17 +691,16 @@ def _(
 
 @app.cell
 def _(
-    ChannelHistogram, adu_counts, axis_upper_adu, controls, display_limits, frames_adu, histogram_svg,
-    is_saturated, microscope, mo, multi_channel, np, presets, raw_range_label,
+    ChannelHistogram, adu_counts, axis_upper_adu, display_controls, display_limits, frames_adu, histogram_svg,
+    is_saturated, microscope, mo, multi_channel, np, presets,
 ):
     # Overlaid pixel-intensity histograms of all channels, with the key exposure numbers.
     _camera = microscope.camera
-    _raw = controls["display_range"].value == raw_range_label
     _channels, _summary = [], []
     if frames_adu:
         _brightest = max(int(adu.max()) for adu in frames_adu.values())
         _whites = [white for _, white in display_limits.values()]
-        _upper = _camera.max_adu + 1 if _raw else axis_upper_adu(max([_brightest] + _whites), _camera.max_adu)
+        _upper = axis_upper_adu(max([_brightest] + _whites), _camera.max_adu)
         for _name, _adu in frames_adu.items():
             _color = presets.CHANNELS[_name].color_rgb if multi_channel else (0.3, 0.3, 0.3)
             _saturated_pct = 100.0 * float(np.mean(is_saturated(_adu, _camera)))
@@ -803,7 +814,7 @@ def _(
 
 @app.cell
 def _(
-    HELP, controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo,
+    HELP, controls, display_controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo,
     photobleaching, presets,
 ):
     # Compact hover cards: appear after a short pause over a control, never
@@ -831,10 +842,10 @@ def _(
         )
         return mo.Html(f'<div class="ms-help">{element.text}<div class="ms-card">{card}</div></div>')
 
-    hints_on = controls["didactic_hints"].value
+    hints_on = display_controls["didactic_hints"].value
 
     def _item(key):
-        return with_help(key, controls[key], hints_on)
+        return with_help(key, controls[key] if key in controls else display_controls[key], hints_on)
 
     def _channel_card(name):
         """One channel row: on/off, laser power, exposure, framed in the channel's false color."""
@@ -847,9 +858,19 @@ def _(
         ], gap=0.4)
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
 
+    def _level_slider(name):
+        """Black / white slider of one frame; a channel's is framed in its false color."""
+        slider = with_help("manual_display_range", manual_display_range[name], hints_on)
+        if name == "Camera":
+            return slider
+        r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
+        return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding-left:10px">{slider.text}</div>')
+
+    _multi = controls["acquisition_mode"].value == "Multi-channel"
+    _frame_names = [n for n, row in controls["channels"].value.items() if row["on"]] if _multi else ["Camera"]
     _items = [_item("specimen"), _item("objective"), _item("immersion"),
               with_help("focus_drive", focus_drive, hints_on), _item("acquisition_mode")]
-    if controls["acquisition_mode"].value == "Multi-channel":
+    if _multi:
         _items += [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS]
     else:
         _items += [_item("filter_cube"), _item("laser_lines")]
@@ -859,20 +880,24 @@ def _(
                    for label in controls["laser_power_mw"] if label in _on]
         _items += [_item("exposure_ms")]
     _items += [_item("shutter"), with_help("photobleaching", photobleaching, hints_on)]
-    _items += [_item(key) for key in ("binning", "display_range")]
-    if controls["display_range"].value == manual_range_label:
-        _items += [with_help("manual_display_range", manual_display_range, hints_on),
-                   with_help("manual_display_from_image", manual_display_from_image, hints_on)]
-    _items += [_item(key) for key in ("hilo_lut", "didactic_hints")]
+    _items += [_item(key) for key in ("binning", "didactic_hints")]
     panel = mo.vstack(_items, gap=1.1)
-    return help_css, hints_on, panel, with_help
+    # Display controls sit under the image, next to the histogram they act on
+    # (like Brightness/Contrast in Fiji): they change only how the data are shown.
+    _shown = [_item("display_range")]
+    if display_controls["display_range"].value == manual_range_label:
+        _shown += [_level_slider(name) for name in _frame_names]
+        _shown += [with_help("manual_display_from_image", manual_display_from_image, hints_on)]
+    _shown += [_item("hilo_lut")]
+    display_panel = mo.vstack(_shown, gap=0.8)
+    return display_panel, help_css, hints_on, panel, with_help
 
 
 @app.cell
 def _(
     FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
     SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css, hints_on, histogram_view, live_details,
-    live_notes, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
+    live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
     shutter_open, with_help,
 ):
     # Everything that changes with each frame, shown in place (LiveHtml), below
@@ -916,31 +941,41 @@ def _(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
     live_notes.widget.html = help_css + _warning
-    _details = (
+    live_details.widget.html = help_css + channel_strip.text + with_help("histogram", histogram_view, hints_on).text
+    live_readout.widget.html = (
         '<details data-key="details" style="margin-top:10px"><summary style="cursor:pointer;'
         'font:600 13px sans-serif;color:#374151">Details (all numbers)</summary>' + readout.text + "</details>"
-    )
-    live_details.widget.html = (
-        help_css + channel_strip.text + with_help("histogram", histogram_view, hints_on).text + _details
     )
     return
 
 
 @app.cell
-def _(help_css, hints_on, live_details, live_notes, mo, panel, stage_view, with_help):
-    # The page layout: built once (and when the control panel changes), never per frame.
-    # Image column: a fixed one-line hint, the image, then everything that changes
-    # (notes, histogram, numbers), so the image itself never moves. In narrow
-    # windows, where the columns stack, the image comes first.
+def _(display_panel, help_css, hints_on, live_details, live_notes, live_readout, mo, panel, stage_view, with_help):
+    # The page layout: built once (and when a control panel changes), never per frame.
+    # Image column: a fixed one-line hint, the image and its notes stay pinned to
+    # the top of the window (position: sticky), so the image stays in view while
+    # the student scrolls the controls on the left. The column stretches to the
+    # full page height, so the pin holds all the way down. Below the image scroll
+    # the histogram, the display controls and the numbers. In narrow windows,
+    # where the columns stack, the image comes first and is not pinned.
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
+    _css = """<style>
+    .output-area:has(.ms-layout) { overflow: visible !important; max-height: none !important; }
+    .ms-pinned { position: sticky; top: 0; z-index: 5; background: #fff; padding-bottom: 4px; }
+    .ms-display { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
+    @media (max-width: 880px) { .ms-image-column { order: -1; } .ms-pinned { position: static; } }
+    </style>"""
     mo.Html(
-        help_css
-        + "<style>@media (max-width: 880px) { .ms-image-column { order: -1; } }</style>"
+        help_css + _css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
-        + '<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">'
-        + f'<div style="flex:0 0 320px;max-width:320px">{panel.text}</div>'
+        + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
+        + f'<div style="flex:0 0 320px;max-width:320px;align-self:flex-start">{panel.text}</div>'
         + '<div class="ms-image-column" style="flex:0 0 auto;max-width:512px">'
-        + f"{_drag_hint.text}{stage_view.text}{live_notes.text}{live_details.text}</div>"
+        + f'<div class="ms-pinned">{_drag_hint.text}{stage_view.text}{live_notes.text}</div>'
+        + live_details.text
+        + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
+        + 'Display (changes only how the data are shown)</div>' + display_panel.text + "</div>"
+        + live_readout.text + "</div>"
         + "</div>"
     )
     return
