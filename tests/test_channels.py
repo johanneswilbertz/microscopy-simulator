@@ -13,7 +13,7 @@ from microscope_sim.presets import (
     CHANNELS, CUBE_TURRET_SWITCH_S, FILTER_WHEEL_SWITCH_S, LIGHT_PATHS, emission_wheel_path,
 )
 
-CELLS = "Cultured cells (DAPI, EGFP, mCherry)"
+CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
 BASE = AcquisitionSettings(CELLS, "40x / 0.75 Dry", 1.5, 0.1, 100.0)
 ALL = [ChannelSetting(name, 0.1, 100.0) for name in CHANNELS]
 

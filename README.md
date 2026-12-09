@@ -49,12 +49,13 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Fluorescence spectra, laser lines, filter cubes & bleed-through (live view)
 - [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
 - [x] Photobleaching: live shutter, light dose from laser power and field size, round Gaussian bleached spots (on/off for practice)
-- [ ] Phototoxicity (with a live-cell specimen)
-- [ ] $Z$-stacks & deconvolution
+- [x] Phototoxicity (with a live-cell specimen)
+- [ ] $Z$-stacks: Z range and step with Nyquist guidance, light dose per stack, plane browser, maximum intensity projection, XZ side view
 - [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
-- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), mitochondria and cytoskeleton for cultured cells
+- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
+- [ ] Deconvolution (post-processing of recorded $Z$-stacks): how acquisition choices (Z step, stack depth, signal-to-noise, sampling) decide what can be recovered
 - [ ] Guided challenges
 - [ ] End-to-end browser tests
 
@@ -99,7 +100,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 
 ### Dyes, spectra, laser lines & filter cubes *(implemented)*
 
-- **Dyes:** DAPI (358/461 nm), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
+- **Dyes:** DAPI (358/461 nm), Hoechst 33342 (350/461 nm; ε ≈ 45,000 M⁻¹cm⁻¹, QY ≈ 0.4 when bound to DNA), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
 - **Spectra:** smooth approximations, namely a two-sided Gaussian plus a red vibronic shoulder for emission. They are tuned to the values that matter for the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm, EGFP ~0.1 at 405 nm, mCherry ~0.09 at 488 nm) and the emission tails.
 - **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off with its own power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
 - **Image formation per dye:** each dye is imaged with its own emission-wavelength PSF. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
@@ -129,10 +130,21 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Practice mode:** photobleaching starts switched off, so beginners can learn exposure and power first. Bleaching done so far stays when it is switched off; reloading the page gives a fresh sample.
 - **Approximation:** the image is dimmed by the surviving fraction after optical blurring. The same is done for the uneven illumination. Both vary over tens of µm, much more slowly than the blur, so the error is negligible. Not modelled: blinking, recovery, DAPI photoconversion.
 
+### Phototoxicity *(implemented)*
+
+- **Only living cells** (the live-cell specimen) are harmed; fixed cells and beads are not. Always on (independent of the photobleaching switch); the sample's clock keeps running with the shutter closed.
+- **Light dose** in J/cm² (irradiance × time), combined over laser lines as a 488 nm equivalent with per-joule weights from U2OS survival after equal doses (Wäldchen et al. 2015, *Sci. Rep.* 5:15348): 405 nm ×40, 488 nm ×1, 561 nm ×1/30, 640 nm ×1/100. DNA-bound Hoechst 33342 photosensitizes: 405 nm ×1.5 more (×60) in Hoechst-stained cells. Only lines that pass the cube's excitation filter count.
+- **Where:** the dose follows the same round Gaussian beam as bleaching, so cells next to the field are dosed too. Each cell's dose is read at its center.
+- **Thresholds** (488 nm equivalent): mitochondria fragment above 60 J/cm² (early stress, cf. PhotoFiTT: effects at ~60 J/cm² at 475 nm), the membrane blebs above 600 J/cm². Each sign develops over ~60 s after its threshold dose is reached, also in the dark, and does not recover.
+- **What this means:** at the default 0.02 mW, 488 nm live view at 100x (~1.8 W/cm²) reaches the first threshold after ~30 s; at 40x after ~3.5 min. Hoechst imaging at 405 nm doses ~60× faster: about 1 s of live view at 100x.
+- **Visible signs:** fragmented mitochondria (fission: each tubule falls apart into short rods of 0.5–1.5 µm and swollen puncta with gaps between them; fragments drift 0.1–0.4 µm, turn slightly and vary in brightness, while each cell's total mCherry is conserved) and blebs (4–8 lobed, EGFP-filled bulges reaching 2–4 µm beyond the cell outline; flat domes about as thick as the thin cell edge, adding cytosol only where the cell is not already, so they continue the edge without a seam or a bright spot). They grow in quarter steps, with at most one image update every 3 s; each update renders only the change (a small point cloud with signed amounts) and adds it to the cached specimen spectra (the image is linear in the specimen), so cell bodies and optics are not recomputed.
+- **Feedback:** Details shows the dose rate and dose of the most exposed cell in view and how many cells are stressed. With didactic hints on, a warning below the image predicts when the cells in view will reach a damaging dose (shown within 2 minutes of it), and a note explains the damage once it appears. With hints off, students must recognize damaged cells in the image.
+- **Photobleaching switch:** turns on when live cells are chosen (a real live experiment always bleaches) and off for fixed samples; students can still change it.
+- **Not modelled:** repair at low dose rates (slow imaging is safer in reality than here), cell-to-cell variation in sensitivity.
+
 ### Planned models
 
-- **Phototoxicity:** stress phenotypes (cell rounding, blebbing) in a live-cell specimen.
-- **$Z$-stacks** with Nyquist guidance, plus a deconvolution comparison.
+- **$Z$-stacks** with Nyquist guidance, maximum intensity projection and an XZ side view; later, deconvolution as a post-processing step on recorded stacks.
 - **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
 
 ### Specimens & labels
@@ -141,7 +153,8 @@ Specimens are procedural 3D volumes, reproducible from a seed:
 
 - **Available:** adherent cultured cells (U2OS-like, ~50 % confluent) with DAPI-stained nuclei, EGFP-labeled vesicles and cytosolic mCherry; a slide of sub-resolution multi-color beads (each bead carries all three dyes).
 - **Cell-to-cell variation (biology-grounded):** spread area varies log-normally (median ~1,250 µm²) with irregular outlines and lamellipodia; cells are in G1/S/G2 (DAPI signal from 2N to 4N, larger nuclei in G2) or ~5 % in mitosis (rounded, with a metaphase plate or two anaphase plates). Nuclei have grainy chromatin, 1-4 DAPI-poor nucleoli, a brighter rim and heterochromatin foci. mCherry is mostly cytoplasmic (nuclear level 15-35 % of the cytoplasm, modeled in 3D) and mimics transient transfection: ~30 % of cells do not express it and expression varies ~10-fold between the rest. Stain textures are smoothed random noise, so they have no preferred direction. Vesicles cluster around the nucleus. Simplification: mitotic cells are capped at 6.5 µm height (real: 12-18 µm) to limit the number of simulated depth planes.
-- **Planned:** mitochondria and cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
+- **Live cells:** the same kind of culture (interphase only) with live-cell labels: Hoechst 33342 nuclei (cell-permeant, unlike DAPI), cytosolic EGFP from a stable line (~3 % silenced cells, ~1.5-fold spread) and mitochondria with matrix-targeted mCherry. Mitochondria are smooth random tubules (median ~3 µm, 0.8-12 µm; ~0.15 µm of tubule per µm² of cell, ~200 µm per cell), denser around the nucleus and spread over the cytoplasm height. They are drawn as chains of points 0.1 µm apart, so each tubule is as thin as a point (real: ~0.3 µm, close to the resolution limit).
+- **Planned:** cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
 
 | Planned label | Target | Excitation line |
 |---------------|--------|-----------------|

@@ -191,7 +191,19 @@ MCHERRY = Fluorophore(
     photostability_half_life_s=96.0,  # Shaner et al. 2005, Table 1
 )
 
-FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, EGFP, MCHERRY)}
+# Hoechst 33342: cell-permeant DNA stain for live cells (DAPI needs fixed or
+# permeabilized cells). DNA-bound: absorption peak ~350 nm, emission 461 nm,
+# epsilon ~45,000 /M/cm, quantum yield ~0.4 (approximate literature values;
+# it is excited at 405 nm on the absorption tail, like DAPI). Its UV/violet
+# excitation and DNA binding make it strongly phototoxic in live cells.
+HOECHST = Fluorophore(
+    "Hoechst", 350.0, 461.0, extinction_coefficient_per_m_cm=45_000.0, quantum_yield=0.40,
+    excitation_sigma_blue_nm=25.0, excitation_sigma_red_nm=30.0,
+    emission_sigma_blue_nm=22.0, emission_sigma_red_nm=45.0,
+    photostability_half_life_s=20.0,  # estimate, as for DAPI
+)
+
+FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY)}
 
 
 @dataclass(frozen=True)
@@ -320,6 +332,29 @@ STAGE_LIMIT_UM: float = 200.0
 # and light spills onto the sample around the field. The beam is imaged into
 # the sample through the objective, so its size scales with 1/M like the field.
 BEAM_RADIUS_PER_FIELD_WIDTH: float = 1.4
+
+# Laser power when the app starts: low enough to focus a live sample at 100x for
+# ~30 s before the first phototoxic signs (488 nm), bright enough to see cells.
+DEFAULT_LASER_POWER_MW: float = 0.02
+
+# --- Phototoxicity (phototoxicity.py) ---------------------------------------
+# Light damages living cells mostly through endogenous absorbers (flavins,
+# porphyrins) that make reactive oxygen species; blue and violet light are far
+# more harmful per joule than red. Weights: damage per J/cm^2 relative to
+# 488 nm, from U2OS survival after equal doses (Waeldchen et al. 2015, Sci Rep
+# 5:15348): 405 nm kills at ~1.2 kJ/cm^2, 488 nm at ~48 kJ/cm^2 (x40), 561 nm
+# needs ~30x and 640 nm ~100x the 488 nm dose for similar harm.
+PHOTOTOXIC_WEIGHT_PER_LINE: dict[float, float] = {405.0: 40.0, 488.0: 1.0, 561.0: 1.0 / 30.0, 640.0: 1.0 / 100.0}
+# DNA-bound Hoechst 33342 absorbs 405 nm light and makes it more damaging
+# (photosensitization): x1.5 for 405 nm when the cells are Hoechst-stained.
+HOECHST_405_SENSITIZATION: float = 1.5
+# Doses (J/cm^2, 488 nm equivalent) at which visible stress begins. Early
+# signs appear far below lethal doses (PhotoFiTT: effects at ~60 J/cm^2, 475 nm).
+MITO_FRAGMENTATION_DOSE_J_PER_CM2: float = 60.0  # tubular mitochondria break into fragments
+BLEBBING_DOSE_J_PER_CM2: float = 600.0  # plasma membrane blebs
+# Damage is not instant: once a threshold dose is reached, the change develops
+# over about a minute, also after the light is switched off.
+PHOTOTOXIC_ONSET_S: float = 60.0
 
 # Roughly logarithmic steps: light levels span several orders of magnitude.
 LASER_POWER_STEPS_MW: tuple[float, ...] = (

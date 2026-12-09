@@ -8,7 +8,7 @@ import pytest
 from microscope_sim.display import auto_contrast_limits, to_display_rgb
 from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope
 
-CELLS, BEADS = list(SPECIMEN_FACTORIES)
+CELLS, LIVE_CELLS, BEADS = list(SPECIMEN_FACTORIES)
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +113,7 @@ def test_preview_then_background_build_gives_the_exact_image():
     from dataclasses import replace
     microscope = VirtualMicroscope(seed=0)
     settings = AcquisitionSettings(
-        "Cultured cells (DAPI, EGFP, mCherry)", "40x / 0.75 Dry", 1.5, laser_power_mw=0.1, exposure_ms=100.0,
+        "Fixed cells (DAPI, EGFP, mCherry)", "40x / 0.75 Dry", 1.5, laser_power_mw=0.1, exposure_ms=100.0,
     )
     microscope.acquire(settings)
     oil = replace(settings, objective_name="63x / 1.40 Oil", immersion_name="Immersion oil")
@@ -136,7 +136,7 @@ def test_multichannel_optics_are_ready_channel_by_channel_and_finish_in_the_back
     from dataclasses import replace
     from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisitions
     microscope = VirtualMicroscope(seed=0)
-    base = AcquisitionSettings("Cultured cells (DAPI, EGFP, mCherry)", "63x / 1.40 Oil", 1.5, 0.1, 100.0)
+    base = AcquisitionSettings("Fixed cells (DAPI, EGFP, mCherry)", "63x / 1.40 Oil", 1.5, 0.1, 100.0)
     frames = list(channel_acquisitions(
         base, [ChannelSetting(n, 1.0, 100.0) for n in ("DAPI", "GFP", "mCherry")], SEQUENTIAL,
     ).values())

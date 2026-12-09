@@ -56,7 +56,8 @@ def _():
         illumination_time_s,
     )
     from microscope_sim.didactic_help import (
-        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
+        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+        SHUTTER_CLOSED_NOTE, WAIT_MESSAGES,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -71,7 +72,7 @@ def _():
 
     return (
         AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, Image,
-        PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
+        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, full_range_limits, histogram_svg, html, illumination_schedule, illumination_time_s, io,
@@ -86,7 +87,7 @@ def _(VirtualMicroscope, in_browser, mo):
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0 if in_browser else 800.0)
     # Bumped when exact optics finish in the background: the image is then recomputed.
     get_optics_version, set_optics_version = mo.state(0)
-    # Bumped when live illumination has visibly bleached the sample: the image is then re-recorded.
+    # Bumped when live light has visibly changed the sample (bleaching, phototoxic damage): the image is re-recorded.
     get_bleach_version, set_bleach_version = mo.state(0)
     # Wall-clock bookkeeping of the live light dose (not a UI value): time of the
     # last dose update, and the remaining fluorescence shown in the last image.
@@ -97,9 +98,13 @@ def _(VirtualMicroscope, in_browser, mo):
     # so those two actions can measure their auto-contrast levels.
     get_manual_levels, set_manual_levels = mo.state((90, 400))
     shown_frames = {"adu": {}}
+    # Photobleaching switch position set by choosing a specimen: on for live cells
+    # (a real live experiment always bleaches), off (practice mode) otherwise.
+    # The student can flip it afterwards; it is reset only by a specimen change.
+    get_bleaching_default, set_bleaching_default = mo.state(False)
     return (
-        get_bleach_version, get_manual_levels, get_optics_version, live_clock, microscope, set_bleach_version,
-        set_manual_levels, set_optics_version, shown_frames,
+        get_bleach_version, get_bleaching_default, get_manual_levels, get_optics_version, live_clock, microscope,
+        set_bleach_version, set_bleaching_default, set_manual_levels, set_optics_version, shown_frames,
     )
 
 
@@ -112,6 +117,17 @@ def _(anywidget, traitlets):
         newest stage position is sent to Python whenever the previous frame
         has arrived. Only one request is ever in flight, so the image keeps
         refreshing during a long drag without a backlog of stale positions.
+
+        Every frame arrives with the stage position and scale it was recorded
+        at (`frame`), and is drawn where that position lies relative to the
+        pointer. Frames recorded for an older position (e.g. the exact optics
+        finishing, or a live-bleaching refresh while the stage request is
+        still queued) therefore never make the picture jump back.
+
+        `dragging` tells Python that the mouse button is still down: it then
+        records quick preview frames (about 3x faster), and the exact frame
+        once the stage is released. Position and drag state travel together,
+        so a release costs exactly one exact frame.
         """
 
         _esm = r"""
@@ -149,35 +165,43 @@ def _(anywidget, traitlets):
           model.on("change:um_per_display_px", drawBar);
           drawBar();
 
-          let shown = model.get("stage_um");  // stage position of the picture on screen
+          let frame = model.get("frame");      // picture on screen: {src, stage_um, um_per_px}
           let target = null;                  // stage position under the pointer while dragging
           let dragFrom = null;                // [pointer x, pointer y, stage x, stage y] at drag start
           let waiting = false, waitTimer = null;
           const umPerPx = () => model.get("um_per_display_px");
           const differs = (a, b) => Math.abs(a[0] - b[0]) >= umPerPx() || Math.abs(a[1] - b[1]) >= umPerPx();
           const place = () => {  // slide the picture so its content sits under the pointer
-            const t = target || shown;
-            img.style.transform = `translate(${(shown[0] - t[0]) / umPerPx()}px,${(shown[1] - t[1]) / umPerPx()}px)`;
+            const shown = frame.stage_um, t = target || shown, scale = frame.um_per_px || umPerPx();
+            img.style.transform = `translate(${(shown[0] - t[0]) / scale}px,${(shown[1] - t[1]) / scale}px)`;
           };
-          const request = () => {  // ask Python for the newest position, one request at a time
-            if (waiting || !target || !differs(target, model.get("stage_um"))) return;
+          const request = () => {  // send the newest position and drag state, one request at a time
+            if (waiting) return;
+            const move = target && differs(target, model.get("stage_um"));
+            const dragging = dragFrom !== null;
+            const dragEnded = !dragging && model.get("dragging");  // Python still records previews
+            if (!move && !dragEnded) return;
             waiting = true;
             note.style.display = "block";
             clearTimeout(waitTimer);
             waitTimer = setTimeout(() => { waiting = false; request(); }, 15000);  // never get stuck
-            model.set("stage_um", target);
+            if (move) model.set("stage_um", target);
+            model.set("dragging", dragging);
             model.save_changes();
           };
-          model.on("change:image_src", () => {
-            img.src = model.get("image_src");
-            shown = model.get("stage_um");
-            waiting = false;
-            clearTimeout(waitTimer);
-            if (!dragFrom && !differs(target || shown, shown)) target = null;
+          model.on("change:frame", () => {
+            frame = model.get("frame");
+            img.src = frame.src;
+            if (waiting && !differs(frame.stage_um, model.get("stage_um"))) {  // the requested frame is here
+              waiting = false;
+              clearTimeout(waitTimer);
+            }
+            if (!dragFrom && target && !differs(target, frame.stage_um)) target = null;
             place();
-            if (target) request(); else note.style.display = "none";
+            request();  // the newest position, or the end of the drag, if not sent yet
+            note.style.display = waiting || target ? "block" : "none";
           });
-          img.src = model.get("image_src");
+          img.src = frame.src;
 
           box.addEventListener("pointerdown", (e) => {
             const [x, y] = target || model.get("stage_um");
@@ -204,20 +228,20 @@ def _(anywidget, traitlets):
             box.style.cursor = "grab";
             if (!target || !differs(target, model.get("stage_um"))) {  // a click, or no real movement
               if (!waiting) { target = null; place(); }
-              return;
             }
-            request();
+            request();  // the end of the drag: Python records the exact frame
           };
           box.addEventListener("pointerup", release);
           box.addEventListener("pointercancel", release);
         }
         export default { render };
         """
-        image_src = traitlets.Unicode("").tag(sync=True)
+        frame = traitlets.Dict({"src": "", "stage_um": [0.0, 0.0], "um_per_px": 0.1}).tag(sync=True)
         display_px = traitlets.Int(512).tag(sync=True)
         um_per_display_px = traitlets.Float(0.1).tag(sync=True)
         stage_limit_um = traitlets.Float(200.0).tag(sync=True)
         stage_um = traitlets.List([0.0, 0.0]).tag(sync=True)
+        dragging = traitlets.Bool(False).tag(sync=True)
         scale_bar_um = traitlets.Float(0.0).tag(sync=True)  # 0 = hidden
         scale_bar_label = traitlets.Unicode("").tag(sync=True)
 
@@ -368,8 +392,8 @@ def _(anywidget, mo, traitlets):
 
 @app.cell
 def _(
-    EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mo, presets,
-    set_manual_levels, shown_frames,
+    EXCITATION_MODES, FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope, mo, presets,
+    set_bleaching_default, set_manual_levels, shown_frames,
 ):
     # Every student control lives in this dictionary; its key must have an entry
     # in HELP. mo.ui.dictionary (not a plain dict) is required: marimo only
@@ -389,6 +413,7 @@ def _(
         "specimen": mo.ui.dropdown(
             options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
             label=HELP["specimen"].label,
+            on_change=lambda name: set_bleaching_default(bool(microscope.specimen(name).living_cells)),
         ),
         "objective": mo.ui.dropdown(
             options=list(presets.OBJECTIVES), value="40x / 0.75 Dry", label=HELP["objective"].label,
@@ -412,7 +437,7 @@ def _(
                     label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
                 ),
                 "laser_power_mw": mo.ui.slider(
-                    steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                    steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
                     label=HELP["channel_laser_power_mw"].label,
                 ),
                 "exposure_ms": mo.ui.slider(
@@ -432,7 +457,7 @@ def _(
         # Single-channel mode: every laser line has its own power slider.
         "laser_power_mw": mo.ui.dictionary({
             f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(presets.LASER_POWER_STEPS_MW), value=0.1, show_value=True, full_width=True,
+                steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
                 label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
             )
             for nm in presets.LASER_LINES_NM
@@ -444,8 +469,6 @@ def _(
         "shutter": mo.ui.radio(
             options=["Open (live)", "Closed"], value="Open (live)", inline=True, label=HELP["shutter"].label,
         ),
-        # Off by default: a practice mode to learn exposure and power without losing the sample.
-        "photobleaching": mo.ui.switch(value=False, label=HELP["photobleaching"].label),
         "binning": mo.ui.dropdown(
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
@@ -483,6 +506,15 @@ def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, snap_rang
 
 
 @app.cell
+def _(HELP, get_bleaching_default, mo):
+    # Its own cell, rebuilt only when a specimen change sets the default: off for
+    # fixed samples (a practice mode to learn exposure and power without losing
+    # the sample), on for live cells (realistic: every live experiment bleaches).
+    photobleaching = mo.ui.switch(value=get_bleaching_default(), label=HELP["photobleaching"].label)
+    return (photobleaching,)
+
+
+@app.cell
 def _(HELP, levels_from_image, mo, set_manual_levels):
     # Its own cell: marimo never re-runs the cell whose callback set the state,
     # so the button must not live in the cell that rebuilds the slider.
@@ -494,7 +526,7 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 
 
 @app.cell
-def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus_drive, stage_view):
+def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus_drive, photobleaching, stage_view):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
     multi_channel = controls["acquisition_mode"].value == "Multi-channel"
@@ -525,7 +557,7 @@ def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus
         acquisitions = {"Camera": settings}
         light_schedule = [(settings, 1.0)]  # live single channel: the lasers stay on
     shutter_open = controls["shutter"].value == "Open (live)"
-    bleaching_on = controls["photobleaching"].value
+    bleaching_on = photobleaching.value
     return (
         acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, multi_channel, settings,
         shutter_open,
@@ -535,7 +567,7 @@ def _(AcquisitionSettings, ChannelSetting, channel_acquisitions, controls, focus
 @app.cell
 def _(
     WAIT_MESSAGES, acquisitions, get_bleach_version, get_optics_version, live_clock, microscope, mo, settings,
-    shutter_open,
+    shutter_open, stage_view,
 ):
     get_optics_version()  # re-run when the exact optics of a preview are done
     get_bleach_version()  # re-run when live light has visibly bleached the sample
@@ -547,15 +579,20 @@ def _(
         for name, s in acquisitions.items() if not microscope.optics_ready(s)
     }
 
+    # While the stage is dragged, quick preview frames keep the image moving
+    # (~3x faster); the exact frame follows when the mouse is released.
+    stage_dragging = bool(stage_view.widget.dragging)
+
     def _record():
         if not shutter_open:  # no light on the sample: the camera records only its dark noise
             return {name: microscope.dark_frame(s) for name, s in acquisitions.items()}
-        return {name: microscope.acquire(s, preview=name in preview_reasons) for name, s in acquisitions.items()}
+        return {name: microscope.acquire(s, preview=stage_dragging or name in preview_reasons)
+                for name, s in acquisitions.items()}
 
     # Rendering the specimen at a new stage position takes a moment: explain it.
     _reason = next(filter(None, (microscope.pending_preparation(s) for name, s in acquisitions.items()
                                  if name not in preview_reasons)), None)
-    if _reason is None:
+    if _reason is None or stage_dragging:
         frames_adu = _record()
     else:
         _title, _explanation = WAIT_MESSAGES[_reason]
@@ -563,7 +600,7 @@ def _(
         with mo.status.spinner(title=_title.format(**_names), subtitle=_explanation.format(**_names)):
             frames_adu = _record()
     live_clock["shown"] = {name: microscope.fluorescence_remaining(s) for name, s in acquisitions.items()}
-    return frames_adu, preview_reasons
+    return frames_adu, preview_reasons, stage_dragging
 
 
 @app.cell
@@ -584,7 +621,9 @@ def _(
         return auto_contrast_limits(adu)
 
     def _png_src(rgb, size_px=None):
-        image = Image.fromarray(rgb)
+        # Grey pictures (no colored Hi/Lo pixels) are sent as 1-channel PNGs: 3x less to encode.
+        gray = np.array_equal(rgb[..., 0], rgb[..., 1]) and np.array_equal(rgb[..., 0], rgb[..., 2])
+        image = Image.fromarray(rgb[..., 0] if gray else rgb)
         if size_px:
             image = image.resize((size_px, size_px), Image.Resampling.BOX)
         buffer = io.BytesIO()
@@ -621,12 +660,16 @@ def _(
         )
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
-    stage_view.widget.um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
+    _um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
+    stage_view.widget.um_per_display_px = _um_per_display_px
     # Scale bar from the field of view (binning changes pixel size, not the field).
     _bar_um = scale_bar_length_um(field_of_view_um(presets.IMAGE_SIZE_PX, camera.pixel_size_um, _magnification))
     stage_view.widget.scale_bar_um = _bar_um
     stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
-    stage_view.widget.image_src = _png_src(_rgb)
+    # The frame carries the stage position it was recorded at (see StageView).
+    stage_view.widget.frame = {
+        "src": _png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
+    }
     # The focus knobs stop where this objective touches the coverslip; `ack` tells
     # them the frame is done, so they may send the next focus position.
     focus_drive.widget.limit_um = contact_focus_position_um(presets.OBJECTIVES[settings.objective_name])
@@ -674,7 +717,7 @@ def _(
 @app.cell
 def _(
     acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
-    frames_adu, illumination_time_s, is_saturated, microscope, mo, multi_channel, np,
+    frames_adu, illumination_time_s, is_saturated, light_schedule, microscope, mo, multi_channel, np,
     pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
 ):
     _camera = microscope.camera
@@ -731,11 +774,21 @@ def _(
     for _s in acquisitions.values():
         _remaining.update(microscope.fluorescence_remaining(_s))
     _remaining_text = " · ".join(f"{dye} {100 * r:.0f} %" for dye, r in _remaining.items()) or "-"
+    # Live cells: light dose and damage of the cells in view (phototoxicity.py).
+    phototox_status = microscope.phototoxicity_status(light_schedule) if light_schedule else None
+    _phototox_rows = "" if phototox_status is None else (
+        f"| Light dose rate, most exposed cell in view | {phototox_status.dose_rate_j_per_cm2_s:.3g} J/cm²/s "
+        f"(488 nm equivalent; live view) |\n"
+        f"| Light dose received, most exposed cell in view | {phototox_status.max_dose_j_per_cm2:,.1f} J/cm² "
+        f"(mitochondria fragment above 60, blebbing above 600) |\n"
+        f"| Stressed cells in view | {phototox_status.fragmenting_cells} fragmenting · "
+        f"{phototox_status.blebbing_cells} blebbing (of {phototox_status.cells_in_view}) |\n"
+    )
     readout = mo.md(
         _per_frame
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
 | Fluorescence remaining in view | {_remaining_text} |
-| Camera offset (no light) | {_camera.offset_adu} ADU |
+{_phototox_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
 | Irradiance per laser line | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
@@ -745,11 +798,14 @@ def _(
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """
     )
-    return (readout,)
+    return phototox_status, readout
 
 
 @app.cell
-def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo, presets):
+def _(
+    HELP, controls, focus_drive, html, manual_display_from_image, manual_display_range, manual_range_label, mo,
+    photobleaching, presets,
+):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
     help_css = """<style>
@@ -802,7 +858,8 @@ def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_displ
         _items += [with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on)
                    for label in controls["laser_power_mw"] if label in _on]
         _items += [_item("exposure_ms")]
-    _items += [_item(key) for key in ("shutter", "photobleaching", "binning", "display_range")]
+    _items += [_item("shutter"), with_help("photobleaching", photobleaching, hints_on)]
+    _items += [_item(key) for key in ("binning", "display_range")]
     if controls["display_range"].value == manual_range_label:
         _items += [with_help("manual_display_range", manual_display_range, hints_on),
                    with_help("manual_display_from_image", manual_display_from_image, hints_on)]
@@ -813,12 +870,13 @@ def _(HELP, controls, focus_drive, html, manual_display_from_image, manual_displ
 
 @app.cell
 def _(
-    FOCUS_WARNINGS, IMMERSION_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip,
-    frames_adu, help_css, hints_on, histogram_view, live_details, live_notes, microscope, mo, multi_channel, preview_reasons,
-    presets, readout, settings, shutter_open, with_help,
+    FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+    SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css, hints_on, histogram_view, live_details,
+    live_notes, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
+    shutter_open, with_help,
 ):
-    # Everything that changes with each frame, shown in place (LiveHtml).
-    _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
+    # Everything that changes with each frame, shown in place (LiveHtml), below
+    # the image: nothing above the image may change height, or it would move.
     # Warnings follow the didactic-hints switch: with hints off, students must
     # recognize a missing immersion medium from the image alone.
     _status = microscope.immersion_status(settings)
@@ -837,6 +895,18 @@ def _(
         )), kind="danger").text + _warning
     if multi_channel and not frames_adu:
         _warning += mo.callout(mo.md("Switch on at least one channel."), kind="info").text
+    # Live cells (hints only: with hints off, students must spot damaged cells in the image).
+    _tox = phototox_status if hints_on else None
+    if _tox is not None and _tox.fragmenting_cells:
+        _blebbing = PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=_tox.blebbing_cells) if _tox.blebbing_cells else ""
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["damaged"].format(
+            fragmenting=_tox.fragmenting_cells, cells=_tox.cells_in_view, blebbing=_blebbing,
+            dose=_tox.max_dose_j_per_cm2,
+        )), kind="danger").text
+    elif (_tox is not None and shutter_open and _tox.seconds_to_damage is not None
+          and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage)),
+                               kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif preview_reasons:  # always shown: it explains why the image looks simplified
@@ -845,7 +915,7 @@ def _(
         _warning += mo.callout(mo.md(PREVIEW_NOTE.format(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
-    live_notes.widget.html = help_css + _warning + _drag_hint.text
+    live_notes.widget.html = help_css + _warning
     _details = (
         '<details data-key="details" style="margin-top:10px"><summary style="cursor:pointer;'
         'font:600 13px sans-serif;color:#374151">Details (all numbers)</summary>' + readout.text + "</details>"
@@ -857,14 +927,20 @@ def _(
 
 
 @app.cell
-def _(help_css, live_details, live_notes, mo, panel, stage_view):
+def _(help_css, hints_on, live_details, live_notes, mo, panel, stage_view, with_help):
     # The page layout: built once (and when the control panel changes), never per frame.
+    # Image column: a fixed one-line hint, the image, then everything that changes
+    # (notes, histogram, numbers), so the image itself never moves. In narrow
+    # windows, where the columns stack, the image comes first.
+    _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
     mo.Html(
         help_css
+        + "<style>@media (max-width: 880px) { .ms-image-column { order: -1; } }</style>"
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
         + '<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">'
         + f'<div style="flex:0 0 320px;max-width:320px">{panel.text}</div>'
-        + f'<div style="flex:0 0 auto;max-width:512px">{live_notes.text}{stage_view.text}{live_details.text}</div>'
+        + '<div class="ms-image-column" style="flex:0 0 auto;max-width:512px">'
+        + f"{_drag_hint.text}{stage_view.text}{live_notes.text}{live_details.text}</div>"
         + "</div>"
     )
     return
@@ -879,36 +955,46 @@ def _(idle_timer, mo):
 @app.cell
 def _(
     acquisitions, bleaching_on, display_limits, idle_timer, light_schedule, live_clock, microscope,
-    preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, time,
+    preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, stage_dragging, time,
 ):
     _SLICE_MS = 400.0  # per 0.5 s timer tick: a click waits at most ~0.4 s
     # Runs after each new frame is sent to the screen (display_limits comes
     # from that cell) and on every timer tick (twice a second). Each run is a
     # short slice of background work (most of the half second between ticks),
     # so the student's own changes get through between ticks:
-    # - live light dose: with the shutter open and photobleaching on, the
-    #   sample is bleached for the real time that passed; once the change is
-    #   visible (0.5 %), the image is re-recorded;
+    # - live light dose: with the shutter open, the real time that passed
+    #   doses living cells (phototoxicity, always on) and, with photobleaching
+    #   on, bleaches the sample; once bleaching is visible (0.5 %), the image is
+    #   re-recorded. The sample's clock also runs with the shutter closed, so
+    #   light damage keeps developing in the dark; when its signs advance, the
+    #   image is re-recorded;
     # - while a preview is shown: compute the exact optics; as soon as one
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
     #   the remaining optics and precompute nearby focus positions for every channel.
+    # While the stage is being dragged, only the light dose is kept: optics
+    # for positions the stage is just passing through would be wasted work
+    # that delays the next frame.
     idle_timer.value, display_limits  # dependencies only
     _now_s = time.monotonic()
-    if shutter_open and bleaching_on and light_schedule:
-        if live_clock["t"] is not None:
-            microscope.illuminate(light_schedule, _now_s - live_clock["t"])
-            _visible = any(
-                abs(remaining - live_clock["shown"].get(name, {}).get(dye, 1.0)) > 0.005
-                for name, s in acquisitions.items()
-                for dye, remaining in microscope.fluorescence_remaining(s).items()
-            )
-            if _visible:
-                set_bleach_version(lambda v: v + 1)
-        live_clock["t"] = _now_s
+    _elapsed_s = 0.0 if live_clock["t"] is None else _now_s - live_clock["t"]
+    live_clock["t"] = _now_s
+    if shutter_open and light_schedule:
+        microscope.illuminate(light_schedule, _elapsed_s, bleach=bleaching_on)
+        _visible = bleaching_on and any(
+            abs(remaining - live_clock["shown"].get(name, {}).get(dye, 1.0)) > 0.005
+            for name, s in acquisitions.items()
+            for dye, remaining in microscope.fluorescence_remaining(s).items()
+        )
+        if _visible:
+            set_bleach_version(lambda v: v + 1)
     else:
-        live_clock["t"] = None
-    if preview_reasons:
+        microscope.let_time_pass(_elapsed_s)
+    if microscope.update_stress(settings.specimen_name):
+        set_bleach_version(lambda v: v + 1)
+    if stage_dragging:
+        pass
+    elif preview_reasons:
         _waiting = [acquisitions[name] for name in preview_reasons]
         microscope.build_optics(_waiting, time_budget_ms=_SLICE_MS)
         if any(microscope.frame_ready(_s) for _s in _waiting):

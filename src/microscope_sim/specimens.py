@@ -76,6 +76,50 @@ class Ellipsoid:
         return cx + cos_t * x_local_um - sin_t * y_local_um, cy + sin_t * x_local_um + cos_t * y_local_um
 
 
+@dataclass(frozen=True, eq=False)
+class PointCloud:
+    """Many sub-resolution point sources of one dye, stored as arrays.
+
+    Same optics as Beads (each point is a point source), but kept as NumPy
+    arrays so that tens of thousands of points (e.g. a mitochondrial network
+    drawn as dense chains of points) are moved and drawn in a few array
+    operations. Compared by identity (arrays have no single truth value).
+    """
+
+    positions_um: np.ndarray  # (n, 3): x, y, z of each point
+    fluorophores: np.ndarray  # (n,): molecules at each point
+    label: str
+
+    def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "PointCloud":
+        """Moved by (dx, dy); optionally only the points within keep_within_um of the origin (X and Y)."""
+        moved_um = self.positions_um + (dx_um, dy_um, 0.0)
+        if keep_within_um is not None:
+            near = np.all(np.abs(moved_um[:, :2]) <= keep_within_um, axis=1)
+            return PointCloud(moved_um[near], self.fluorophores[near], self.label)
+        return PointCloud(moved_um, self.fluorophores, self.label)
+
+    @property
+    def z_extent_um(self) -> tuple[float, float]:
+        z_um = self.positions_um[:, 2]
+        return (float(z_um.min()), float(z_um.max())) if z_um.size else (0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class LivingCell:
+    """One living cell that can react to light (phototoxicity.py).
+
+    `body`: its outline and cytosol; `mito_points`: (start, stop) of its
+    mitochondria in the specimen's first point cloud.
+    """
+
+    body: Blob
+    mito_points: tuple[int, int] = (0, 0)
+
+    @property
+    def center_um(self) -> tuple[float, float]:
+        return self.body.center_um
+
+
 @dataclass(frozen=True)
 class Specimen:
     """A fluorescent specimen built from beads, ellipsoids and irregular blobs (blobs.py)."""
@@ -84,10 +128,13 @@ class Specimen:
     beads: tuple[Bead, ...] = ()
     ellipsoids: tuple[Ellipsoid, ...] = ()
     blobs: tuple[Blob, ...] = ()
+    clouds: tuple[PointCloud, ...] = ()
+    # Living cells react to light (phototoxicity.py); empty for fixed samples and beads.
+    living_cells: tuple[LivingCell, ...] = ()
 
     @cached_property
     def _hash(self) -> int:
-        return hash((self.name, self.beads, self.ellipsoids, self.blobs))
+        return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -96,7 +143,7 @@ class Specimen:
     @property
     def labels(self) -> tuple[str, ...]:
         """Dyes present in the specimen, in a fixed order."""
-        objects = (*self.beads, *self.ellipsoids, *self.blobs)
+        objects = (*self.beads, *self.ellipsoids, *self.blobs, *self.clouds)
         return tuple(sorted({o.label for o in objects}))
 
     def only(self, label: str) -> "Specimen":
@@ -106,6 +153,7 @@ class Specimen:
             tuple(b for b in self.beads if b.label == label),
             tuple(e for e in self.ellipsoids if e.label == label),
             tuple(b for b in self.blobs if b.label == label),
+            tuple(c for c in self.clouds if c.label == label),
         )
 
     @property
@@ -113,21 +161,38 @@ class Specimen:
         """Lowest and highest Z reached by any part of the specimen."""
         lows = [b.position_um[2] for b in self.beads]
         highs = list(lows)
-        for e in (*self.ellipsoids, *self.blobs):
+        for e in (*self.ellipsoids, *self.blobs, *(c for c in self.clouds if len(c.fluorophores))):
             low_um, high_um = e.z_extent_um
             lows.append(low_um)
             highs.append(high_um)
         return min(lows), max(highs)
 
-    def translated(self, dx_um: float, dy_um: float) -> "Specimen":
-        """The same specimen moved by (dx, dy) in the sample plane (a stage movement)."""
+    @cached_property
+    def _bead_xy_um(self) -> np.ndarray:
+        """(n_beads, 2) array of bead X, Y positions, for fast selection."""
+        return np.array([b.position_um[:2] for b in self.beads], dtype=float).reshape(-1, 2)
+
+    def translated(self, dx_um: float, dy_um: float, keep_beads_within_um: float | None = None) -> "Specimen":
+        """The same specimen moved by (dx, dy) in the sample plane (a stage movement).
+
+        With `keep_beads_within_um`, only beads that land within that distance
+        of the origin (in X and Y) are kept: a field of view needs only its own
+        beads, and moving thousands of others costs time.
+        """
         def shift(p):
             return (p[0] + dx_um, p[1] + dy_um, p[2])
+        beads = self.beads
+        if keep_beads_within_um is not None and beads:
+            moved_um = self._bead_xy_um + (dx_um, dy_um)
+            near = np.flatnonzero(np.all(np.abs(moved_um) <= keep_beads_within_um, axis=1))
+            beads = tuple(beads[i] for i in near)
         return Specimen(
             self.name,
-            tuple(replace(b, position_um=shift(b.position_um)) for b in self.beads),
+            tuple(replace(b, position_um=shift(b.position_um)) for b in beads),
             tuple(replace(e, center_um=shift(e.center_um)) for e in self.ellipsoids),
             tuple(b.translated(dx_um, dy_um) for b in self.blobs),
+            tuple(c.translated(dx_um, dy_um, keep_beads_within_um) for c in self.clouds),
+            tuple(replace(c, body=c.body.translated(dx_um, dy_um)) for c in self.living_cells),
         )
 
 
@@ -199,6 +264,8 @@ def rasterize(
     if include_beads:
         for bead in specimen.beads:
             _deposit_bead(volume, bead, grid)
+    for cloud in specimen.clouds:  # always drawn on the grid: far too many points for exact placement
+        _deposit_points(volume, cloud.positions_um, cloud.fluorophores, grid)
     return volume.astype(np.float32)
 
 
@@ -223,6 +290,30 @@ def _deposit_bead(volume: np.ndarray, bead: Bead, grid: _Grid) -> None:
             for dz, wz in enumerate(z_weights):
                 if 0 <= first + dz < grid.n_z:
                     volume[first + dz, y0 + dy, x0 + dx] += bead.fluorophores * wy * wx * wz
+
+
+def _deposit_points(volume: np.ndarray, positions_um: np.ndarray, amounts: np.ndarray, grid: _Grid) -> None:
+    """Many points at once: nearest pixel in XY, shared linearly between the two nearest Z planes.
+
+    Coarser than _deposit_bead (bilinear XY, cubic Z), and 8x less work: a
+    point moves by at most half a grid pixel, far below the optical blur, so
+    lines made of points (mitochondria) look the same. Total amount and the
+    Z centroid are preserved exactly.
+    """
+    if not len(amounts):
+        return
+    iz, iy, ix = grid.continuous_index(positions_um[:, 0], positions_um[:, 1], positions_um[:, 2])
+    rows, cols = np.rint(iy).astype(np.intp), np.rint(ix).astype(np.intp)
+    k = np.floor(iz).astype(np.intp)
+    t = iz - k
+    inside = (rows >= 0) & (rows < grid.size_px) & (cols >= 0) & (cols < grid.size_px)
+    pixel = rows * grid.size_px + cols
+    indices, weights = [], []
+    for plane, weight in ((k, 1.0 - t), (k + 1, t)):
+        ok = inside & (plane >= 0) & (plane < grid.n_z)
+        indices.append(plane[ok] * grid.size_px * grid.size_px + pixel[ok])
+        weights.append((amounts * weight)[ok])
+    volume.reshape(-1)[:] += np.bincount(np.concatenate(indices), np.concatenate(weights), minlength=volume.size)
 
 
 def _deposit_ellipsoid(volume: np.ndarray, ellipsoid: Ellipsoid, grid: _Grid) -> None:

@@ -14,7 +14,7 @@ from microscope_sim.channels import (
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.presets import DAPI, EGFP, MCHERRY
 
-CELLS = "Cultured cells (DAPI, EGFP, mCherry)"
+CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
 GFP_40X = AcquisitionSettings(CELLS, "40x / 0.75 Dry", 1.5, 1.0, 100.0)
 
 

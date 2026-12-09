@@ -70,7 +70,7 @@ from microscope_sim.aberrations import effective_numerical_aperture
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import PixelIntegrator, ProfileRequest, scaled_profile_steps
 from microscope_sim.sampling import cubic_weights
-from microscope_sim.specimens import Specimen, add_bead_spectra, rasterize
+from microscope_sim.specimens import PointCloud, Specimen, add_bead_spectra, rasterize
 
 _CUBIC_MARGIN = 2  # extra lattice planes on each side for 4-point cubic weights
 # The camera pixel may exceed strict Nyquist (lambda / 4 NA) by this factor
@@ -334,8 +334,11 @@ class WidefieldImager:
         self.stage_xy_um = stage_xy_um
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
 
-        in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1]) if any(stage_xy_um) else specimen
+        # Only beads on the internal grid (plus a margin) can reach the image.
+        self._grid_half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
+        in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=self._grid_half_um + 1.0)
         self._specimen_spectra = self._compute_specimen_spectra(in_view)
+        self._changes: PointCloud | None = None
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
         max_offset = self._plane_lattice[-1] - self._focus_lattice[0]
         if otfs is None:
@@ -345,6 +348,27 @@ class WidefieldImager:
         self.otfs = otfs
         self._otf_ready = otf_ready
         self._image_cache: dict[int, np.ndarray] = {}
+
+    def set_changes(self, changes: PointCloud | None) -> None:
+        """Material added on top of the specimen (specimen coordinates; amounts may be
+        negative to remove material), e.g. stress signs of living cells.
+
+        Replaces the previous changes. The image is linear in the specimen,
+        so only the difference is rendered and added to the specimen spectra;
+        the cached focus images are dropped.
+        """
+        if changes is self._changes:
+            return
+        parts = [c for c in (changes,) if c is not None]
+        if self._changes is not None:
+            old = self._changes
+            parts.append(PointCloud(old.positions_um, -old.fluorophores, old.label))
+        delta = Specimen("changes", clouds=tuple(parts)).translated(
+            -self.stage_xy_um[0], -self.stage_xy_um[1], keep_beads_within_um=self._grid_half_um + 1.0)
+        if any(len(c.fluorophores) for c in delta.clouds):
+            self._specimen_spectra += self._compute_specimen_spectra(delta)
+            self._image_cache.clear()
+        self._changes = changes
 
     @property
     def z_planes_um(self) -> np.ndarray:
