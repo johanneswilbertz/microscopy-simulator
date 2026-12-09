@@ -175,8 +175,9 @@ HELP: dict[str, HelpEntry] = {
         label="Display range",
         physics="Maps the camera's 0-65,535 grey levels to the 256 levels of the screen. "
         "This changes only the display, never the recorded data.",
-        image="'Auto contrast' re-stretches every frame from its darkest to brightest pixels. "
-        "'Manual' keeps the black and white levels you set (one pair per channel).",
+        image="'Manual' (the default) keeps the black and white levels fixed (one pair per channel, "
+        "first set from the image). 'Auto contrast' re-stretches every frame from its darkest to "
+        "brightest pixels.",
         trade_offs="Auto contrast can make a noisy, nearly empty image look bright, hides saturation, "
         "and hides fading (it re-brightens a bleaching sample). Use Manual to compare frames. Judge "
         "exposure from the numbers (max ADU) and the Hi/Lo LUT, not the display.",
