@@ -19,21 +19,27 @@ Physical model (epi-fluorescence widefield, laser/LED with a fixed output power)
 
 3. Emission: k_em = k_exc * quantum_yield.
 4. Collection efficiency: the exact solid-angle fraction of an isotropic
-   emitter inside the objective's cone (half-angle theta, sin theta = NA / n):
+   emitter inside the objective's cone. The emitter sits in the specimen's
+   medium (index n_s), so the cone's half-angle theta is measured there:
 
-       eta = Omega / (4 pi) = (1 - cos theta) / 2 = (1 - sqrt(1 - (NA / n)^2)) / 2
+       sin theta = NA_eff / n_s,   NA_eff = min(NA, n_lens_medium, n_s)
+       eta = Omega / (4 pi) = (1 - cos theta) / 2 = (1 - sqrt(1 - (NA_eff / n_s)^2)) / 2
 
-   The small-angle approximation eta ~ NA^2 / (4 n^2) is within 3 % at NA 0.3
-   but underestimates NA 1.4 / oil by ~30 %, so it is not used. Dipole
-   orientation and interface effects are ignored.
-5. Emission-path transmission T (filters, dichroic, tube lens).
+   No ray can leave the specimen at a higher NA than its own index, and none
+   crosses a lower-index gap under the lens above that gap's index (total
+   internal reflection). Examples in water (n_s = 1.333): 40x / 0.75 dry
+   eta = 0.087; 63x / 1.40 oil eta = 0.5 (the whole half-space). The
+   small-angle approximation eta ~ NA^2 / (4 n^2) fails at high NA and is not
+   used. Dipole orientation and reflections at steep angles are ignored.
+5. Emission-path transmission T = OPTICS_TRANSMISSION x the fraction of the
+   dye's emission inside the cube's emission band (spectra.py).
 
-Photons per fluorophore per exposure:
-       N_fluor = k_exc * QY * eta * T * t_exposure                  ~ M^2 * eta
+Photons per molecule per exposure (photons_per_molecule):
+       N = k_exc * QY * eta * T * t_exposure                        ~ M^2 * eta
 
 Photons per camera pixel from a uniform fluorescent layer (fluorophores/um^2):
        pixel_area_um2 = (camera_pixel_size_um / M)^2                ~ 1 / M^2
-       N_pixel = density * pixel_area_um2 * N_fluor                 ~ eta
+       N_pixel = density * pixel_area_um2 * N                       ~ eta
 The M^2 from concentrated excitation and the 1/M^2 from the smaller
 object-space pixel cancel: at fixed laser power, an extended uniform sample
 is brighter per pixel only through the collection efficiency eta. A point
@@ -45,15 +51,15 @@ constant radiance whose power at the sample changes with the objective.
 
 Because the image already distributes each fluorophore's light over the
 camera pixels (imaging.py: total = 1 per fluorophore), multiplying an image
-by `photons_per_fluorophore` gives the mean photons per pixel.
+by `photons_per_molecule` gives the mean photons per pixel.
 """
 
 import math
 
 from .aberrations import effective_numerical_aperture
 from .presets import (
-    AVOGADRO_PER_MOL, EMISSION_PATH_TRANSMISSION, OPTICS_TRANSMISSION, PLANCK_CONSTANT_J_S,
-    SPEED_OF_LIGHT_M_S, FilterCube, Fluorophore, ImmersionMedium, Objective,
+    AVOGADRO_PER_MOL, OPTICS_TRANSMISSION, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S, WATER,
+    FilterCube, Fluorophore, ImmersionMedium, Objective,
 )
 from .spectra import emission_fraction, relative_excitation, usable_laser_lines_nm
 
@@ -108,27 +114,16 @@ def collection_efficiency(numerical_aperture: float, refractive_index: float) ->
     return 0.5 * (1.0 - math.sqrt(1.0 - (numerical_aperture / refractive_index) ** 2))
 
 
-def photons_per_fluorophore(
-    fluorophore: Fluorophore,
-    objective: Objective,
-    laser_power_mw: float,
-    exposure_ms: float,
-    camera_pixel_size_um: float,
-    image_size_px: int,
-    lens_medium: ImmersionMedium | None = None,
+def collected_fraction(
+    objective: Objective, lens_medium: ImmersionMedium | None, specimen_medium: ImmersionMedium,
 ) -> float:
-    """Mean photons from one fluorophore reaching the camera per exposure.
+    """eta for an emitter in `specimen_medium`, imaged through `lens_medium` (None = the design medium).
 
-    N_fluor = k_exc(P / A_fov) * QY * eta(NA_eff, n) * T * t_exposure   (steps 1-5).
-    `lens_medium` (None = design medium): with a lower-index medium under the
-    lens, rays beyond the critical angle are lost, so eta uses
-    NA_eff = min(NA, n_medium) (aberrations.py) in the specimen's medium n.
+    NA_eff = min(NA, n_lens_medium, n_specimen); the cone is measured in the specimen.
     """
-    area_um2 = fov_area_um2(objective.magnification, camera_pixel_size_um, image_size_px)
-    k_exc = excitation_rate_per_s(irradiance_mw_per_um2(laser_power_mw, area_um2), fluorophore)
-    na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)
-    eta = collection_efficiency(na_eff, objective.immersion.refractive_index)
-    return k_exc * fluorophore.quantum_yield * eta * EMISSION_PATH_TRANSMISSION * exposure_ms * 1.0e-3
+    n_specimen = specimen_medium.refractive_index
+    na_eff = min(effective_numerical_aperture(objective, lens_medium or objective.immersion), n_specimen)
+    return collection_efficiency(na_eff, n_specimen)
 
 
 def line_powers_mw(lasers_on_nm: tuple[float, ...], laser_power_mw: float | tuple[float, ...]) -> dict[float, float]:
@@ -177,37 +172,19 @@ def photons_per_molecule(
     camera_pixel_size_um: float,
     image_size_px: int,
     lens_medium: ImmersionMedium | None = None,
+    specimen_medium: ImmersionMedium = WATER,
 ) -> float:
     """Mean photons from one molecule of this dye reaching the camera through a filter cube.
 
     N = k_exc (excitation_rate_through_cube_per_s) * QY * eta * T_optics * F_em * t.
+    eta: collected_fraction (the specimen's medium limits the usable cone).
     a(lambda) and F_em come from spectra.py. Zero if no laser line passes the
     cube or the dye emits nothing in the emission band.
     """
     k_exc = excitation_rate_through_cube_per_s(
         fluorophore, objective, cube, lasers_on_nm, laser_power_mw, camera_pixel_size_um, image_size_px,
     )
-    na_eff = effective_numerical_aperture(objective, lens_medium or objective.immersion)
-    eta = collection_efficiency(na_eff, objective.immersion.refractive_index)
+    eta = collected_fraction(objective, lens_medium, specimen_medium)
     transmission = OPTICS_TRANSMISSION * emission_fraction(fluorophore, cube)
     return k_exc * fluorophore.quantum_yield * eta * transmission * exposure_ms * 1.0e-3
 
-
-def photons_per_pixel_uniform_layer(
-    fluorophores_per_um2: float,
-    fluorophore: Fluorophore,
-    objective: Objective,
-    laser_power_mw: float,
-    exposure_ms: float,
-    camera_pixel_size_um: float,
-    image_size_px: int,
-) -> float:
-    """Mean photons per camera pixel from a uniform in-focus layer:
-
-    N_pixel = density * (p_camera / M)^2 * N_fluor   (the M^2 factors cancel).
-    """
-    pixel_area_um2 = object_pixel_area_um2(objective.magnification, camera_pixel_size_um)
-    n_fluor = photons_per_fluorophore(
-        fluorophore, objective, laser_power_mw, exposure_ms, camera_pixel_size_um, image_size_px
-    )
-    return fluorophores_per_um2 * pixel_area_um2 * n_fluor

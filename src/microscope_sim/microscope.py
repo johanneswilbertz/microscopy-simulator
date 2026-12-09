@@ -176,12 +176,14 @@ class VirtualMicroscope:
     def dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Photons per molecule of each dye in the specimen reaching the camera (spectra.py)."""
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
+        specimen = self.specimen(settings.specimen_name)
         return {
             label: photons_per_molecule(
                 self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
                 settings.exposure_ms, self.camera.pixel_size_um, IMAGE_SIZE_PX, self.lens_medium(settings),
+                specimen.medium,
             )
-            for label in self.specimen(settings.specimen_name).labels
+            for label in specimen.labels
         }
 
     def visible_dyes(self, settings: AcquisitionSettings) -> list[str]:

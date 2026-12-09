@@ -62,6 +62,16 @@ OIL = ImmersionMedium(name="Immersion oil", refractive_index=1.518)
 
 IMMERSION_MEDIA: dict[str, ImmersionMedium] = {m.name: m for m in (AIR, WATER, OIL)}
 
+# --- Specimen media ----------------------------------------------------------
+# The liquid (or mountant) the specimen sits in. Its refractive index limits
+# the light a lens can collect (photon_budget.collected_fraction) and, later,
+# sets the phase contrast of cells (their index minus the medium's).
+PBS = ImmersionMedium(name="PBS", refractive_index=1.334)
+CULTURE_MEDIUM = ImmersionMedium(name="Culture medium", refractive_index=1.337)
+MOUNTANT = ImmersionMedium(name="Mountant (glycerol-based)", refractive_index=1.46)
+
+SPECIMEN_MEDIA: dict[str, ImmersionMedium] = {m.name: m for m in (WATER, PBS, CULTURE_MEDIUM, MOUNTANT)}
+
 # A drop of water or oil on the coverslip only reaches lenses whose working
 # distance is shorter than this; long-distance (low-magnification) lenses stay dry.
 MAX_IMMERSION_BRIDGE_MM: float = 1.0
@@ -301,8 +311,6 @@ Z_STEP_SETTLE_S: float = 0.05
 FILTER_PASSBAND_TRANSMISSION: float = 0.93
 # Emission path without the emission filter band (dichroic, tube lens, glass).
 OPTICS_TRANSMISSION: float = 0.8
-
-EMISSION_PATH_TRANSMISSION: float = 0.5
 
 PLANCK_CONSTANT_J_S: float = 6.626e-34
 SPEED_OF_LIGHT_M_S: float = 2.998e8

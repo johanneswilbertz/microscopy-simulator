@@ -1,4 +1,4 @@
-"""Tests of the immersion-mismatch model: usable NA, spherical aberration, light budget."""
+"""Tests of the immersion-mismatch model: usable NA and spherical aberration (light budget: test_photon_budget)."""
 
 import numpy as np
 import pytest
@@ -7,8 +7,7 @@ from microscope_sim.aberrations import (
     effective_numerical_aperture, immersion_status, medium_at_lens, mismatch_pupil_phase,
     rms_aberration_waves,
 )
-from microscope_sim.photon_budget import photons_per_fluorophore
-from microscope_sim.presets import AIR, EGFP, OBJECTIVES, OIL, WATER
+from microscope_sim.presets import AIR, OBJECTIVES, OIL, WATER
 from microscope_sim.psf import psf_3d, psf_plane_energy_nm2, radial_psf
 
 OIL_63X, DRY_40X, DRY_10X = (OBJECTIVES[n] for n in ("63x / 1.40 Oil", "40x / 0.75 Dry", "10x / 0.30 Dry"))
@@ -75,10 +74,3 @@ def test_aberration_conserves_light_but_destroys_the_peak():
     assert np.all(np.diff(enclosed) >= 0)
     assert h.max() < 0.05  # Strehl ratio: < 5 % of the perfect peak
 
-
-def test_missing_oil_dims_the_image():
-    """Rays beyond the critical angle are lost: collection drops from 0.307 to 0.124."""
-    def photons(medium):
-        return photons_per_fluorophore(EGFP, OIL_63X, 1.0, 100.0, 6.5, 512, lens_medium=medium)
-    assert photons(AIR) / photons(OIL) == pytest.approx(0.124 / 0.307, rel=0.01)
-    assert photons(None) == photons(OIL)
