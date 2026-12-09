@@ -1,0 +1,174 @@
+"""Z-stacks: record the specimen plane by plane, and know the cost before you start.
+
+A Z-stack is a series of camera frames at evenly spaced focus positions, from
+a bottom to a top position the student sets by focusing ("Set bottom / Set
+top"). Positions are focus-knob positions (focus.py; 0 = coverslip in focus).
+
+The physics a stack teaches:
+- Cost: every plane needs its full exposure (all channels), plus a move of the
+  focus drive between planes. Time and light dose grow with the plane count.
+- Cumulative photobleaching: widefield light passes through the whole sample
+  depth at every plane, so each plane bleaches the sample for all later
+  planes, and the last planes are dimmer than the first.
+- Live cells collect the stack's light dose (phototoxicity.py), always, as in
+  live viewing; the photobleaching switch decides only about bleaching.
+- Axial Nyquist sampling: steps larger than lambda / (2 (n - sqrt(n^2 - NA^2)))
+  miss axial detail (optics.axial_nyquist_step_um); smaller steps cost light
+  and time without adding information.
+"""
+
+import math
+from dataclasses import dataclass, replace
+from typing import Callable
+
+import numpy as np
+
+from .microscope import AcquisitionSettings, VirtualMicroscope
+from .optics import axial_nyquist_step_um, pixel_size_at_sample_nm
+from .presets import OBJECTIVES, Z_STEP_SETTLE_S
+
+Schedule = list[tuple[AcquisitionSettings, float]]  # (light path, duty), see channels.illumination_schedule
+
+
+@dataclass(frozen=True)
+class ZStackPlan:
+    """Focus range and step of a stack (focus-knob positions in um)."""
+
+    bottom_um: float
+    top_um: float
+    z_step_um: float
+
+    def __post_init__(self) -> None:
+        if not self.z_step_um > 0:
+            raise ValueError("The Z step must be positive")
+        if self.top_um < self.bottom_um:
+            raise ValueError("The top of the stack must not be below its bottom")
+
+    @property
+    def n_planes(self) -> int:
+        """Planes from the bottom up in whole steps; a last partial step is left out."""
+        return int(math.floor((self.top_um - self.bottom_um) / self.z_step_um + 1e-9)) + 1
+
+    @property
+    def planes_um(self) -> np.ndarray:
+        """Focus position of every plane, bottom first."""
+        return self.bottom_um + self.z_step_um * np.arange(self.n_planes)
+
+
+@dataclass(frozen=True)
+class ZStackCost:
+    """What a stack costs, shown to the student before recording."""
+
+    n_planes: int
+    duration_s: float  # exposures, light-path changes and focus moves
+    light_on_s: float  # time the sample is lit (simultaneous excitation: the whole cycle)
+    fluorescence_remaining: dict[str, float]  # estimated mean fraction left after the stack, per dye
+    dose_j_per_cm2: float | None  # added 488 nm-equivalent dose, most exposed cell in view (None: no living cells)
+    nyquist_step_um: float  # largest Z step without axial aliasing
+    undersampled: bool  # the step is larger than nyquist_step_um
+    lens_touches_coverslip: bool  # a plane drives the objective into the coverslip
+
+
+@dataclass(frozen=True)
+class ZStack:
+    """A recorded stack: one (n_planes, height, width) uint16 array per frame name."""
+
+    planes_um: np.ndarray
+    frames_adu: dict[str, np.ndarray]
+    z_step_um: float
+    pixel_size_um: float  # camera pixel at the sample, binning included
+    duration_s: float
+
+
+def stack_duration_s(n_planes: int, cycle_s: float) -> float:
+    """One multi-channel image per plane plus a focus move between planes."""
+    return n_planes * cycle_s + max(0, n_planes - 1) * Z_STEP_SETTLE_S
+
+
+def light_on_per_cycle_s(schedule: Schedule, cycle_s: float) -> float:
+    """Time the sample is lit during one multi-channel image (sum of the duties x cycle)."""
+    return cycle_s * sum(duty for _, duty in schedule)
+
+
+def axial_nyquist_step_for(microscope: VirtualMicroscope, acquisitions: dict[str, AcquisitionSettings]) -> float:
+    """Strictest axial Nyquist step over all frames and dyes they show.
+
+    Uses each dye's emission wavelength, the usable NA (immersion mismatch
+    lowers it) and the objective's design immersion index.
+    """
+    steps = []
+    for settings in acquisitions.values():
+        n = OBJECTIVES[settings.objective_name].immersion.refractive_index
+        na = microscope.effective_numerical_aperture(settings)
+        labels = microscope.visible_dyes(settings) or microscope.specimen(settings.specimen_name).labels
+        steps += [axial_nyquist_step_um(microscope.fluorophores[label].emission_wavelength_nm, na, n)
+                  for label in labels]
+    return min(steps)
+
+
+def _remaining_after(microscope: VirtualMicroscope, schedule: Schedule, lit_s: float) -> dict[str, float]:
+    """Estimated mean surviving fraction per dye after `lit_s` seconds of the schedule.
+
+    Field-mean bleaching depth (rate x duty x time), applied to what is left
+    now. The beam is brighter at the center, so the true mean is slightly
+    higher (the estimate errs on the safe side).
+    """
+    depth = {}
+    for settings, duty in schedule:
+        for label, rate_per_s in microscope.bleach_rates_per_s(settings).items():
+            depth[label] = depth.get(label, 0.0) + rate_per_s * duty * lit_s
+    now = {}
+    for settings, _ in schedule:
+        now.update(microscope.fluorescence_remaining(settings))
+    return {label: fraction * math.exp(-depth.get(label, 0.0)) for label, fraction in now.items()}
+
+
+def stack_cost(
+    microscope: VirtualMicroscope, plan: ZStackPlan, acquisitions: dict[str, AcquisitionSettings],
+    schedule: Schedule, cycle_s: float, bleach: bool = True,
+) -> ZStackCost:
+    """Time, light and sampling of a planned stack, without recording it.
+
+    `cycle_s`: time of one (multi-channel) image (channels.acquisition_time_s;
+    single channel: the exposure). `schedule`: the light during that image.
+    """
+    lit_s = plan.n_planes * light_on_per_cycle_s(schedule, cycle_s)
+    status = microscope.phototoxicity_status(schedule) if schedule else None
+    dose = None if status is None else status.dose_rate_j_per_cm2_s * plan.n_planes * cycle_s
+    remaining = _remaining_after(microscope, schedule, lit_s if bleach else 0.0)
+    nyquist_um = axial_nyquist_step_for(microscope, acquisitions)
+    touches = any(microscope.lens_touching(replace(s, focus_um=float(z)))
+                  for s in acquisitions.values() for z in (plan.bottom_um, plan.top_um))
+    return ZStackCost(
+        plan.n_planes, stack_duration_s(plan.n_planes, cycle_s), lit_s, remaining, dose,
+        nyquist_um, plan.z_step_um > nyquist_um * (1 + 1e-9), touches,
+    )
+
+
+def record_zstack(
+    microscope: VirtualMicroscope, plan: ZStackPlan, acquisitions: dict[str, AcquisitionSettings],
+    schedule: Schedule, cycle_s: float, bleach: bool = True,
+    on_plane: Callable[[int, int], None] | None = None,
+) -> ZStack:
+    """Record every plane (all frames at one focus, then the next plane up).
+
+    After each plane the sample receives that plane's light (bleaching if
+    `bleach`, and always the dose for living cells), and sample time passes for the focus move, so
+    later planes show the bleaching caused by earlier ones.
+    `on_plane(done, total)` is called after each plane (progress display).
+    """
+    stacks = {name: [] for name in acquisitions}
+    for i, z_um in enumerate(plan.planes_um):
+        if i:
+            microscope.let_time_pass(Z_STEP_SETTLE_S)  # light off while the focus drive moves
+        for name, settings in acquisitions.items():
+            stacks[name].append(microscope.acquire(replace(settings, focus_um=float(z_um))))
+        if schedule:
+            microscope.illuminate(schedule, cycle_s, bleach=bleach)
+        if on_plane is not None:
+            on_plane(i + 1, plan.n_planes)
+    first = next(iter(acquisitions.values()))
+    magnification = OBJECTIVES[first.objective_name].magnification
+    pixel_um = pixel_size_at_sample_nm(microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
+    return ZStack(plan.planes_um, {name: np.stack(frames) for name, frames in stacks.items()},
+                  plan.z_step_um, pixel_um, stack_duration_s(plan.n_planes, cycle_s))

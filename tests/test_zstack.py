@@ -1,0 +1,138 @@
+"""Z-stacks: plane positions, cost before recording, cumulative bleaching, light dose, Nyquist."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from microscope_sim.focus import contact_focus_position_um
+from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
+from microscope_sim.optics import axial_nyquist_step_um
+from microscope_sim.presets import EGFP, OBJECTIVES, Z_STEP_SETTLE_S
+from microscope_sim.zstack import (
+    ZStackPlan, axial_nyquist_step_for, record_zstack, stack_cost, stack_duration_s,
+)
+
+CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
+LIVE = "Live cells (Hoechst, EGFP, mito-mCherry)"
+BEADS = "Multi-color beads (sub-resolution)"
+GFP_40X = AcquisitionSettings(CELLS, "40x / 0.75 Dry", 1.5, 1.0, 100.0)
+
+
+def _record(microscope, settings, plan, **kwargs):
+    """Single-channel stack: the laser is on for the whole exposure of each plane."""
+    return record_zstack(microscope, plan, {"Camera": settings}, [(settings, 1.0)],
+                         settings.exposure_ms / 1000.0, **kwargs)
+
+
+def _cost(microscope, settings, plan, **kwargs):
+    return stack_cost(microscope, plan, {"Camera": settings}, [(settings, 1.0)],
+                      settings.exposure_ms / 1000.0, **kwargs)
+
+
+def test_planes_run_from_bottom_to_top_in_whole_steps():
+    assert np.allclose(ZStackPlan(-1.0, 1.0, 0.5).planes_um, [-1.0, -0.5, 0.0, 0.5, 1.0])
+    assert ZStackPlan(0.0, 1.1, 0.5).n_planes == 3  # a last partial step is left out
+    assert ZStackPlan(2.0, 2.0, 0.3).n_planes == 1
+
+
+@pytest.mark.parametrize("bottom, top, step", [(0.0, 1.0, 0.0), (0.0, 1.0, -0.2), (1.0, 0.0, 0.2)])
+def test_invalid_plans_are_rejected(bottom, top, step):
+    with pytest.raises(ValueError):
+        ZStackPlan(bottom, top, step)
+
+
+def test_duration_counts_every_exposure_and_every_focus_move():
+    assert stack_duration_s(10, 0.2) == pytest.approx(10 * 0.2 + 9 * Z_STEP_SETTLE_S)
+    assert stack_duration_s(1, 0.2) == pytest.approx(0.2)  # one plane: no move
+
+
+def test_stack_has_one_frame_per_plane_and_follows_binning():
+    microscope = VirtualMicroscope(seed=0)
+    binned = replace(GFP_40X, binning=2)
+    stack = _record(microscope, binned, ZStackPlan(0.0, 1.0, 0.5), bleach=False)
+    assert stack.frames_adu["Camera"].shape == (3, 256, 256)
+    assert stack.frames_adu["Camera"].dtype == np.uint16
+    assert stack.pixel_size_um == pytest.approx(2 * 6.5 / 40)
+
+
+def test_recording_is_reproducible_with_the_same_seed():
+    plan = ZStackPlan(0.0, 1.0, 0.5)
+    first = _record(VirtualMicroscope(seed=3), GFP_40X, plan).frames_adu["Camera"]
+    second = _record(VirtualMicroscope(seed=3), GFP_40X, plan).frames_adu["Camera"]
+    assert np.array_equal(first, second)
+
+
+def test_earlier_planes_bleach_the_later_ones():
+    """Ten planes at (almost) the same focus with strong light: each frame is dimmer than the one
+    before, and the signal lost matches the predicted surviving fraction."""
+    microscope = VirtualMicroscope(seed=0)
+    bright = replace(GFP_40X, laser_power_mw=20.0, exposure_ms=200.0)
+    plan = ZStackPlan(1.5, 1.509, 0.001)
+    cost = _cost(microscope, bright, plan)
+    frames = _record(microscope, bright, plan).frames_adu["Camera"].reshape(plan.n_planes, -1)
+    # Bright vesicles saturate the first frames, which would hide their fading: leave them out.
+    never_clipped = frames[0] < microscope.camera.max_adu
+    signal = frames[:, never_clipped].mean(axis=1) - microscope.camera.offset_adu
+    assert np.all(np.diff(signal) < 0)
+    remaining = microscope.fluorescence_remaining(bright)["EGFP"]
+    # The estimate errs slightly on the safe side (the beam is brighter at the center).
+    assert cost.fluorescence_remaining["EGFP"] <= remaining
+    assert remaining == pytest.approx(cost.fluorescence_remaining["EGFP"], rel=0.01)
+    assert remaining < 0.6
+    # The last frame was recorded after 9 of the 10 planes' light.
+    assert signal[-1] / signal[0] == pytest.approx(remaining ** (9 / 10), rel=0.05)
+
+
+def test_without_photobleaching_nothing_fades():
+    microscope = VirtualMicroscope(seed=0)
+    _record(microscope, replace(GFP_40X, laser_power_mw=20.0), ZStackPlan(0.0, 2.0, 0.5), bleach=False)
+    assert microscope.fluorescence_remaining(GFP_40X)["EGFP"] == 1.0
+
+
+def test_live_cells_receive_the_predicted_dose_even_without_bleaching():
+    """The cost estimate is the dose the most exposed cell in view actually receives. The
+    photobleaching switch spares the dyes, never the cells (as in live viewing)."""
+    live = AcquisitionSettings(LIVE, "40x / 0.75 Dry", 1.5, 1.0, 100.0)
+    plan = ZStackPlan(0.0, 4.0, 0.25)
+    microscope = VirtualMicroscope(seed=0)
+    cost = _cost(microscope, live, plan, bleach=False)
+    _record(microscope, live, plan, bleach=False)
+    received = microscope.phototoxicity_status([(live, 1.0)]).max_dose_j_per_cm2
+    assert cost.dose_j_per_cm2 > 1.0
+    assert received == pytest.approx(cost.dose_j_per_cm2, rel=0.01)
+    assert microscope.phototoxicity(LIVE).clock_s == pytest.approx(cost.duration_s)  # focus moves take time too
+
+
+def test_fixed_samples_have_no_dose():
+    assert _cost(VirtualMicroscope(), GFP_40X, ZStackPlan(0.0, 1.0, 0.5)).dose_j_per_cm2 is None
+
+
+def test_bead_stack_peaks_in_focus_and_fades_on_both_sides():
+    """Axial profile of sub-resolution beads: the widefield PSF is brightest at best focus."""
+    beads = AcquisitionSettings(BEADS, "63x / 1.40 Oil", 0.0, 0.1, 100.0)
+    stack = _record(VirtualMicroscope(seed=0), beads, ZStackPlan(-2.0, 3.0, 0.25), bleach=False)
+    peaks = stack.frames_adu["Camera"].reshape(len(stack.planes_um), -1).max(axis=1).astype(float)
+    best = int(np.argmax(peaks))
+    assert 0 < best < len(peaks) - 1
+    assert peaks[0] < 0.3 * peaks[best] and peaks[-1] < 0.3 * peaks[best]
+
+
+def test_nyquist_step_uses_the_formula_and_shrinks_with_na():
+    microscope = VirtualMicroscope()
+    expected = axial_nyquist_step_um(EGFP.emission_wavelength_nm, 0.75, 1.0)
+    single = replace(GFP_40X, specimen_name=BEADS, lasers_on_nm=(488.0,))
+    steps = {name: axial_nyquist_step_for(microscope, {"c": replace(single, objective_name=name)})
+             for name in OBJECTIVES}
+    assert steps["40x / 0.75 Dry"] <= expected + 1e-9  # strictest dye in view (can be bluer than EGFP)
+    assert steps["10x / 0.30 Dry"] > steps["40x / 0.75 Dry"] > steps["63x / 1.40 Oil"] > steps["100x / 1.45 Oil"]
+
+
+def test_cost_flags_undersampling_and_lens_contact():
+    microscope = VirtualMicroscope()
+    nyquist_um = _cost(microscope, GFP_40X, ZStackPlan(0.0, 2.0, 0.1)).nyquist_step_um
+    assert not _cost(microscope, GFP_40X, ZStackPlan(0.0, 2.0, nyquist_um)).undersampled
+    assert _cost(microscope, GFP_40X, ZStackPlan(0.0, 4.0, 2 * nyquist_um)).undersampled
+    contact_um = contact_focus_position_um(OBJECTIVES[GFP_40X.objective_name])
+    assert not _cost(microscope, GFP_40X, ZStackPlan(0.0, 2.0, 0.5)).lens_touches_coverslip
+    assert _cost(microscope, GFP_40X, ZStackPlan(contact_um - 1.0, contact_um + 1.0, 0.5)).lens_touches_coverslip
