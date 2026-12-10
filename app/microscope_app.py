@@ -7,7 +7,7 @@
 #     "scipy",
 # ]
 # ///
-"""Interactive widefield fluorescence microscope (marimo app).
+"""Interactive widefield microscope: fluorescence and transmitted light (marimo app).
 
 Run locally from the repository root:
 
@@ -57,12 +57,13 @@ def _():
     )
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
-        RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS,
+        DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE,
+        TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
     from microscope_sim.display import (
-        auto_contrast_limits, false_color_overlay, manual_range_steps_adu,
+        auto_contrast_limits, display_clipping, false_color_overlay, manual_range_steps_adu,
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
@@ -74,16 +75,17 @@ def _():
     )
 
     return (
-        AcquisitionSettings, ChannelHistogram, ChannelSetting, EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
+        AcquisitionSettings, ChannelHistogram, ChannelSetting, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES,
+        EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
         IMMERSION_WARNINGS, Image,
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
-        adu_counts, auto_contrast_limits, axis_upper_adu, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
+        adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
-        RESULTS_EMPTY_NOTE, RESULTS_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px, max_intensity_projection,
-        record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+        RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
+        max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
 
@@ -513,6 +515,15 @@ def _(
             })
             for channel in presets.CHANNELS.values()
         }),
+        # Multi-channel: a transmitted-light frame (lamp, turret, aperture and bias are the controls
+        # of transmitted-light mode, shown in its card).
+        "transmitted_channel": mo.ui.dictionary({
+            "on": mo.ui.checkbox(value=False, label=HELP["transmitted_channel_on"].label),
+            "exposure_ms": mo.ui.slider(
+                steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
+                label=HELP["transmitted_channel_exposure_ms"].label,
+            ),
+        }),
         "filter_cube": mo.ui.dropdown(
             options=list(presets.FILTER_CUBES), value="GFP (488 / 525-50)", label=HELP["filter_cube"].label,
         ),
@@ -579,7 +590,7 @@ def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, presets, 
             label=f"{HELP['manual_display_range'].label}{'' if name == 'Camera' else ', ' + name}",
             show_value=True, full_width=True,
         )
-        for name in ["Camera", *presets.CHANNELS]
+        for name in ["Camera", *presets.CHANNELS, presets.TRANSMITTED_CHANNEL]
     })
     return (manual_display_range,)
 
@@ -744,11 +755,14 @@ def _(
         ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
         for name, row in controls["channels"].value.items() if row["on"]
     ]
+    if controls["transmitted_channel"].value["on"]:
+        channel_settings.append(ChannelSetting(
+            presets.TRANSMITTED_CHANNEL, 0.0, float(controls["transmitted_channel"].value["exposure_ms"])))
     if multi_channel:
         acquisitions = channel_acquisitions(settings, channel_settings, excitation_mode)
         settings = next(iter(acquisitions.values()), settings)  # for readouts shared by all frames
         # Live multi-channel: the camera cycles through the channels; which light is on, how long.
-        light_schedule = illumination_schedule(acquisitions, channel_settings, excitation_mode)
+        light_schedule = illumination_schedule(acquisitions, channel_settings, excitation_mode, settings.condenser)
     else:
         acquisitions = {"Camera": settings}
         light_schedule = [(settings, 1.0)]  # live single channel: the lasers stay on
@@ -758,7 +772,8 @@ def _(
     live_setup = {
         "acquisitions": acquisitions, "schedule": light_schedule, "multi_channel": multi_channel,
         "channel_settings": channel_settings, "excitation_mode": excitation_mode, "focus_um": settings.focus_um,
-        "cycle_s": acquisition_time_s(channel_settings, excitation_mode) if multi_channel else settings.exposure_ms / 1000,
+        "cycle_s": (acquisition_time_s(channel_settings, excitation_mode, settings.condenser) if multi_channel
+                    else settings.exposure_ms / 1000),
     }
     return (
         acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, live_setup, multi_channel,
@@ -884,11 +899,11 @@ def _(
             return np.zeros((presets.IMAGE_SIZE_PX, presets.IMAGE_SIZE_PX, 3), dtype=np.uint8), ""
         names = list(frames_adu)
         rgb = false_color_overlay([frames_adu[n] for n in names], [limits[n] for n in names],
-                                  [presets.CHANNELS[n].color_rgb for n in names])
+                                  [presets.channel_color_rgb(n) for n in names])
         thumb_px, tiles = 122, []
         for name in names:
             gray = to_display_rgb(frames_adu[name], *limits[name], camera, hilo=hilo)
-            r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
+            r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
             tiles.append(
                 f'<div style="text-align:center;font:12px sans-serif">'
                 f'<img src="{png_src(gray, thumb_px)}" width="{thumb_px}" height="{thumb_px}" '
@@ -905,7 +920,7 @@ def _(
         brightest = max(int(adu.max()) for adu in frames_adu.values())
         upper = axis_upper_adu(max([brightest] + [white for _, white in limits.values()]), camera.max_adu)
         for name, adu in frames_adu.items():
-            color = presets.CHANNELS[name].color_rgb if multi_channel else (0.3, 0.3, 0.3)
+            color = presets.channel_color_rgb(name) if multi_channel else (0.3, 0.3, 0.3)
             saturated_pct = 100.0 * float(np.mean(is_saturated(adu, camera)))
             channels.append(ChannelHistogram(name, color, adu_counts(adu, upper), *limits[name], saturated_pct > 0.0))
             r, g, b = (int(255 * c) for c in color)
@@ -954,7 +969,7 @@ def _(
             f"| {name} | {int(adu.max()):,} | {_saturated_percent(adu):.2f} % | {_photons(acquisitions[name])} |"
             for name, adu in frames_adu.items()
         )
-        _on_s = illumination_time_s(channel_settings, excitation_mode)
+        _on_s = illumination_time_s(channel_settings, excitation_mode, settings.condenser)
         _per_frame = f"""
 | Channel | Brightest pixel (ADU) | Saturated | Photons per molecule |
 |---|---|---|---|
@@ -962,7 +977,7 @@ def _(
 
 | Measurement | Value |
 |---|---|
-| Time per multi-channel image | {acquisition_time_s(channel_settings, excitation_mode):.2f} s |
+| Time per multi-channel image | {acquisition_time_s(channel_settings, excitation_mode, settings.condenser):.2f} s |
 | Laser on per image | {" · ".join(f"{name} {s:.2f} s" for name, s in _on_s.items()) or "-"} |
 """
     else:
@@ -1046,11 +1061,29 @@ def _(
     def _channel_card(name):
         """One channel row: on/off, laser power, exposure, framed in the channel's false color."""
         row = controls["channels"][name]
-        r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
+        r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
         parts = mo.vstack([
             with_help("channel_on", row["on"], hints_on),
             with_help("channel_laser_power_mw", row["laser_power_mw"], hints_on),
             with_help("channel_exposure_ms", row["exposure_ms"], hints_on),
+        ], gap=0.4)
+        return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
+
+    def _dic_bias():
+        """The DIC bias slider, hidden (not removed) outside DIC: removing it would shift the controls
+        below it, which the marimo frontend renders blank (see the laser power sliders)."""
+        shown = controls["condenser"].value == presets.DIC_POSITION
+        return mo.Html(f'<div style="display:{"block" if shown else "none"}">{_item("dic_bias_nm").text}</div>')
+
+    def _transmitted_card():
+        """Multi-channel transmitted frame: on/off, the transmitted-light lamp, turret, aperture and bias
+        (the same controls as in transmitted-light mode) and its own exposure, framed in grey."""
+        row = controls["transmitted_channel"]
+        r, g, b = (int(255 * c) for c in presets.TRANSMITTED_CHANNEL_COLOR_RGB)
+        parts = mo.vstack([
+            with_help("transmitted_channel_on", row["on"], hints_on), _item("lamp_percent"), _item("condenser"),
+            _item("condenser_na"), _dic_bias(),
+            with_help("transmitted_channel_exposure_ms", row["exposure_ms"], hints_on),
         ], gap=0.4)
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
 
@@ -1059,28 +1092,25 @@ def _(
         slider = with_help("manual_display_range", manual_display_range[name], hints_on)
         if name == "Camera":
             return slider
-        r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
+        r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding-left:10px">{slider.text}</div>')
 
     _transmitted = controls["illumination"].value == "Transmitted light"
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
-    _frame_names = [n for n, row in controls["channels"].value.items() if row["on"]] if _multi else ["Camera"]
+    _frame_names = ([n for n, row in controls["channels"].value.items() if row["on"]]
+                    + ([presets.TRANSMITTED_CHANNEL] if controls["transmitted_channel"].value["on"] else [])
+                    if _multi else ["Camera"])
     _items = [_item("specimen"), _item("objective"), _item("immersion"),
               with_help("focus_drive", focus_drive, hints_on), _item("illumination")]
     if _transmitted:
         # The aperture diaphragm stays in every turret position (it can clip a phase annulus).
-        _items += [_item("lamp_percent"), _item("condenser"), _item("condenser_na")]
-        # The bias slider is only hidden outside DIC: removing it would shift the controls below it,
-        # which the marimo frontend renders blank (see the laser power sliders).
-        _dic = controls["condenser"].value == presets.DIC_POSITION
-        _items += [mo.Html(f'<div style="display:{"block" if _dic else "none"}">{_item("dic_bias_nm").text}</div>'),
-                   _item("exposure_ms")]
+        _items += [_item("lamp_percent"), _item("condenser"), _item("condenser_na"), _dic_bias(), _item("exposure_ms")]
     else:
         _items += [_item("acquisition_mode")]
     if _transmitted:
         pass
     elif _multi:
-        _items += [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS]
+        _items += [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS] + [_transmitted_card()]
     else:
         _items += [_item("filter_cube"), _item("laser_lines")]
         # A power slider for each laser line that is switched on. All sliders stay in the panel
@@ -1117,8 +1147,9 @@ def _(
 
 @app.cell
 def _(
-    FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
-    SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, frames_adu, help_css, hints_on, histogram_view, live_details,
+    DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S,
+    PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, display_clipping,
+    display_controls, display_limits, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
     shutter_open, with_help,
 ):
@@ -1156,6 +1187,14 @@ def _(
                                kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
+    elif display_controls["display_range"].value == manual_range_label:  # always shown: explains a flat image
+        for _frame, _adu in frames_adu.items():
+            _color = display_clipping(_adu, *display_limits[_frame])
+            if _color is not None:
+                _warning += mo.callout(mo.md(DISPLAY_CLIPPED_NOTE.format(
+                    frame="Image" if _frame == "Camera" else f"{_frame} channel", color=_color,
+                    side=DISPLAY_CLIPPED_SIDES[_color],
+                )), kind="info").text
     elif preview_reasons:  # always shown: it explains why the image looks simplified
         _title, _explanation = WAIT_MESSAGES[next(iter(preview_reasons.values()))]
         _names = {"objective": settings.objective_name, "specimen": settings.specimen_name}
@@ -1189,7 +1228,7 @@ def _(
     if selected_result is not None:
         _boxes = []
         for _name in results_channels:
-            _r, _g, _b = (int(255 * c) for c in presets.CHANNELS[_name].color_rgb)
+            _r, _g, _b = (int(255 * c) for c in presets.channel_color_rgb(_name))
             _box = with_help("results_channel_on", results_channels[_name], hints_on)
             _boxes.append(mo.Html(f'<div style="border-left:4px solid rgb({_r},{_g},{_b});padding-left:8px">'
                                   f"{_box.text}</div>"))
@@ -1199,7 +1238,7 @@ def _(
             for _name in results_levels:
                 _slider = with_help("manual_display_range", results_levels[_name], hints_on)
                 if _name != "Camera":
-                    _r, _g, _b = (int(255 * c) for c in presets.CHANNELS[_name].color_rgb)
+                    _r, _g, _b = (int(255 * c) for c in presets.channel_color_rgb(_name))
                     _slider = mo.Html(f'<div style="border-left:4px solid rgb({_r},{_g},{_b});padding-left:10px">'
                                       f"{_slider.text}</div>")
                 _shown.append(_slider)
@@ -1214,7 +1253,7 @@ def _(
 
 @app.cell
 def _(
-    RESULTS_EMPTY_NOTE, RESULTS_NOTE, auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
+    RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
     live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, side_view_html,
@@ -1264,6 +1303,8 @@ def _(
                      if results_channels.value.get(n, True)}
             _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um)
         _note = mo.md(RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"])).text
+        if _mip and any(s.transmitted for s in selected_result["acquisitions"].values()):
+            _note = mo.md(TRANSMITTED_PROJECTION_NOTE).text + _note
         _meta = results_metadata(selected_result)
         live_results.widget.html = (
             _picture + _caption_html + _strip + histogram_html(_frames, _limits, selected_result["multi_channel"])
@@ -1318,19 +1359,31 @@ def _(compose_image, np, png_src, scale_bar_label, xz_aspect_ratio):
 
 @app.cell
 def _(mo):
+    def transmitted_light_summary(settings):
+        """Lamp, turret position, aperture and (DIC) bias, e.g. 'Lamp 30 % · DIC, bias +70 nm · aperture NA 0.4'."""
+        turret = settings.condenser + (f", bias {settings.dic_bias_nm:+g} nm" if settings.condenser == "DIC" else "")
+        return f"Lamp {settings.lamp_percent:g} % · {turret} · aperture NA {settings.condenser_na:g}"
+
     def results_metadata(record):
         """Collapsible table of what a recorded stack was recorded with."""
         stack, cost = record["stack"], record["cost"]
         first = next(iter(record["acquisitions"].values()))
+        def channel_text(c):
+            if record["acquisitions"][c.channel_name].transmitted:
+                return f"{c.channel_name} ({transmitted_light_summary(record['acquisitions'][c.channel_name])}), {c.exposure_ms:g} ms"
+            return f"{c.channel_name} {c.laser_power_mw:g} mW, {c.exposure_ms:g} ms"
+
         if record["multi_channel"]:
-            light = f"{record['excitation_mode']}: " + " · ".join(
-                f"{c.channel_name} {c.laser_power_mw:g} mW, {c.exposure_ms:g} ms" for c in record["channel_settings"])
+            light = f"{record['excitation_mode']}: " + " · ".join(map(channel_text, record["channel_settings"]))
+        elif first.transmitted:
+            light = transmitted_light_summary(first) + f" · {first.exposure_ms:g} ms"
         else:
             lasers = " · ".join(f"{nm:.0f} nm" for nm in first.lasers_on_nm) or "none"
             power = first.laser_power_mw if isinstance(first.laser_power_mw, tuple) else (first.laser_power_mw,)
             light = (f"{first.filter_cube_name} · lasers {lasers} at {' / '.join(f'{p:g}' for p in power)} mW · "
                      f"{first.exposure_ms:g} ms")
         left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in record["remaining_after"].items()) or "-"
+        lamp_only = all(s.transmitted for s in record["acquisitions"].values())
         rows = [
             ("Specimen", first.specimen_name),
             ("Objective", f"{first.objective_name} · immersion {first.immersion_name or 'as designed'}"),
@@ -1339,15 +1392,16 @@ def _(mo):
             ("Z range", f"{stack.planes_um[0]:+.2f} to {stack.planes_um[-1]:+.2f} µm · step {stack.z_step_um:g} µm · "
                         f"{len(stack.planes_um)} planes (Nyquist step {cost.nyquist_step_um:.2f} µm)"),
             ("Acquisition time", f"{stack.duration_s:.1f} s (light on {cost.light_on_s:.1f} s)"),
-            ("Fluorescence left after", left + ("" if record["bleaching_on"] else " (photobleaching off)")),
+            ("Fluorescence left after", "unchanged (lamp light does not bleach)" if lamp_only
+             else left + ("" if record["bleaching_on"] else " (photobleaching off)")),
         ]
-        if cost.dose_j_per_cm2 is not None:
+        if cost.dose_j_per_cm2 is not None and not lamp_only:
             rows.append(("Light dose, most exposed live cell", f"{cost.dose_j_per_cm2:.1f} J/cm²"))
         table = "| Setting | Value |\n|---|---|\n" + "".join(f"| {a} | {b} |\n" for a, b in rows)
         return ('<details data-key="results-meta" open style="margin-top:8px"><summary style="cursor:pointer;'
                 'font:600 13px sans-serif;color:#374151">Recorded with</summary>' + mo.md(table).text + "</details>")
 
-    return (results_metadata,)
+    return results_metadata, transmitted_light_summary
 
 
 @app.cell
@@ -1385,7 +1439,7 @@ def _(
     )
     mo.Html(
         help_css + _css
-        + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield fluorescence microscope</div>'
+        + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield microscope</div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 320px;max-width:320px;align-self:flex-start">{panel.text}</div>'
         + '<div class="ms-image-column" style="flex:0 0 auto;width:512px;max-width:512px">'
@@ -1414,11 +1468,13 @@ def _(
         _c, _frames = zstack_cost, zstack_plan.n_planes * len(live_setup["acquisitions"])
         _left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in _c.fluorescence_remaining.items()) or "-"
         _left += "" if bleaching_on else " (photobleaching off)"
+        _lamp_only = all(s.transmitted for s in live_setup["acquisitions"].values())
+        _left = "unchanged (lamp light does not bleach)" if _lamp_only else _left
         _rows = (
             f"| Range | {zstack_plan.bottom_um:+.2f} to {zstack_plan.top_um:+.2f} µm, **{_c.n_planes} planes** |\n"
             f"| Time | **{_c.duration_s:.1f} s** (light on {_c.light_on_s:.1f} s) |\n"
             f"| Fluorescence left after | {_left} |\n"
-            + ("" if _c.dose_j_per_cm2 is None else
+            + ("" if _c.dose_j_per_cm2 is None or _lamp_only else
                f"| Light dose, most exposed live cell | **{_c.dose_j_per_cm2:.1f} J/cm²** |\n")
             + f"| Axial Nyquist step | {_c.nyquist_step_um:.2f} µm |\n"
         )

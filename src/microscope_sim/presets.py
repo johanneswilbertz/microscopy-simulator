@@ -369,11 +369,11 @@ class Channel:
 CHANNELS: dict[str, Channel] = {
     channel.name: channel
     for channel in (
-        # Blue / green / magenta / grey: distinguishable with red-green color blindness.
+        # Blue / green / magenta / red; grey is kept for the transmitted-light channel.
         Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0)),
         Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0)),
         Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0)),
-        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (0.6, 0.6, 0.6)),
+        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.15, 0.15)),
     )
 }
 
@@ -398,6 +398,17 @@ LIGHT_PATHS: dict[str, FilterCube] = {
 # is slow, a fast emission filter wheel is ~10x faster; lasers switch in us (AOTF).
 CUBE_TURRET_SWITCH_S: float = 0.5
 FILTER_WHEEL_SWITCH_S: float = 0.05
+# Multi-channel with a DIC frame: the motorized analyzer moves into the emission path
+# for the DIC frame (and out for fluorescence, where it would block ~60 % of the light).
+ANALYZER_SWITCH_S: float = 0.5
+# The transmitted-light channel of a multi-channel acquisition (lamp, condenser turret, DIC).
+TRANSMITTED_CHANNEL: str = "Transmitted"
+TRANSMITTED_CHANNEL_COLOR_RGB: tuple[float, float, float] = (0.7, 0.7, 0.7)  # grey in the overlay
+
+
+def channel_color_rgb(name: str) -> tuple[float, float, float]:
+    """False color of a multi-channel frame: a fluorescence channel's, or grey for transmitted light."""
+    return TRANSMITTED_CHANNEL_COLOR_RGB if name == TRANSMITTED_CHANNEL else CHANNELS[name].color_rgb
 
 # Time for the motorized focus drive to move one Z-stack step and settle before
 # the next exposure (stepper focus drive; a piezo stage would take ~10 ms).

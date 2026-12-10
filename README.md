@@ -1,10 +1,10 @@
-# Widefield Fluorescence Microscopy Simulator
+# Widefield Microscopy Simulator
 
-A virtual fluorescence microscope that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, and see exactly what a real camera would record, including the blur, the noise and the mistakes.
+A virtual widefield microscope (fluorescence and transmitted light) that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, switch between brightfield, phase contrast and DIC, and see exactly what a real camera would record, including the blur, the noise and the mistakes.
 
 **Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads).
 
-> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, photobleaching with a live shutter, the camera and stage navigation work today; $Z$-stacks are next. See the [Roadmap](#project-roadmap).
+> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, photobleaching and phototoxicity, $Z$-stacks, transmitted light (brightfield, phase contrast, DIC), the camera and stage navigation work today; more specimens are next. See the [Roadmap](#project-roadmap).
 
 ---
 
@@ -18,18 +18,18 @@ Doing this on a real microscope takes booked instrument time, expensive samples 
 - **Virtual slide viewers** let you browse scanned slides, mostly 2D brightfield or histology, but you can't change how the image was taken.
 - **Research software** for computing microscope optics is accurate but needs programming or command-line skills.
 
-**This simulator joins these pieces into a single fluorescence imaging experience:**
+**This simulator joins these pieces into a single imaging experience:**
 
 - **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
-- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. Coming next: $Z$-stacks.
+- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. $Z$-stacks that cost time and light. Phase-contrast halos, a phase objective used with the wrong condenser annulus, and DIC relief that flips with the prism bias.
 - **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
 - **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
 ## What Students Learn
 
 - **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
-- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, and setting light power and exposure time.
-- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, and (coming) one color at a time vs. all at once.
+- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
+- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
 
 Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
 
@@ -50,8 +50,9 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
 - [x] Photobleaching: live shutter, light dose from laser power and field size, round Gaussian bleached spots (on/off for practice)
 - [x] Phototoxicity (with a live-cell specimen)
-- [ ] $Z$-stacks: Z range and step with Nyquist guidance, light dose per stack, plane browser, maximum intensity projection, XZ side view
-- [ ] Transmitted light: brightfield, phase contrast, DIC, condenser aperture
+- [x] $Z$-stacks: Z range and step with Nyquist guidance, light dose per stack, plane browser, maximum intensity projection, XZ side view
+- [x] Transmitted light: brightfield, phase contrast, DIC, condenser aperture, transmitted channel in multi-channel images and $Z$-stacks
+- [x] Arrow-key fine focus
 - [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
@@ -119,7 +120,8 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Channels:** DAPI (405 nm), GFP (488 nm), mCherry (561 nm) and Cy5 (640 nm), each switched on or off with its own laser power and exposure. With one camera, channels are always recorded one after another.
 - **Sequential:** each channel uses its own single-band cube and only its own laser. A cube turret change takes ~0.5 s.
 - **Simultaneous excitation:** all channel lasers stay on behind the quad-band dichroic; a fast emission filter wheel (~0.05 s per change) picks each channel's band. Faster, but every dye is lit during every frame, so cross-excitation adds bleed-through (e.g. DAPI, excited at 405 nm, leaking into the GFP channel) and the light dose per dye rises.
-- **Display:** false-color overlay (blue / green / magenta / grey, readable with red-green color blindness), each channel auto-contrasted separately, plus a strip of single grey channels. The readout shows photons per molecule of every dye in every channel, the time per multi-channel image and how long each laser lights the sample.
+- **Transmitted channel:** a brightfield, phase-contrast or DIC frame can join the channels (lamp, condenser and its own exposure). The lasers are off during it; the lamp neither bleaches nor doses cells. The light path switch costs ~0.5 s, and for DIC a motorized analyzer moves out of the fluorescence path and back (another ~0.5 s per image), so DIC does not dim the fluorescence.
+- **Display:** false-color overlay (DAPI blue, GFP green, mCherry magenta, Cy5 red, transmitted grey), each channel auto-contrasted separately, plus a strip of single grey channels. The readout shows photons per molecule of every dye in every channel, the time per multi-channel image and how long each laser lights the sample.
 
 ### Photobleaching *(implemented)*
 
@@ -142,10 +144,26 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Photobleaching switch:** turns on when live cells are chosen (a real live experiment always bleaches) and off for fixed samples; students can still change it.
 - **Not modelled:** repair at low dose rates (slow imaging is safer in reality than here), cell-to-cell variation in sensitivity.
 
+### $Z$-stacks *(implemented)*
+
+- **Range:** students focus to the bottom and the top of the sample and press *Set bottom* / *Set top*, so they must first explore where the information lies. The step is checked against the axial Nyquist step $\lambda / \left(2\,(n - \sqrt{n^2 - \text{NA}^2})\right)$: coarser steps miss detail, much finer ones (> 3x) cost light without adding information.
+- **Cost before recording:** time (all exposures, filter and light-path changes, 0.05 s focus settling per plane), the light on the sample, and the fluorescence left after the stack. Widefield light passes through the whole sample at every plane, so bleaching accumulates and the last planes are dimmer. Live cells collect the stack's dose (phototoxicity).
+- **Limits:** a warning above 200 frames (planes x channels) and no recording above 600, to keep school laptops responsive.
+- **Results tab:** live view stops after recording (as in ZEN), so stacks can be studied without more light. Plane browser, maximum intensity projection, XZ side view, and a table of the settings used. The last 5 stacks are kept. A note explains why a maximum projection does not suit transmitted light.
+
+### Transmitted light: brightfield, phase contrast, DIC *(implemented)*
+
+- **Specimen optics:** cells are phase objects. Refractive indices from tomography (Schürmann et al. 2016): cytoplasm 1.360, nucleus 1.355, nucleoli 1.385, chromosomes 1.39; fixed cells in PBS (1.334) or mountant (1.46), live cells in culture medium (1.337). Delays are computed at 550 nm. A bead slide of 3 µm polystyrene (1.59) and silica (~1.46) beads shows that contrast follows the index difference: silica vanishes in mountant.
+- **Lamp and condenser (Köhler):** lamp intensity and condenser aperture (NA up to 0.9). Closing the aperture raises contrast and depth of field but costs resolution and light. The lamp is treated as harmless (no bleaching, no dose).
+- **Cells (fast path):** weak-object transfer functions for partially coherent light, slab by slab through the cell, so defocus, aperture and immersion aberration all act on the image. A focus change only recombines cached slab spectra (~45–75 ms per frame in the browser).
+- **Beads (exact path):** beads delay light by 4–9 rad, far beyond the weak-object model. Their image is computed once per bead type by multislice propagation through the sphere and Abbe imaging over the condenser directions, then stamped at each bead.
+- **Phase contrast:** separate Ph1 / Ph2 / Ph3 objectives and a condenser turret. The objective's ring advances the direct light by a quarter wave and passes 25 % of it (positive, dark contrast), giving the typical halos and shade-off. A wrong annulus loses the effect.
+- **DIC:** Nomarski prisms shear the beam by 0.4 λ/NA at 45°; the bias slider runs from −λ/4 to +λ/4 (0 = darkest background, edges bright on both sides; the sign flips the shadow side). Polarizer and analyzer pass 35 % of the lamp light. Beads use an exact 2D patch (a DIC image is not round).
+- **Not modelled:** darkfield (an annulus outside the objective NA gives a black image), Köhler misalignment, strong scattering in thick tissue.
+
 ### Planned models
 
-- **$Z$-stacks** with Nyquist guidance, maximum intensity projection and an XZ side view; later, deconvolution as a post-processing step on recorded stacks.
-- **Transmitted light:** brightfield, phase contrast and DIC, with a condenser aperture.
+- **Deconvolution** as a post-processing step on recorded $Z$-stacks.
 
 ### Specimens & labels
 
@@ -179,7 +197,9 @@ The project is split into three layers. Lower layers never depend on higher ones
   • psf.py, aberrations.py, imaging.py
   • specimens.py
   • photon_budget.py, camera.py, display.py, histogram.py
-  • illumination.py, bleaching.py
+  • illumination.py, bleaching.py, phototoxicity.py
+  • channels.py, zstack.py
+  • phase_object.py, weak_object.py, brightfield.py (transmitted light)
 ```
 
 - **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo` and `anywidget` (mouse interaction). All run in the browser through Pyodide/WebAssembly.

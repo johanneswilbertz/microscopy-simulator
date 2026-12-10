@@ -91,3 +91,68 @@ def test_overlay_adds_colors_and_clips():
     np.testing.assert_array_equal(false_color_overlay([on, off], limits, [green, magenta])[0, 0], (0, 255, 0))
     np.testing.assert_array_equal(false_color_overlay([on, on], limits, [green, magenta])[0, 0], (255, 255, 255))
     np.testing.assert_array_equal(false_color_overlay([off, off], limits, [green, magenta])[0, 0], (0, 0, 0))
+
+
+# --- The transmitted-light channel ---------------------------------------------------------------
+
+from dataclasses import replace  # noqa: E402
+
+from microscope_sim.channels import analyzer_swap_s, illumination_schedule  # noqa: E402
+from microscope_sim.presets import (  # noqa: E402
+    ANALYZER_SWITCH_S, TRANSMITTED_CHANNEL, TRANSMITTED_CHANNEL_COLOR_RGB, channel_color_rgb,
+)
+
+TL = ChannelSetting(TRANSMITTED_CHANNEL, 0.0, 30.0)
+GFP_RFP = [ChannelSetting("GFP", 0.5, 100.0), ChannelSetting("mCherry", 1.0, 200.0)]
+
+
+def test_transmitted_frame_uses_the_lamp_and_no_laser():
+    base = replace(BASE, condenser="DIC", lamp_percent=60.0)
+    for mode in (SEQUENTIAL, SIMULTANEOUS):
+        frames = channel_acquisitions(base, GFP_RFP + [TL], mode)
+        assert frames[TRANSMITTED_CHANNEL].transmitted and frames[TRANSMITTED_CHANNEL].lasers_on_nm == ()
+        assert frames[TRANSMITTED_CHANNEL].exposure_ms == 30.0 and frames[TRANSMITTED_CHANNEL].condenser == "DIC"
+        assert not frames["GFP"].transmitted
+    simultaneous = channel_acquisitions(base, GFP_RFP + [TL], SIMULTANEOUS)
+    assert simultaneous["GFP"].lasers_on_nm == (488.0, 561.0)  # the lamp channel adds no laser line
+
+
+def test_transmitted_frame_costs_a_light_path_change_and_dic_an_analyzer_move():
+    exposures_s = (100.0 + 200.0 + 30.0) / 1000.0
+    assert acquisition_time_s(GFP_RFP + [TL], SEQUENTIAL, "Ph2") == pytest.approx(exposures_s + 2 * CUBE_TURRET_SWITCH_S)
+    assert acquisition_time_s(GFP_RFP + [TL], SEQUENTIAL, "DIC") == pytest.approx(
+        exposures_s + 2 * CUBE_TURRET_SWITCH_S + ANALYZER_SWITCH_S)
+    assert acquisition_time_s(GFP_RFP + [TL], SIMULTANEOUS, "DIC") == pytest.approx(
+        exposures_s + 2 * FILTER_WHEEL_SWITCH_S + ANALYZER_SWITCH_S)
+    assert analyzer_swap_s([TL], "DIC") == 0.0  # DIC alone: the analyzer simply stays in
+    assert analyzer_swap_s(GFP_RFP, "DIC") == 0.0  # no DIC frame
+
+
+def test_lasers_are_off_during_the_transmitted_exposure():
+    """Sequential: the lamp frame adds no laser time. Simultaneous: lasers stay on through the
+    analyzer move, but are blanked while the transmitted frame is exposed."""
+    base = replace(BASE, condenser="DIC")
+    sequential = illumination_time_s(GFP_RFP + [TL], SEQUENTIAL, "DIC")
+    assert TRANSMITTED_CHANNEL not in sequential and sequential["GFP"] == pytest.approx(0.1)
+    cycle_s = acquisition_time_s(GFP_RFP + [TL], SIMULTANEOUS, "DIC")
+    simultaneous = illumination_time_s(GFP_RFP + [TL], SIMULTANEOUS, "DIC")
+    assert simultaneous["GFP"] == pytest.approx(cycle_s - 0.030)
+    frames = channel_acquisitions(base, GFP_RFP + [TL], SIMULTANEOUS)
+    [(lit, duty)] = illumination_schedule(frames, GFP_RFP + [TL], SIMULTANEOUS, "DIC")
+    assert not lit.transmitted and duty == pytest.approx((cycle_s - 0.030) / cycle_s)
+    assert illumination_schedule(channel_acquisitions(base, [TL], SEQUENTIAL), [TL], SEQUENTIAL, "DIC") == []
+
+
+def test_transmitted_channel_is_grey_and_cy5_is_not():
+    assert channel_color_rgb(TRANSMITTED_CHANNEL) == TRANSMITTED_CHANNEL_COLOR_RGB
+    assert len(set(TRANSMITTED_CHANNEL_COLOR_RGB)) == 1  # grey
+    assert len(set(channel_color_rgb("Cy5"))) > 1
+    assert all(channel_color_rgb(n) == CHANNELS[n].color_rgb for n in CHANNELS)
+
+
+def test_transmitted_frame_images_the_cells_in_multi_channel(microscope):
+    frames = channel_acquisitions(replace(BASE, lamp_percent=30.0), [ChannelSetting("GFP", 0.5, 100.0), TL],
+                                  SEQUENTIAL)
+    lamp = microscope.acquire(frames[TRANSMITTED_CHANNEL])
+    gfp = microscope.acquire(frames["GFP"])
+    assert np.median(lamp) > 5 * np.median(gfp)  # a bright lamp background, unlike the dark fluorescence frame

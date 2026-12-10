@@ -85,3 +85,16 @@ def test_scale_bar_label():
 def test_scale_bar_rejects_invalid_input():
     with pytest.raises(ValueError):
         scale_bar_length_um(0.0)
+
+
+def test_display_clipping_reports_flat_white_or_black_frames():
+    """A manual range that most pixels exceed (or fall below) shows one flat color: say so."""
+    from microscope_sim.display import display_clipping
+
+    rng = np.random.default_rng(0)
+    frame = rng.normal(5800.0, 80.0, (64, 64))  # e.g. DIC at a large bias
+    assert display_clipping(frame, 0.0, 2150.0) == "white"
+    assert display_clipping(frame, 9000.0, 12000.0) == "black"
+    assert display_clipping(frame, 5000.0, 6500.0) is None
+    half = np.where(np.arange(64)[None, :] < 32, 100.0, 9000.0) * np.ones((64, 1))
+    assert display_clipping(half, 1000.0, 2000.0) is None  # half white, half black: the image still shows
