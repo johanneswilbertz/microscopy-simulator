@@ -199,3 +199,28 @@ def test_thick_slabs_with_moment_correction_match_thin_slabs():
     thin = bf.CellLayers(matter, 0.1, 192, padding_px=32, step_um=0.0625).contrast(optics, 1.0)
     thick = bf.CellLayers(matter, 0.1, 192, padding_px=32, step_um=0.25).contrast(optics, 1.0)
     assert np.std(thick - thin) < 0.05 * np.std(thin)
+
+
+def test_wrong_immersion_aberrates_transmitted_light():
+    """Oil or water under a dry lens adds spherical aberration to transmitted light too: phase-contrast
+    beads lose their sharp contrast. The right medium (or none on a dry lens) adds nothing."""
+    from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
+
+    scope = VirtualMicroscope()
+
+    def settings(immersion):
+        return AcquisitionSettings(
+            specimen_name="Microspheres 3 µm (in water)", objective_name="40x / 0.75 Dry Ph2", focus_um=0.8,
+            laser_power_mw=1.0, exposure_ms=20.0, illumination="Transmitted light", condenser="Ph2",
+            condenser_na=0.3, immersion_name=immersion)
+
+    assert scope.transmitted_optics(settings(None)).aberration_rad == ()
+    assert scope.transmitted_optics(settings("Air")).aberration_rad == ()
+    oily = scope.transmitted_optics(settings("Immersion oil")).aberration_rad
+    assert len(oily) > 0 and np.ptp(oily) > 2 * np.pi  # several waves across the pupil
+
+    def contrast(immersion):
+        image = scope.brightfield_image(settings(immersion))
+        return float(image.std() / image.mean())
+
+    assert contrast("Immersion oil") < 0.5 * contrast(None)

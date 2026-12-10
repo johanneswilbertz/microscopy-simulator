@@ -66,7 +66,7 @@ HELP: dict[str, HelpEntry] = {
         label="Illumination",
         physics="Fluorescence: lasers excite the dyes and only their emitted light is imaged. Transmitted "
         "light: a lamp shines through the sample via the condenser (green filter, 550 nm); the "
-        "condenser turret selects brightfield or phase contrast.",
+        "condenser turret selects brightfield, phase contrast or DIC.",
         image="Unstained cells and beads absorb almost no light: in brightfield they show up only through "
         "how they bend and delay it. In perfect focus they nearly vanish; slightly defocused they "
         "appear with bright or dark rims.",
@@ -76,14 +76,24 @@ HELP: dict[str, HelpEntry] = {
     ),
     "condenser": HelpEntry(
         label="Condenser turret",
-        physics="Brightfield: an open aperture (set its size below). Ph1 / Ph2 / Ph3: a ring-shaped "
-        "annulus that lights the sample from a cone of angles; a phase objective images it onto its "
-        "phase ring, which dims the direct light and shifts it by a quarter wave.",
-        image="Matching pair (e.g. Ph2 annulus + 40x Ph2 objective): transparent cells turn dark on grey, "
-        "with bright halos at their edges and paler middles of large flat regions (shade-off).",
-        trade_offs="The annulus must match the objective's Ph number: a wrong annulus misses the ring "
-        "and the phase effect is gone (or the image turns black if the annulus lies outside the "
-        "objective's NA). Annuli pass little light: turn the lamp up.",
+        physics="Brightfield: an open aperture. Ph1 / Ph2 / Ph3: an annulus that the phase objective's ring "
+        "dims and shifts by a quarter wave. DIC: prisms split polarized light into two beams a "
+        "fraction of a micron apart, which the analyzer recombines.",
+        image="Phase (matching Ph number): cells dark on grey with bright halos. DIC: cells look like "
+        "reliefs lit from one side, sharp and halo-free, with a thin in-focus layer.",
+        trade_offs="A wrong annulus misses the ring: the phase effect is gone. DIC only shows changes along "
+        "one diagonal (edges along the other one fade), loses much light in the polarizers, and its "
+        "relief is not a real height map.",
+    ),
+    "dic_bias_nm": HelpEntry(
+        label="DIC bias (nm), 0 = darkest",
+        physics="Path difference between the two DIC beams, set by sliding the objective prism (or a "
+        "de Senarmont compensator). 0 = crossed polarizers: the two beams cancel on the background.",
+        image="0: dark background, edges glow on both sides. Small bias (~50-80 nm): grey background, "
+        "strongest 3D shadow-cast look. Large bias: bright and flat. The sign swaps the lit and "
+        "shadowed side of every cell.",
+        trade_offs="Near zero the relief is strongest but the image is very dark (more lamp or exposure, "
+        "more noise). The shadows come from the bias, not from real light direction or height.",
     ),
     "lamp_percent": HelpEntry(
         label="Lamp intensity (%)",
@@ -102,7 +112,7 @@ HELP: dict[str, HelpEntry] = {
         "out, with halos and fringes around edges. Open: finer detail but faint, washed-out contrast.",
         trade_offs="Brightfield: about 70-80 % of the objective NA; closing it fully trades resolution "
         "for contrast - a classic beginner habit. Phase contrast: open it fully, or it cuts off the "
-        "annulus (dimmer image, then no light at all).",
+        "annulus. DIC: open it wide (70-90 % of the objective NA) for the thinnest in-focus layer.",
     ),
     "filter_cube": HelpEntry(
         label="Filter cube",

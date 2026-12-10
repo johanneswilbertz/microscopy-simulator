@@ -48,6 +48,21 @@ effect is lost; if it lies outside the objective's NA, no direct light
 enters at all (darkfield; second order in phase, not modelled here: the
 weak-object image is then empty).
 
+DIC (Nomarski): prisms split every illumination wave into two copies a
+shear s apart, with a bias phase b between them; the analyzer subtracts
+them: field (E(x + s/2) e^(ib/2) - E(x - s/2) e^(-ib/2)) / 2 (the
+condenser prism cancels the tilt of each illumination direction, so every
+direction sees the same bias). With alpha = 2 pi f.s / 2, to second order:
+
+    I = sin^2(b/2) (1 + A) + sin(b)/2 D + cos^2(b/2) D^2 / 4       (relative to the brightfield background)
+    A(f) = cos(alpha) H_phase(f) Phi(f)        (a brightfield image of the two copies, faint)
+    D(f) = -i sin(alpha) H_abs(f) Phi(f)       (the phase difference across the shear: "relief")
+
+At b = 0 the background is dark and edges light up on both sides (D^2);
+a bias makes D linear, so slopes facing one way get brighter and the
+other way darker (the shadow-cast look), flipping with the sign of b.
+Structures with no gradient along the shear are invisible.
+
 Limits: strictly valid for phase < ~0.5 rad per structure. A cell nucleus
 reaches ~1-2 rad, so contrast there is approximate; `exact_thin_layer_image`
 (slow, for tests) sums the full Abbe images to check the linear model.
@@ -65,6 +80,7 @@ import scipy.fft as sfft
 
 RADIAL_SAMPLES = 256  # samples of C(|f|) between 0 and the cut-off
 RADIAL_CACHE = 4096  # radial transfer tables kept (4 kB each)
+ABERRATION_SAMPLES = 129  # pupil radii at which TransmittedOptics.aberration_rad is given
 
 
 @dataclass(frozen=True)
@@ -79,6 +95,9 @@ class TransmittedOptics:
     ring_na: tuple[float, float] = (0.0, 0.0)  # objective phase ring zone (inner, outer NA); (0, 0) = none
     ring_amplitude: float = 1.0  # amplitude transmission of the phase ring
     ring_phase_rad: float = 0.0  # phase shift of the light passing the ring
+    # Wavefront error of the objective (wrong immersion medium: aberrations.py), radians, sampled at
+    # ABERRATION_SAMPLES pupil radii evenly from NA 0 to objective_na; () = a perfect lens.
+    aberration_rad: tuple[float, ...] = ()
 
     @property
     def pupil_radius_per_um(self) -> float:
@@ -90,12 +109,45 @@ class TransmittedOptics:
         return (self.objective_na + self.condenser_na) / (self.wavelength_nm / 1000.0)
 
 
+@dataclass(frozen=True)
+class DicPrism:
+    """DIC prisms: shear between the two beams (um, at the sample), its direction, and the bias phase."""
+
+    shear_um: float
+    angle_rad: float
+    bias_rad: float
+
+    @property
+    def background(self) -> float:
+        """Clear background relative to brightfield (before polarizer losses): sin^2(b/2)."""
+        return math.sin(self.bias_rad / 2) ** 2
+
+
+def dic_shear_factors(fx_per_um, fy_per_um, prism: DicPrism) -> tuple[np.ndarray, np.ndarray]:
+    """(cos alpha, sin alpha) with alpha = 2 pi (f . shear direction) shear / 2 (module docstring)."""
+    along = np.asarray(fx_per_um) * math.cos(prism.angle_rad) + np.asarray(fy_per_um) * math.sin(prism.angle_rad)
+    alpha = math.pi * prism.shear_um * along
+    return np.cos(alpha), np.sin(alpha)
+
+
+def dic_intensity(brightfield_part: np.ndarray, relief: np.ndarray, prism: DicPrism) -> np.ndarray:
+    """DIC image relative to the brightfield background from A and D (module docstring); never negative."""
+    s, c = math.sin(prism.bias_rad / 2), math.cos(prism.bias_rad / 2)
+    image = s * s * (1.0 + brightfield_part) + s * c * relief + 0.25 * c * c * relief * relief
+    return np.clip(image, 0.0, None)
+
+
 def pupil_factor(f2_per_um2, optics: TransmittedOptics) -> np.ndarray:
-    """Focus-free objective pupil at |f|^2: 0 outside NA / lambda, a e^(i theta) on the phase ring, else 1."""
+    """Focus-free objective pupil at |f|^2: 0 outside NA / lambda, a e^(i theta) on the phase ring, else 1;
+    times e^(i W) for a wavefront error W (aberration_rad)."""
     f2 = np.asarray(f2_per_um2, dtype=float)
     to_na2 = (optics.wavelength_nm / 1000.0) ** 2
     ring = (f2 * to_na2 >= optics.ring_na[0] ** 2) & (f2 * to_na2 <= optics.ring_na[1] ** 2)
     factor = np.where(ring, optics.ring_amplitude * np.exp(1j * optics.ring_phase_rad), 1.0 + 0j)
+    if optics.aberration_rad:
+        na = np.sqrt(f2 * to_na2)
+        samples_na = np.linspace(0.0, optics.objective_na, len(optics.aberration_rad))
+        factor = factor * np.exp(1j * np.interp(na, samples_na, optics.aberration_rad))
     return np.where(f2 <= optics.pupil_radius_per_um**2, factor, 0.0)
 
 
@@ -211,37 +263,49 @@ def transfer_functions(
 
 def weak_object_image(
     phase_rad: np.ndarray, amplitude_loss: np.ndarray, z_planes_um, focus_um: float,
-    optics: TransmittedOptics, pixel_um: float, light_direction: int = 1,
+    optics: TransmittedOptics, pixel_um: float, light_direction: int = 1, prism: DicPrism | None = None,
 ) -> np.ndarray:
-    """Intensity relative to the clear background (1 = no specimen) of a stack of slabs (n_z, y, x).
+    """Intensity relative to the (brightfield) clear background of a stack of slabs (n_z, y, x).
 
     Each slab is imaged with the transfer functions for its defocus
     d = light_direction x (focus - slab height) and the contributions add
-    (module docstring). Simple and exact; brightfield.py has a faster
-    version for the app.
+    (module docstring). With a DIC `prism` (phase only), the summed phase
+    and relief terms are combined by dic_intensity. Simple and exact;
+    brightfield.py has a faster version for the app.
     """
     shape = phase_rad.shape[1:]
     total = np.zeros((shape[0], shape[1] // 2 + 1), dtype=np.complex64)
+    relief = np.zeros_like(total)
     for j, z_um in enumerate(np.asarray(z_planes_um, dtype=float)):
         if not (phase_rad[j].any() or amplitude_loss[j].any()):
             continue
         h_phase, h_abs = transfer_functions(optics, round(light_direction * (focus_um - z_um), 6), pixel_um, shape)
         total += h_phase * sfft.rfft2(phase_rad[j]) + h_abs * sfft.rfft2(amplitude_loss[j])
-    return 1.0 + sfft.irfft2(total, s=shape)
+        relief += h_abs * sfft.rfft2(phase_rad[j])
+    if prism is None:
+        return 1.0 + sfft.irfft2(total, s=shape)
+    cos, sin = dic_shear_factors(sfft.rfftfreq(shape[1], d=pixel_um)[None, :],
+                                 sfft.fftfreq(shape[0], d=pixel_um)[:, None], prism)
+    return dic_intensity(sfft.irfft2(cos * total, s=shape), sfft.irfft2(-1j * sin * relief, s=shape), prism)
 
 
 def exact_thin_layer_image(
     phase_rad: np.ndarray, amplitude_loss: np.ndarray, defocus_um: float, optics: TransmittedOptics,
-    pixel_um: float,
+    pixel_um: float, prism: DicPrism | None = None,
 ) -> np.ndarray:
-    """Reference: the full (non-linear) Abbe image of one slab, relative to the clear background. Slow.
+    """Reference: the full (non-linear) Abbe image of one slab, relative to the brightfield background. Slow.
 
     Sums |field|^2 over the same condenser points as the weak-object model;
     tilted illumination is handled by shifting the pupil (the image intensity
-    does not depend on the tilt's phase ramp).
+    does not depend on the tilt's phase ramp). DIC: the two sheared, biased
+    copies of each field are subtracted, i sin(alpha + b/2) in Fourier space.
     """
     spectrum = np.fft.fft2(np.exp(1j * phase_rad - amplitude_loss))
     fy, fx = np.fft.fftfreq(phase_rad.shape[0], d=pixel_um), np.fft.fftfreq(phase_rad.shape[1], d=pixel_um)
+    if prism is not None:
+        cos, sin = dic_shear_factors(fx[None, :], fy[:, None], prism)
+        b = prism.bias_rad / 2
+        spectrum = spectrum * 1j * (sin * math.cos(b) + cos * math.sin(b))
     image, background = np.zeros(phase_rad.shape), 0.0
     for sx, sy, weight in zip(*condenser_source(optics)):
         pupil = defocused_pupil(fx[None, :] + sx, fy[:, None] + sy, optics, defocus_um)
