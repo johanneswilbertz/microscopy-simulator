@@ -339,6 +339,13 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Check the cost table first. Live cells receive the light dose of every plane, even "
         "with photobleaching off.",
     ),
+    "control_tabs": HelpEntry(
+        label="Settings / Objective / Light / Camera / Z-stack",
+        physics="The controls, grouped in the order of an experiment: choose the sample, the lens, set "
+        "up the light and the camera, then record. Focus, shutter and light path stay above the tabs.",
+        image="Switching tabs changes nothing in the image; only the settings inside them do.",
+        trade_offs="Settings in a hidden tab still apply. ← / → focus the sample after a tab click.",
+    ),
     "view_tabs": HelpEntry(
         label="Live / Results",
         physics="Live shows what the camera sees now. Results keeps the Z-stacks you recorded, with "
