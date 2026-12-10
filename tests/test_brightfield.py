@@ -32,16 +32,17 @@ def _optics(condenser_na: float = 0.4, objective_na: float = 0.75) -> Transmitte
 
 def test_background_scales_with_condenser_aperture_squared_until_the_objective_na():
     def photons(na_c):
-        return bf.background_photons_per_pixel(30.0, na_c, 0.75, 40.0, 100.0, 6.5)
+        return bf.background_photons_per_pixel(30.0, _optics(na_c), 40.0, 100.0, 6.5)
     assert photons(0.4) / photons(0.2) == pytest.approx(4.0)
     assert photons(0.9) == pytest.approx(photons(0.75))  # light beyond the objective NA is not collected
 
 
 def test_background_scales_with_lamp_exposure_and_inverse_magnification_squared():
-    base = bf.background_photons_per_pixel(30.0, 0.4, 0.75, 40.0, 100.0, 6.5)
-    assert bf.background_photons_per_pixel(60.0, 0.4, 0.75, 40.0, 100.0, 6.5) == pytest.approx(2 * base)
-    assert bf.background_photons_per_pixel(30.0, 0.4, 0.75, 40.0, 50.0, 6.5) == pytest.approx(base / 2)
-    assert bf.background_photons_per_pixel(30.0, 0.4, 0.75, 10.0, 100.0, 6.5) == pytest.approx(16 * base)
+    optics = _optics(0.4)
+    base = bf.background_photons_per_pixel(30.0, optics, 40.0, 100.0, 6.5)
+    assert bf.background_photons_per_pixel(60.0, optics, 40.0, 100.0, 6.5) == pytest.approx(2 * base)
+    assert bf.background_photons_per_pixel(30.0, optics, 40.0, 50.0, 6.5) == pytest.approx(base / 2)
+    assert bf.background_photons_per_pixel(30.0, optics, 10.0, 100.0, 6.5) == pytest.approx(16 * base)
 
 
 def test_fast_radial_transfer_equals_the_direct_condenser_sum():
@@ -136,7 +137,7 @@ def test_strong_sphere_focuses_light_below_it():
 
 # --- The microscope in brightfield ------------------------------------------------
 
-def _settings(name, illumination="Brightfield", **changes):
+def _settings(name, illumination="Transmitted light", **changes):
     base = dict(specimen_name=name, objective_name="40x / 0.75 Dry", focus_um=1.0, laser_power_mw=10.0,
                 exposure_ms=100.0, illumination=illumination)
     return AcquisitionSettings(**(base | changes))
@@ -150,7 +151,7 @@ def test_brightfield_background_matches_the_lamp_model_and_fluorescence_is_off()
     microscope = VirtualMicroscope(seed=0)
     settings = _settings("Fixed cells (DAPI, EGFP, mCherry)", stage_xy_um=(400.0, 400.0))
     assert microscope.visible_dyes(settings) == []
-    expected = bf.background_photons_per_pixel(settings.lamp_percent, settings.condenser_na, 0.75, 40.0,
+    expected = bf.background_photons_per_pixel(settings.lamp_percent, microscope.transmitted_optics(settings), 40.0,
                                                 settings.exposure_ms, microscope.camera.pixel_size_um)
     image = microscope.mean_photon_image(settings)
     assert np.median(image) == pytest.approx(expected, rel=0.01)
@@ -178,7 +179,8 @@ def test_brightfield_frame_is_a_camera_image():
 
 
 def test_full_condenser_constant_is_the_reference_aperture():
-    assert bf.background_photons_per_pixel(100.0, CONDENSER_MAX_NA, 1.4, 1.0, 1.0, 1.0) == pytest.approx(
+    full = TransmittedOptics(1.4, CONDENSER_MAX_NA, 550.0, 1.334)
+    assert bf.background_photons_per_pixel(100.0, full, 1.0, 1.0, 1.0) == pytest.approx(
         bf.LAMP_PHOTONS_PER_UM2_PER_MS * bf.OPTICS_TRANSMISSION)
     assert math.isfinite(bf.LAMP_PHOTONS_PER_UM2_PER_MS)
 

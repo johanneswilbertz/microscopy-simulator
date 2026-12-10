@@ -102,7 +102,7 @@ def axial_nyquist_step_for(microscope: VirtualMicroscope, acquisitions: dict[str
         na = microscope.effective_numerical_aperture(settings)
         labels = microscope.visible_dyes(settings) or microscope.specimen(settings.specimen_name).labels
         wavelengths_nm = [microscope.fluorophores[label].emission_wavelength_nm for label in labels]
-        if settings.brightfield or not wavelengths_nm:  # transmitted light: the green imaging wavelength
+        if settings.transmitted or not wavelengths_nm:  # transmitted light: the green imaging wavelength
             wavelengths_nm = [TRANSMITTED_WAVELENGTH_NM]
         steps += [axial_nyquist_step_um(nm, na, n) for nm in wavelengths_nm]
     return min(steps)

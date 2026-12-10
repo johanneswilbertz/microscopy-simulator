@@ -43,10 +43,15 @@ def snap_range_to_steps(black_adu: float, white_adu: float, steps: list[int]) ->
 def auto_contrast_limits(
     adu: np.ndarray, low_percentile: float = 0.1, high_percentile: float = 99.9
 ) -> tuple[float, float]:
-    """Stretch between two percentiles of the image (like 'auto' in acquisition software)."""
+    """Stretch between two percentiles of the image (like 'auto' in acquisition software).
+
+    A flat image (e.g. every pixel saturated) shows white, or black if it is all zero.
+    """
     sample = adu[::2, ::2]  # a quarter of the pixels is plenty and 4x faster
     black, white = np.percentile(sample, (low_percentile, high_percentile))
-    return float(black), float(max(white, black + 1.0))
+    if white - black < 1.0:
+        return (float(black) - 1.0, float(black)) if black > 0 else (0.0, 1.0)
+    return float(black), float(white)
 
 
 def to_display_rgb(

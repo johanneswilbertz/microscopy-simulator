@@ -457,6 +457,12 @@ def _(
             start=1, stop=100, step=1, value=presets.LAMP_DEFAULT_PERCENT, show_value=True, full_width=True,
             label=HELP["lamp_percent"].label,
         ),
+        "condenser": mo.ui.dropdown(
+            options=list(presets.CONDENSER_POSITIONS), value=presets.CONDENSER_POSITIONS[0],
+            label=HELP["condenser"].label,
+            # Phase annuli pass ~1 % of the open condenser's light: start again from auto levels.
+            on_change=lambda _: set_manual_levels({}),
+        ),
         "condenser_na": mo.ui.slider(
             start=0.05, stop=presets.CONDENSER_MAX_NA, step=0.05, value=presets.CONDENSER_DEFAULT_NA,
             show_value=True, full_width=True, label=HELP["condenser_na"].label,
@@ -691,9 +697,9 @@ def _(
 ):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
-    brightfield = controls["illumination"].value == "Brightfield"
-    # Brightfield shows one transmitted-light image (multi-channel is fluorescence only, for now).
-    multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not brightfield
+    transmitted = controls["illumination"].value == "Transmitted light"
+    # Transmitted light shows one image (multi-channel is fluorescence only, for now).
+    multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not transmitted
     excitation_mode = controls["excitation_mode"].value
     _lasers_nm = tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
     settings = AcquisitionSettings(
@@ -710,6 +716,7 @@ def _(
         illumination=controls["illumination"].value,
         lamp_percent=float(controls["lamp_percent"].value),
         condenser_na=round(float(controls["condenser_na"].value), 2),
+        condenser=controls["condenser"].value,
     )
     channel_settings = [
         ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
@@ -1033,25 +1040,30 @@ def _(
         r, g, b = (int(255 * c) for c in presets.CHANNELS[name].color_rgb)
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding-left:10px">{slider.text}</div>')
 
-    _brightfield = controls["illumination"].value == "Brightfield"
-    _multi = controls["acquisition_mode"].value == "Multi-channel" and not _brightfield
+    _transmitted = controls["illumination"].value == "Transmitted light"
+    _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
     _frame_names = [n for n, row in controls["channels"].value.items() if row["on"]] if _multi else ["Camera"]
     _items = [_item("specimen"), _item("objective"), _item("immersion"),
               with_help("focus_drive", focus_drive, hints_on), _item("illumination")]
-    if _brightfield:
-        _items += [_item("lamp_percent"), _item("condenser_na"), _item("exposure_ms")]
+    if _transmitted:
+        # The aperture diaphragm stays in every turret position (it can clip a phase annulus).
+        _items += [_item("lamp_percent"), _item("condenser"), _item("condenser_na"), _item("exposure_ms")]
     else:
         _items += [_item("acquisition_mode")]
-    if _brightfield:
+    if _transmitted:
         pass
     elif _multi:
         _items += [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS]
     else:
         _items += [_item("filter_cube"), _item("laser_lines")]
-        # A power slider for each laser line that is switched on.
+        # A power slider for each laser line that is switched on. All sliders stay in the panel
+        # (lines that are off are only hidden): inserting a slider above another one makes the
+        # marimo frontend wire the moved slider to its neighbour, so dragging one moves both.
         _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
-        _items += [with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on)
-                   for label in controls["laser_power_mw"] if label in _on]
+        _items += [mo.Html(
+            f'<div style="display:{"block" if label in _on else "none"}">'
+            f'{with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on).text}</div>'
+        ) for label in controls["laser_power_mw"]]
         _items += [_item("exposure_ms")]
     _items += [with_help("shutter", shutter, hints_on), with_help("photobleaching", photobleaching, hints_on)]
     _items += [_item("binning")]
