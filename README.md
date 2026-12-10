@@ -56,7 +56,6 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
-- [ ] Deconvolution (post-processing of recorded $Z$-stacks): how acquisition choices (Z step, stack depth, signal-to-noise, sampling) decide what can be recovered
 - [ ] Guided challenges
 - [ ] End-to-end browser tests
 
@@ -160,10 +159,6 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Phase contrast:** separate Ph1 / Ph2 / Ph3 objectives and a condenser turret. The objective's ring advances the direct light by a quarter wave and passes 25 % of it (positive, dark contrast), giving the typical halos and shade-off. A wrong annulus loses the effect.
 - **DIC:** Nomarski prisms shear the beam by 0.4 λ/NA at 45°; the bias slider runs from −λ/4 to +λ/4 (0 = darkest background, edges bright on both sides; the sign flips the shadow side). Polarizer and analyzer pass 35 % of the lamp light. Beads use an exact 2D patch (a DIC image is not round).
 - **Not modelled:** darkfield (an annulus outside the objective NA gives a black image), Köhler misalignment, strong scattering in thick tissue.
-
-### Planned models
-
-- **Deconvolution** as a post-processing step on recorded $Z$-stacks.
 
 ### Specimens & labels
 

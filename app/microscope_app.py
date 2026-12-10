@@ -58,7 +58,8 @@ def _():
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE,
-        TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS,
+        TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
+        HIDDEN_SETTING_NOTE,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -85,6 +86,7 @@ def _():
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
+        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, HIDDEN_SETTING_NOTE,
         max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
@@ -615,6 +617,14 @@ def _(HELP, get_bleaching_default, mo):
 
 
 @app.cell
+def _(HELP, mo):
+    # Show all: beginner / expert view of the control panel (like "Show All" in ZEN). Its own
+    # control, so switching it rebuilds only the control panel, never the image.
+    show_all = mo.ui.switch(value=False, label=HELP["show_all"].label)
+    return (show_all,)
+
+
+@app.cell
 def _(HELP, get_live_stops, mo):
     # Its own cell: rebuilt closed after each Z-stack (live view stops, so the
     # sample gets no light while the student looks at the result).
@@ -1034,9 +1044,10 @@ def _(
 
 @app.cell
 def _(
-    HELP, controls, display_controls, focus_drive, html, live_zstack, manual_display_from_image, manual_display_range,
-    manual_range_label, mo, panel_tab, photobleaching, presets, shutter, zstack_record, zstack_set_bottom,
-    zstack_set_top, zstack_step_um,
+    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, HELP, HIDDEN_SETTING_NOTE, controls, display_controls,
+    focus_drive, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
+    mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
+    zstack_step_um,
 ):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
@@ -1072,6 +1083,13 @@ def _(
         """Hide without removing: the panel structure stays the same (see the layout note below)."""
         return mo.Html(f'<div style="display:{"block" if visible else "none"}">{element.text}</div>')
 
+    def _advanced(key, default, shown_value):
+        """A setting shown only with Show all. Hidden, it still applies: if it differs from its default,
+        a note says so (shown_value: the value as the student saw it)."""
+        changed = controls[key].value != default
+        note = mo.md(HIDDEN_SETTING_NOTE.format(label=HELP[key].label, value=shown_value))
+        return mo.vstack([_shown(_item(key), show_all.value), _shown(note, changed and not show_all.value)], gap=0)
+
     def _channel_card(name):
         """One channel row: on/off, laser power, exposure, framed in the channel's false color."""
         row = controls["channels"][name]
@@ -1097,7 +1115,9 @@ def _(
         r, g, b = (int(255 * c) for c in presets.TRANSMITTED_CHANNEL_COLOR_RGB)
         parts = mo.vstack([
             _shown(with_help("transmitted_channel_on", row["on"], hints_on), framed),
-            _item("lamp_percent"), _item("condenser"), _item("condenser_na"), _dic_bias(),
+            _item("lamp_percent"), _item("condenser"),
+            _advanced("condenser_na", presets.CONDENSER_DEFAULT_NA, f'NA {controls["condenser_na"].value:g}'),
+            _dic_bias(),
             _shown(with_help("transmitted_channel_exposure_ms", row["exposure_ms"], hints_on), framed),
         ], gap=0.4 if framed else 1.1)
         frame = f"border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px" if framed else ""
@@ -1127,7 +1147,8 @@ def _(
         _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on)
         for label in controls["laser_power_mw"]], gap=1.1)
     _multi_fluorescence = mo.vstack(
-        [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS], gap=1.1)
+        [_advanced("excitation_mode", EXCITATION_MODES[0], controls["excitation_mode"].value)]
+        + [_channel_card(name) for name in presets.CHANNELS], gap=1.1)
     _light_tab = mo.vstack([
         _shown(_item("acquisition_mode"), not _transmitted),
         _shown(_single_fluorescence, not _transmitted and not _multi),
@@ -1138,10 +1159,17 @@ def _(
     _tab_contents = {
         # Settings: what the sample is and how the simulator behaves (practice switches).
         "Settings": mo.vstack([_item("specimen"), with_help("photobleaching", photobleaching, hints_on),
-                               _item("didactic_hints")], gap=1.1),
+                               _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
         "Objective": mo.vstack([_item("objective"), _item("immersion")], gap=1.1),
         "Light": _light_tab,
-        "Camera": mo.vstack([_item("binning")], gap=1.1),
+        "Camera": mo.vstack([
+            mo.md(CAMERA_FACTS.format(
+                name="sCMOS", pixel_um=microscope.camera.pixel_size_um, bits=microscope.camera.bit_depth,
+                max_adu=microscope.camera.max_adu, qe_percent=100 * microscope.camera.quantum_efficiency,
+                read_noise_e=microscope.camera.read_noise_e)),
+            _advanced("binning", 1, f'{controls["binning"].value} x {controls["binning"].value}'),
+            _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
+        ], gap=1.1),
         # Range from two focus positions, step, cost table (live_zstack), record.
         "Z-stack": mo.vstack([mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
                                          with_help("zstack_set_top", zstack_set_top, hints_on)],

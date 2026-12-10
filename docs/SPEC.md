@@ -36,11 +36,7 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
    - Show the cost of a stack before recording it: acquisition time and light dose (bleaching, and phototoxicity in live cells).
    - Inspect recorded stacks with a plane browser, a **maximum intensity projection (MIP)**, and an **XZ side view** that reveals the elongated widefield PSF and out-of-focus blur.
 
-7. **Post-Processing: Deconvolution (after acquisition, later milestone):**
-   - Deconvolution is image processing applied to recorded $Z$-stacks, not a live microscope control. Apply it to a recorded stack (e.g., Richardson-Lucy with the simulator's own PSF) and compare raw vs. processed data.
-   - Teach that acquisition choices decide what can be recovered: $Z$ step (Nyquist), stack depth (capturing the blur above and below the sample), signal-to-noise (noise amplification and artifacts), and pixel sampling.
-
-8. **Synthetic Specimens, Navigation & Guided Pedagogy:**
+7. **Synthetic Specimens, Navigation & Guided Pedagogy:**
    - Library of procedural 3D specimens (e.g., mammalian cultured cells, *C. elegans*, zebrafish embryos, *Arabidopsis*) with realistic stainings (e.g., DAPI, GFP/Alexa 488, mCherry/Alexa 568, MitoTracker) and tissue autofluorescence (e.g., gut granules, yolk, chlorophyll).
    - XY stage navigation paired with a low-magnification **slide mini-map** so students do not get lost at high magnification.
    - Guided challenge presets (e.g., *"Image a 3-color sample without bleed-through or saturation"*, *"Find the mitotic spindle without bleaching it"*).

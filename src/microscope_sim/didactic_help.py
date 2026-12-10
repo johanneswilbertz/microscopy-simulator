@@ -310,7 +310,7 @@ HELP: dict[str, HelpEntry] = {
         physics="Stores the current focus position as the lowest plane of the Z-stack.",
         image="The live image does not change; the stored position appears in the stack table below.",
         trade_offs="Focus down until the structures of interest have just gone out of focus, then a "
-        "little further: the blur below the sample is part of the data (XZ view, deconvolution). "
+        "little further: the blur below the sample is part of the data (see the XZ side view). "
         "Every extra plane costs time and light.",
     ),
     "zstack_set_top": HelpEntry(
@@ -338,6 +338,13 @@ HELP: dict[str, HelpEntry] = {
         "tab. Open the shutter on the Live tab to continue.",
         trade_offs="Check the cost table first. Live cells receive the light dose of every plane, even "
         "with photobleaching off.",
+    ),
+    "show_all": HelpEntry(
+        label="Show all",
+        physics="Shows the advanced settings: sequential or simultaneous excitation, the condenser "
+        "aperture and camera binning. Off, they keep sensible defaults.",
+        image="No effect on the image by itself; the settings it reveals do change it.",
+        trade_offs="Start with it off. A setting changed and then hidden still applies; a note says so.",
     ),
     "control_tabs": HelpEntry(
         label="Settings / Objective / Light / Camera / Z-stack",
@@ -487,6 +494,14 @@ DISPLAY_CLIPPED_NOTE = (
     "(Black / white). The camera data are fine. Press **Set from image** or choose **Auto contrast**."
 )
 DISPLAY_CLIPPED_SIDES = {"white": "above", "black": "below"}
+# Control panel, Show all off: an advanced setting that still differs from its default.
+HIDDEN_SETTING_NOTE = "*{label}: **{value}** (changed earlier; turn on **Show all** in Settings to change it).*"
+# Camera tab: what the simulated camera is, always shown. Without Show all, a pointer to its settings.
+CAMERA_FACTS = (
+    "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), detects "
+    "{qe_percent:.0f} % of the photons that reach it, read noise {read_noise_e:g} e⁻ per pixel."
+)
+CAMERA_SHOW_ALL_NOTE = "*Binning: turn on **Show all** in Settings.*"
 # Under a maximum intensity projection of a transmitted-light stack.
 TRANSMITTED_PROJECTION_NOTE = (
     "**A projection does not suit transmitted light.** Transparent cells are seen as small brighter and "
