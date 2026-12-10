@@ -496,6 +496,14 @@ DISPLAY_CLIPPED_NOTE = (
 DISPLAY_CLIPPED_SIDES = {"white": "above", "black": "below"}
 # Control panel, Show all off: an advanced setting that still differs from its default.
 HIDDEN_SETTING_NOTE = "*{label}: **{value}** (changed earlier; turn on **Show all** in Settings to change it).*"
+# Control panel: why a control is greyed out. Shown under the control (always, also with hints off:
+# a control that cannot be used needs a reason), only where the constraint itself teaches something.
+GREYED_OUT_REASONS: dict[str, str] = {
+    "immersion": "This lens works {working_distance_mm:g} mm above the coverslip: no drop bridges that gap, "
+    "so it always images through air.",
+    "dic_bias_nm": "Needs the DIC turret position: without the Nomarski prisms there is no beam shear to bias.",
+    "zstack_record": "Set the bottom and the top of the stack first.",
+}
 # Camera tab: what the simulated camera is, always shown. Without Show all, a pointer to its settings.
 CAMERA_FACTS = (
     "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), detects "

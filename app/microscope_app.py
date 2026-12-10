@@ -59,7 +59,7 @@ def _():
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
-        HIDDEN_SETTING_NOTE,
+        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -86,7 +86,7 @@ def _():
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
-        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, HIDDEN_SETTING_NOTE,
+        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
         max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
@@ -1044,8 +1044,8 @@ def _(
 
 @app.cell
 def _(
-    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, HELP, HIDDEN_SETTING_NOTE, controls, display_controls,
-    focus_drive, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
+    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, GREYED_OUT_REASONS, HELP, HIDDEN_SETTING_NOTE, controls,
+    display_controls, focus_drive, get_z_bottom, get_z_top, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
 ):
@@ -1083,6 +1083,17 @@ def _(
         """Hide without removing: the panel structure stays the same (see the layout note below)."""
         return mo.Html(f'<div style="display:{"block" if visible else "none"}">{element.text}</div>')
 
+    def _greyed(element, usable, reason):
+        """Grey out a control that cannot be used now, with its physical reason underneath. The
+        structure stays the same whether usable or not (marimo's own `disabled` would rebuild the
+        control, which the frontend handles badly; marimo drops the `inert` attribute). The style
+        blocks the mouse; a keyboard change is harmless, because the physics ignores it here."""
+        lock = "" if usable else ' style="opacity:.45;pointer-events:none"'
+        return mo.Html(
+            f"<div><div{lock}>{element.text}</div>"
+            f'<div style="display:{"none" if usable else "block"};font-size:12px;line-height:1.35;color:#6b7280;'
+            f'margin-top:3px">{html.escape(reason)}</div></div>')
+
     def _advanced(key, default, shown_value):
         """A setting shown only with Show all. Hidden, it still applies: if it differs from its default,
         a note says so (shown_value: the value as the student saw it)."""
@@ -1102,10 +1113,9 @@ def _(
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
 
     def _dic_bias():
-        """The DIC bias slider, hidden (not removed) outside DIC: removing it would shift the controls
-        below it, which the marimo frontend renders blank (see the laser power sliders)."""
-        shown = controls["condenser"].value == presets.DIC_POSITION
-        return mo.Html(f'<div style="display:{"block" if shown else "none"}">{_item("dic_bias_nm").text}</div>')
+        """The DIC bias slider, greyed out outside the DIC turret position (it needs the prisms)."""
+        return _greyed(_item("dic_bias_nm"), controls["condenser"].value == presets.DIC_POSITION,
+                       GREYED_OUT_REASONS["dic_bias_nm"])
 
     def _transmitted_card(framed):
         """Lamp, turret, aperture and bias, shared by transmitted-light mode and the multi-channel
@@ -1142,6 +1152,7 @@ def _(
     # The panel structure never changes: every control is always rendered and controls of the other
     # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
     # their neighbours (dragging one moves both) or render them blank.
+    _objective = presets.OBJECTIVES[controls["objective"].value]
     _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
     _single_fluorescence = mo.vstack([_item("filter_cube"), _item("laser_lines")] + [
         _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on)
@@ -1160,7 +1171,10 @@ def _(
         # Settings: what the sample is and how the simulator behaves (practice switches).
         "Settings": mo.vstack([_item("specimen"), with_help("photobleaching", photobleaching, hints_on),
                                _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
-        "Objective": mo.vstack([_item("objective"), _item("immersion")], gap=1.1),
+        # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
+        "Objective": mo.vstack([_item("objective"), _greyed(
+            _item("immersion"), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
+            GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
         "Light": _light_tab,
         "Camera": mo.vstack([
             mo.md(CAMERA_FACTS.format(
@@ -1175,7 +1189,9 @@ def _(
                                          with_help("zstack_set_top", zstack_set_top, hints_on)],
                                         justify="start", gap=0.6),
                               with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack,
-                              with_help("zstack_record", zstack_record, hints_on)], gap=1.1),
+                              _greyed(with_help("zstack_record", zstack_record, hints_on),
+                                      get_z_bottom() is not None and get_z_top() is not None,
+                                      GREYED_OUT_REASONS["zstack_record"])], gap=1.1),
     }
     # Tab contents are rendered apart from the page (shadow DOM), so each carries the hover-card styles.
     control_tabs = mo.ui.tabs(
