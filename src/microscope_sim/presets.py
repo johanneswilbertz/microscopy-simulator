@@ -310,7 +310,28 @@ HOECHST = Fluorophore(
     photostability_half_life_s=20.0,  # estimate, as for DAPI
 )
 
-FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY)}
+# Synthetic dyes for fixed-cell stains (cytoskeleton specimen): phalloidin-Alexa
+# Fluor 488 on F-actin, an anti-tubulin antibody with Alexa Fluor 647 on
+# microtubules (the far-red Cy5 channel). Peaks, extinction coefficients and
+# quantum yields as published by the manufacturer (Thermo Fisher). Widths tuned
+# like the others: Alexa 488 ~0.97 at 488 nm, Alexa 647 ~0.95 at 640 nm and
+# ~0.01 at 561 nm. Photostability: no value on the Shaner et al. scale exists
+# for synthetic dyes; estimates (both are known to be more photostable than
+# fluorescein and EGFP under widefield light).
+ALEXA488 = Fluorophore(
+    "Alexa 488", 496.0, 519.0, extinction_coefficient_per_m_cm=71_000.0, quantum_yield=0.92,
+    excitation_sigma_blue_nm=35.0, excitation_sigma_red_nm=12.0,
+    emission_sigma_blue_nm=10.0, emission_sigma_red_nm=28.0,
+    photostability_half_life_s=300.0,  # estimate
+)
+ALEXA647 = Fluorophore(
+    "Alexa 647", 650.0, 665.0, extinction_coefficient_per_m_cm=239_000.0, quantum_yield=0.33,
+    excitation_sigma_blue_nm=30.0, excitation_sigma_red_nm=14.0,
+    emission_sigma_blue_nm=10.0, emission_sigma_red_nm=30.0,
+    photostability_half_life_s=200.0,  # estimate
+)
+
+FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647)}
 
 
 @dataclass(frozen=True)

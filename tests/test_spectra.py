@@ -12,7 +12,10 @@ from microscope_sim.spectra import (
     emission_fraction, emission_spectrum, relative_excitation, usable_laser_lines_nm,
 )
 
-CELLS, LIVE_CELLS, BEADS = list(SPECIMEN_FACTORIES)[:3]
+CELLS, LIVE_CELLS, BEADS = (
+    "Fixed cells (DAPI, EGFP, mCherry)", "Live cells (Hoechst, EGFP, mito-mCherry)", "Multi-color beads (sub-resolution)",
+)
+assert {CELLS, LIVE_CELLS, BEADS} <= set(SPECIMEN_FACTORIES)
 DAPI_CUBE, GFP_CUBE, RED_CUBE, CY5_CUBE, QUAD_CUBE = (FILTER_CUBES[name] for name in FILTER_CUBES)
 OBJ_40X = OBJECTIVES["40x / 0.75 Dry"]
 

@@ -8,7 +8,10 @@ import pytest
 from microscope_sim.display import auto_contrast_limits, to_display_rgb
 from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope
 
-CELLS, LIVE_CELLS, BEADS = list(SPECIMEN_FACTORIES)[:3]
+CELLS, LIVE_CELLS, BEADS = (
+    "Fixed cells (DAPI, EGFP, mCherry)", "Live cells (Hoechst, EGFP, mito-mCherry)", "Multi-color beads (sub-resolution)",
+)
+assert {CELLS, LIVE_CELLS, BEADS} <= set(SPECIMEN_FACTORIES)
 
 
 @pytest.fixture(scope="module")

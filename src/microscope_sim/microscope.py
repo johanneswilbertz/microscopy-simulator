@@ -56,10 +56,12 @@ from .phototoxicity import (
 from .spectra import usable_laser_lines_nm
 from .specimens import Specimen, bead_slide, microsphere_slide
 from .cells import cell_culture, live_cell_culture
+from .cytoskeleton import cytoskeleton_culture
 
 SPECIMEN_FACTORIES = {
     "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
     "Live cells (Hoechst, EGFP, mito-mCherry)": lambda: live_cell_culture(seed=1),
+    "Fixed cells, cytoskeleton (DAPI, actin, tubulin)": lambda: cytoskeleton_culture(seed=1),
     "Multi-color beads (sub-resolution)": lambda: bead_slide(
         250, field_um=340.0, seed=1, labels=("DAPI", "EGFP", "mCherry"),
     ),
