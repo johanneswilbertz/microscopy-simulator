@@ -55,7 +55,8 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Transmitted light: brightfield, phase contrast, DIC, condenser aperture, transmitted channel in multi-channel images and $Z$-stacks
 - [x] Arrow-key fine focus
 - [x] Control panel in workflow tabs: always-visible focus strip, *Show all* for advanced settings, greyed-out controls with their physical reason
-- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
+- [x] Cytoskeleton specimen: DAPI, phalloidin–Alexa 488 (actin), anti-tubulin–Alexa 647 (microtubules), drawn as conserving lines
+- [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view)
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
 - [ ] Guided challenges
@@ -102,7 +103,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 
 ### Dyes, spectra, laser lines & filter cubes *(implemented)*
 
-- **Dyes:** DAPI (358/461 nm), Hoechst 33342 (350/461 nm; ε ≈ 45,000 M⁻¹cm⁻¹, QY ≈ 0.4 when bound to DNA), EGFP (488/507 nm) and mCherry (587/610 nm), with published extinction coefficients and quantum yields.
+- **Dyes:** DAPI (358/461 nm), Hoechst 33342 (350/461 nm; ε ≈ 45,000 M⁻¹cm⁻¹, QY ≈ 0.4 when bound to DNA), EGFP (488/507 nm), mCherry (587/610 nm), Alexa Fluor 488 (496/519 nm; ε ≈ 71,000 M⁻¹cm⁻¹, QY ≈ 0.92) and Alexa Fluor 647 (650/665 nm; ε ≈ 239,000 M⁻¹cm⁻¹, QY ≈ 0.33), with published extinction coefficients and quantum yields.
 - **Spectra:** smooth approximations, namely a two-sided Gaussian plus a red vibronic shoulder for emission. They are tuned to the values that matter for the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm, EGFP ~0.1 at 405 nm, mCherry ~0.09 at 488 nm) and the emission tails.
 - **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off with its own power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
 - **Image formation per dye:** each dye is imaged with its own emission-wavelength PSF. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
@@ -127,7 +128,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 ### Photobleaching *(implemented)*
 
 - **Model:** every absorbed photon destroys a molecule with probability Φ_b, so the surviving fraction is exp(−Φ_b · k_exc · t). k_exc is the same excitation rate that sets the image brightness: it follows laser power, the dye's absorption at each laser line (cross-excitation bleaches too) and the field size (at the same power, 100x bleaches (100/40)² ≈ 6x faster than 40x).
-- **Bleaching yields** from the photostability of Shaner et al. 2005 (*Nat. Methods* 2:905; time from 1,000 to 500 emitted photons/s per molecule under widefield arc-lamp light): EGFP t½ = 174 s, mCherry 96 s. DAPI has no comparable published value; t½ = 20 s is an estimate (it fades and photoconverts quickly under UV). Bleaching is linear in irradiance; above ~100 W/cm² real proteins deviate.
+- **Bleaching yields** from the photostability of Shaner et al. 2005 (*Nat. Methods* 2:905; time from 1,000 to 500 emitted photons/s per molecule under widefield arc-lamp light): EGFP t½ = 174 s, mCherry 96 s. DAPI has no comparable published value; t½ = 20 s is an estimate (it fades and photoconverts quickly under UV). The Alexa dyes have no value on this scale either: t½ = 300 s (Alexa 488) and 200 s (Alexa 647) are **approximations** (both are more photostable than fluorescein and EGFP). Bleaching is linear in irradiance; above ~100 W/cm² real proteins deviate.
 - **Where:** the laser beam is round and Gaussian, $I(r) = I_0\,e^{-2r^2/w^2}$, with its $1/e^2$ radius $w$ = 1.4x the camera field width, so it overfills the camera. The image corners get ~60 % of the center irradiance (uneven illumination, visible in the image), and bleaching is strongest in the middle and reaches the sample around the field. Laser power and irradiance figures are means over the camera field. Light passes through the full depth of the sample, so bleaching is stored as a 2D map per dye over stage coordinates (4 µm grid; the beam is ≥ 90 µm wide). Moving the stage reveals a round, soft-edged bleached spot.
 - **Time:** with the shutter open, the sample is lit continuously in real time (live view); closing the shutter stops bleaching and shows the camera's dark frame. In live multi-channel imaging, sequential mode lights each laser only during its own exposure, simultaneous excitation keeps all lasers on.
 - **Practice mode:** photobleaching starts switched off, so beginners can learn exposure and power first. Bleaching done so far stays when it is switched off; reloading the page gives a fresh sample.
@@ -178,14 +179,16 @@ Specimens are procedural 3D volumes, reproducible from a seed:
 - **Available:** adherent cultured cells (U2OS-like, ~50 % confluent) with DAPI-stained nuclei, EGFP-labeled vesicles and cytosolic mCherry; a slide of sub-resolution multi-color beads (each bead carries all three dyes).
 - **Cell-to-cell variation (biology-grounded):** spread area varies log-normally (median ~1,250 µm²) with irregular outlines and lamellipodia; cells are in G1/S/G2 (DAPI signal from 2N to 4N, larger nuclei in G2) or ~5 % in mitosis (rounded, with a metaphase plate or two anaphase plates). Nuclei have grainy chromatin, 1-4 DAPI-poor nucleoli, a brighter rim and heterochromatin foci. mCherry is mostly cytoplasmic (nuclear level 15-35 % of the cytoplasm, modeled in 3D) and mimics transient transfection: ~30 % of cells do not express it and expression varies ~10-fold between the rest. Stain textures are smoothed random noise, so they have no preferred direction. Vesicles cluster around the nucleus. Simplification: mitotic cells are capped at 6.5 µm height (real: 12-18 µm) to limit the number of simulated depth planes.
 - **Live cells:** the same kind of culture (interphase only) with live-cell labels: Hoechst 33342 nuclei (cell-permeant, unlike DAPI), cytosolic EGFP from a stable line (~3 % silenced cells, ~1.5-fold spread) and mitochondria with matrix-targeted mCherry. Mitochondria are smooth random tubules (median ~3 µm, 0.8-12 µm; ~0.15 µm of tubule per µm² of cell, ~200 µm per cell), denser around the nucleus and spread over the cytoplasm height. They are drawn as chains of points 0.1 µm apart, so each tubule is as thin as a point (real: ~0.3 µm, close to the resolution limit).
-- **Planned:** cytoskeleton; *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
+- **Cytoskeleton (fixed cells):** the same interphase cells with DAPI nuclei, phalloidin–Alexa 488 on actin and anti-tubulin–Alexa 647 on microtubules (Cy5 cube). 150–250 microtubules per cell grow from a centrosome beside the nucleus, curve gently, pass over the nucleus, run along the cell edge for 1–4 µm and stop (~400 dyes/µm). 10–40 straight stress fibres per cell lie near the glass along the cell's long axis (~2,000–5,500 dyes/µm), 0–4 thinner cap fibres arch over the nucleus, and a diffuse cortex fills the cell, brighter at its edge and nearly absent from the nucleus. Filaments are 7–25 nm thick, far below the resolution, so they are stored as polylines (float32) and drawn on demand as lines of points at least two per grid pixel: each segment is cut into equal pieces whose dye content sits at their centers, so the total is exact at every magnification and no vertex is counted twice. Their apparent width is the PSF's (~0.5 λ/NA: ~0.2 µm at NA 1.4, ~1.1 µm at NA 0.3).
+- **Planned:** *C. elegans* (autofluorescent gut granules); zebrafish embryos (thick tissue, autofluorescent yolk); *Arabidopsis* (cell walls, chlorophyll autofluorescence). Tissue specimens fill the field of view at every magnification.
 
 | Planned label | Target | Excitation line |
 |---------------|--------|-----------------|
 | DAPI / Hoechst            | DNA (nuclei)          | 405 nm |
-| GFP / Alexa Fluor 488     | Proteins / antibodies | 488 nm |
+| GFP / Alexa Fluor 488 (both built in) | Proteins / antibodies, phalloidin | 488 nm |
 | mCherry / Alexa Fluor 568 | Proteins / antibodies | 561 nm |
 | MitoTracker (red / deep red variants) | Mitochondria | 561 / 640 nm |
+| Alexa Fluor 647 (built in)  | Antibodies (anti-tubulin) | 640 nm |
 
 ### Architecture
 

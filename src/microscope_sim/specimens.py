@@ -105,6 +105,57 @@ class PointCloud:
         return (float(z_um.min()), float(z_um.max())) if z_um.size else (0.0, 0.0)
 
 
+@dataclass(frozen=True, eq=False)
+class Filaments:
+    """Many thin labeled fibres of one dye (microtubules, actin bundles) as polylines.
+
+    Filament i runs through vertices_um[starts[i]:starts[i + 1]] (at least two
+    vertices each) and carries `fluorophores_per_um[i]` along its length. The
+    fibres are only ~25 nm thick, far below any optical resolution, so they
+    are drawn as lines: rasterize() spreads each segment over points spaced
+    finer than the grid pixel (see _deposit_filaments). Stored as float32 to
+    save memory; compared by identity, like PointCloud.
+    """
+
+    vertices_um: np.ndarray  # (n, 3) float32: x, y, z of each vertex
+    starts: np.ndarray  # (m + 1,) int: first vertex of each filament, then n
+    fluorophores_per_um: np.ndarray  # (m,) float32: dye molecules per um of fibre
+    label: str
+
+    def segments(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(start points, end points, fluorophores per um) of every straight segment, float64."""
+        counts = np.diff(self.starts)
+        last = self.starts[1:] - 1  # a filament's last vertex starts no segment
+        first_of_pair = np.delete(np.arange(max(len(self.vertices_um) - 1, 0)), last[:-1])
+        vertices = self.vertices_um.astype(np.float64)
+        per_um = np.repeat(self.fluorophores_per_um.astype(np.float64), counts - 1)
+        return vertices[first_of_pair], vertices[first_of_pair + 1], per_um
+
+    @property
+    def total_fluorophores(self) -> float:
+        """Sum over segments of length x fluorophores per um."""
+        a, b, per_um = self.segments()
+        return float(np.sum(np.linalg.norm(b - a, axis=1) * per_um))
+
+    @property
+    def z_extent_um(self) -> tuple[float, float]:
+        z_um = self.vertices_um[:, 2]
+        return (float(z_um.min()), float(z_um.max())) if z_um.size else (0.0, 0.0)
+
+    def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "Filaments":
+        """Moved by (dx, dy); optionally only filaments that reach within keep_within_um of the origin (X and Y)."""
+        moved_um = self.vertices_um + np.array((dx_um, dy_um, 0.0), dtype=np.float32)
+        if keep_within_um is None or not len(self.fluorophores_per_um):
+            return Filaments(moved_um, self.starts, self.fluorophores_per_um, self.label)
+        first = self.starts[:-1]
+        low_um = np.minimum.reduceat(moved_um[:, :2], first, axis=0)
+        high_um = np.maximum.reduceat(moved_um[:, :2], first, axis=0)
+        keep = np.all((low_um <= keep_within_um) & (high_um >= -keep_within_um), axis=1)  # bounding boxes
+        counts = np.diff(self.starts)
+        return Filaments(moved_um[np.repeat(keep, counts)], np.concatenate(([0], np.cumsum(counts[keep]))),
+                         self.fluorophores_per_um[keep], self.label)
+
+
 @dataclass(frozen=True)
 class LivingCell:
     """One living cell that can react to light (phototoxicity.py).
@@ -123,7 +174,8 @@ class LivingCell:
 
 @dataclass(frozen=True)
 class Specimen:
-    """A fluorescent specimen built from beads, ellipsoids and irregular blobs (blobs.py)."""
+    """A fluorescent specimen built from beads, ellipsoids, irregular blobs (blobs.py),
+    point clouds and filaments."""
 
     name: str
     beads: tuple[Bead, ...] = ()
@@ -139,11 +191,13 @@ class Specimen:
     # ...; presets.STRUCTURE_REFRACTIVE_INDEX). Rasterized, each voxel holds the
     # structure's volume in um^3. Includes unstained cells. None: nothing to see.
     transparent: "Specimen | None" = None
+    # Thin labeled fibres (microtubules, actin), drawn as lines.
+    filaments: tuple[Filaments, ...] = ()
 
     @cached_property
     def _hash(self) -> int:
         return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells,
-                     self.medium, self.transparent))
+                     self.medium, self.transparent, self.filaments))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -152,7 +206,7 @@ class Specimen:
     @property
     def labels(self) -> tuple[str, ...]:
         """Dyes present in the specimen, in a fixed order."""
-        objects = (*self.beads, *self.ellipsoids, *self.blobs, *self.clouds)
+        objects = (*self.beads, *self.ellipsoids, *self.blobs, *self.clouds, *self.filaments)
         return tuple(sorted({o.label for o in objects}))
 
     def only(self, label: str) -> "Specimen":
@@ -164,6 +218,7 @@ class Specimen:
             tuple(b for b in self.blobs if b.label == label),
             tuple(c for c in self.clouds if c.label == label),
             medium=self.medium,
+            filaments=tuple(f for f in self.filaments if f.label == label),
         )
 
     @property
@@ -171,7 +226,8 @@ class Specimen:
         """Lowest and highest Z reached by any part of the specimen."""
         lows = [b.position_um[2] for b in self.beads]
         highs = list(lows)
-        for e in (*self.ellipsoids, *self.blobs, *(c for c in self.clouds if len(c.fluorophores))):
+        for e in (*self.ellipsoids, *self.blobs, *(c for c in self.clouds if len(c.fluorophores)),
+                  *(f for f in self.filaments if len(f.fluorophores_per_um))):
             low_um, high_um = e.z_extent_um
             lows.append(low_um)
             highs.append(high_um)
@@ -205,6 +261,7 @@ class Specimen:
             tuple(replace(c, body=c.body.translated(dx_um, dy_um)) for c in self.living_cells),
             self.medium,
             None if self.transparent is None else self.transparent.translated(dx_um, dy_um, keep_beads_within_um),
+            tuple(f.translated(dx_um, dy_um, keep_beads_within_um) for f in self.filaments),
         )
 
 
@@ -311,6 +368,8 @@ def rasterize(
             _deposit_bead(volume, bead, grid)
     for cloud in specimen.clouds:  # always drawn on the grid: far too many points for exact placement
         _deposit_points(volume, cloud.positions_um, cloud.fluorophores, grid)
+    for filaments in specimen.filaments:
+        _deposit_filaments(volume, filaments, grid)
     return volume.astype(np.float32)
 
 
@@ -358,7 +417,44 @@ def _deposit_points(volume: np.ndarray, positions_um: np.ndarray, amounts: np.nd
         ok = inside & (plane >= 0) & (plane < grid.n_z)
         indices.append(plane[ok] * grid.size_px * grid.size_px + pixel[ok])
         weights.append((amounts * weight)[ok])
-    volume.reshape(-1)[:] += np.bincount(np.concatenate(indices), np.concatenate(weights), minlength=volume.size)
+    indices = np.concatenate(indices)
+    if indices.size:  # add only over the span of voxels hit (cheap for small batches)
+        low = int(indices.min())
+        volume.reshape(-1)[low:int(indices.max()) + 1] += np.bincount(indices - low, np.concatenate(weights))
+
+
+FILAMENT_POINTS_PER_PIXEL = 2  # points per grid pixel along a filament
+FILAMENT_BATCH_POINTS = 400_000  # points drawn at once (limits temporary memory)
+
+
+def _deposit_filaments(volume: np.ndarray, filaments: Filaments, grid: _Grid) -> None:
+    """Draw filaments as lines of points, at least FILAMENT_POINTS_PER_PIXEL per grid pixel.
+
+    A segment of length L is cut into n = ceil(L / spacing) equal pieces; each
+    piece's L / n x fluorophores per um sits at the piece's center. Pieces
+    never share an end, so vertices are not counted twice and the total is
+    exact for any pixel size. The spacing follows the grid pixel
+    (magnification-aware): fine enough that the line looks continuous, but
+    no finer than needed. Segments wholly off the grid are skipped.
+    """
+    a, b, per_um = filaments.segments()
+    half_um = (grid.size_px // 2 + 1) * grid.pixel_um
+    near = np.ones(len(per_um), dtype=bool)
+    for axis in (0, 1):
+        near &= (np.minimum(a[:, axis], b[:, axis]) < half_um) & (np.maximum(a[:, axis], b[:, axis]) > -half_um)
+    a, step_um, per_um = a[near], (b - a)[near], per_um[near]
+    length_um = np.linalg.norm(step_um, axis=1)
+    n = np.maximum(1, np.ceil(length_um * FILAMENT_POINTS_PER_PIXEL / grid.pixel_um)).astype(np.intp)
+    first_point = np.cumsum(n) - n  # index of each segment's first point
+    amount = length_um * per_um / n  # per point
+    first = 0
+    while first < len(n):  # whole segments per batch
+        last = max(first + 1, int(np.searchsorted(first_point, first_point[first] + FILAMENT_BATCH_POINTS)))
+        segment = np.repeat(np.arange(first, last), n[first:last])
+        piece = np.arange(segment.size) + first_point[first] - first_point[segment]
+        fraction = (piece + 0.5) / n[segment]
+        _deposit_points(volume, a[segment] + fraction[:, None] * step_um[segment], amount[segment], grid)
+        first = last
 
 
 def _deposit_ellipsoid(volume: np.ndarray, ellipsoid: Ellipsoid, grid: _Grid) -> None:

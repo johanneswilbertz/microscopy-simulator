@@ -21,14 +21,13 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Chooses the sample. Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm (transfected, "
-        "so some cells stay dark), a few in mitosis. Live cells: Hoechst nuclei (DAPI needs fixed cells), "
-        "cytosolic EGFP and mCherry-labeled mitochondria (thin tubules). Each bead carries all three dyes. "
-        "Microspheres: unstained, for brightfield.",
-        image="Beads are below the resolution limit, so each shows the point spread function (PSF). "
-        "Thick cells add out-of-focus haze. A mountant hides silica microspheres.",
-        trade_offs="Beads: judge resolution and focus. Cells: see why thick samples look blurry even "
-        "'in focus'. Live cells are harmed by the imaging light: use as little as the image allows.",
+        physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm (some cells dark), a few mitoses. "
+        "Live cells: Hoechst (DAPI needs fixation), EGFP, mCherry mitochondria. Cytoskeleton: DAPI, actin (phalloidin-Alexa 488) "
+        "and microtubules (anti-tubulin-Alexa 647, Cy5 cube). Beads carry all dyes; microspheres are unstained.",
+        image="Beads and filaments are far thinner than the resolution: a 25 nm microtubule looks as wide "
+        "as the PSF, ~0.2 µm at NA 1.4 but ~1 µm at NA 0.3. Thick cells add haze; a mountant hides silica spheres.",
+        trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels (Nyquist). "
+        "Live cells are harmed by light: use as little as the image allows.",
     ),
     "objective": HelpEntry(
         label="Objective",
