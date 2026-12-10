@@ -277,7 +277,9 @@ def _(anywidget, traitlets):
 
         Like on a real stand, both knobs move the same position, so the fine
         knob never runs out of travel. Turn a knob by dragging up/down, with
-        the mouse wheel or the arrow keys. The newest position is sent to
+        the mouse wheel or the arrow keys; Left / Right arrow anywhere on the
+        page turn the fine knob (Shift: coarse) unless another control uses
+        the arrows itself. The newest position is sent to
         Python whenever the previous frame is done (`ack`), so fast turning
         never builds up a backlog. The drive stops at `limit_um`, where the
         objective touches the coverslip.
@@ -362,6 +364,21 @@ def _(anywidget, traitlets):
           );
           el.append(wrap);
           show();
+          // Anywhere on the page: Left / Right arrow = fine focus, with Shift = coarse; unless a
+          // control that uses the arrow keys itself has the keyboard focus. One listener per page.
+          const ARROW_CONTROLS = "input, textarea, select, [contenteditable], [role=slider], [role=radio], " +
+            "[role=radiogroup], [role=combobox], [role=listbox], [role=option], [role=tab], [role=menuitem]";
+          const onKey = (e) => {
+            const direction = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+            if (!direction || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !el.isConnected) return;
+            const origin = e.composedPath()[0];  // the real element, also inside shadow roots
+            if (origin instanceof Element && origin.closest(ARROW_CONTROLS)) return;
+            e.preventDefault();
+            move(direction * (e.shiftKey ? model.get("coarse_um") : model.get("fine_um"))[1]);
+          };
+          if (window.__focusArrowKeys) document.removeEventListener("keydown", window.__focusArrowKeys);
+          window.__focusArrowKeys = onKey;
+          document.addEventListener("keydown", onKey);
           model.on("change:ack", () => { waiting = false; clearTimeout(timer); send(); });
           model.on("change:limit_um", () => {  // e.g. switched to a lens with a shorter working distance
             if (position > model.get("limit_um")) { position = model.get("limit_um"); show(); send(); }

@@ -55,7 +55,8 @@ HELP: dict[str, HelpEntry] = {
     "focus_drive": HelpEntry(
         label="Focus",
         physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
-        "(drag up/down, scroll, or arrow keys). Turning up brings the lens closer to the sample.",
+        "(drag up/down or scroll; anywhere on the page, Left/Right arrow = fine, Shift + arrow = coarse). "
+        "Turning up brings the lens closer to the sample.",
         image="The focal plane is sharp; planes above and below add blurred haze. Far from focus "
         "there is only a faint, even glow - the light is spread out, not gone.",
         trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
