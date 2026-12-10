@@ -36,11 +36,7 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
    - Show the cost of a stack before recording it: acquisition time and light dose (bleaching, and phototoxicity in live cells).
    - Inspect recorded stacks with a plane browser, a **maximum intensity projection (MIP)**, and an **XZ side view** that reveals the elongated widefield PSF and out-of-focus blur.
 
-7. **Post-Processing: Deconvolution (after acquisition, later milestone):**
-   - Deconvolution is image processing applied to recorded $Z$-stacks, not a live microscope control. Apply it to a recorded stack (e.g., Richardson-Lucy with the simulator's own PSF) and compare raw vs. processed data.
-   - Teach that acquisition choices decide what can be recovered: $Z$ step (Nyquist), stack depth (capturing the blur above and below the sample), signal-to-noise (noise amplification and artifacts), and pixel sampling.
-
-8. **Synthetic Specimens, Navigation & Guided Pedagogy:**
+7. **Synthetic Specimens, Navigation & Guided Pedagogy:**
    - Library of procedural 3D specimens (e.g., mammalian cultured cells, *C. elegans*, zebrafish embryos, *Arabidopsis*) with realistic stainings (e.g., DAPI, GFP/Alexa 488, mCherry/Alexa 568, MitoTracker) and tissue autofluorescence (e.g., gut granules, yolk, chlorophyll).
    - XY stage navigation paired with a low-magnification **slide mini-map** so students do not get lost at high magnification.
    - Guided challenge presets (e.g., *"Image a 3-color sample without bleed-through or saturation"*, *"Find the mitotic spindle without bleaching it"*).
@@ -50,7 +46,11 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
   - Every button, slider, dropdown, and toggle in the UI must display a clean, readable **didactic hover info card/tooltip** when the student hovers their mouse over it.
   - Each tooltip should concisely explain: **(1) What this control does physically**, **(2) How it alters image appearance**, and **(3) Key trade-offs or common beginner pitfalls** (e.g., hovering over *Exposure Time* explains photon accumulation vs. photobleaching and saturation; hovering over *63x Oil* explains NA light-gathering vs. shallow depth of field and immersion oil requirement).
   - Store all tooltip copy in a centralized, easy-to-edit dictionary/module (e.g., `src/microscope_sim/didactic_help.py`) so educators can refine explanations without touching UI layout code.
-  - Include a **"Didactic Hints: On / Off"** toggle in the header so instructors can disable explanatory hover hints during practical assessments or quizzes.
+  - Include a **"Didactic Hints: On / Off"** toggle (in the Settings tab) so instructors can disable explanatory hover hints during practical assessments or quizzes.
+- **Control Layout (progressive disclosure, like ZEN's workflow tabs and "Show All"):**
+  - An always-visible strip (focus, shutter, light path) above workflow tabs: **Settings** (specimen, photobleaching, hints, Show all), **Objective**, **Light**, **Camera**, **$Z$-stack**. The image, histogram and time/dose readouts stay in view next to them.
+  - A **"Show all"** switch (off by default) reveals advanced settings (excitation mode, condenser aperture, binning). A hidden setting that was changed still applies and is named in a note.
+  - Controls of the inactive mode are hidden; a control that cannot be used for a physical reason is greyed out with that reason underneath (e.g. immersion medium for a long-working-distance lens).
 - **Zero Installation for Students:** Students must be able to open the simulator via a simple web URL on any laptop without installing Python, Conda, or dependencies.
 - **Architecture for WebAssembly / Static Hosting:** Build the UI using **Marimo** (`html-wasm` exportable) and keep dependencies strictly Pyodide/WebAssembly-compatible (`numpy`, `scipy`, `pillow`, `marimo`) so the entire app can run client-side in the browser on GitHub Pages with zero server bottlenecks during class.
 - **Fast Real-Time Interaction:** Precompute/cache 3D specimen ground-truth volumes (`512 x 512` XY grid) when a sample is selected; compute 2D focal slices, PSF blur, and detector noise on the fly so slider updates feel instantaneous (< 100 ms).

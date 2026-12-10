@@ -75,3 +75,34 @@ def test_help_entries_answer_all_three_questions(control_id):
     for text in (entry.label, entry.physics, entry.image, entry.trade_offs):
         assert text.strip()
     assert len(entry.physics + entry.image + entry.trade_offs) < 700  # stays readable in a tooltip
+
+
+def test_greyed_out_reasons_belong_to_controls_and_fill_in():
+    from microscope_sim.didactic_help import GREYED_OUT_REASONS
+
+    for control_id, reason in GREYED_OUT_REASONS.items():
+        assert control_id in HELP
+        assert reason.format(working_distance_mm=16.0).strip()
+
+
+def test_immersion_is_greyed_out_exactly_when_no_drop_reaches_the_lens():
+    """The app greys out the immersion medium when the working distance exceeds what a drop can
+    bridge; that must be the same rule the physics uses (aberrations.medium_at_lens)."""
+    from microscope_sim.aberrations import medium_at_lens
+    from microscope_sim.presets import AIR, IMMERSION_MEDIA, MAX_IMMERSION_BRIDGE_MM, OBJECTIVES
+
+    for objective in OBJECTIVES.values():
+        greyed = objective.working_distance_mm > MAX_IMMERSION_BRIDGE_MM
+        ignores_drop = all(medium_at_lens(objective, m) == AIR for m in IMMERSION_MEDIA.values())
+        assert greyed == ignores_drop, objective.name
+
+
+def test_panel_notes_fill_in_with_the_real_camera():
+    from microscope_sim.didactic_help import CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, HIDDEN_SETTING_NOTE
+    from microscope_sim.presets import SCMOS_CAMERA as cam
+
+    facts = CAMERA_FACTS.format(name="sCMOS", pixel_um=cam.pixel_size_um, bits=cam.bit_depth, max_adu=cam.max_adu,
+                                qe_percent=100 * cam.quantum_efficiency, read_noise_e=cam.read_noise_e)
+    assert "65,535" in facts and "80 %" in facts
+    assert "2 x 2" in HIDDEN_SETTING_NOTE.format(label=HELP["binning"].label, value="2 x 2")
+    assert "Show all" in CAMERA_SHOW_ALL_NOTE

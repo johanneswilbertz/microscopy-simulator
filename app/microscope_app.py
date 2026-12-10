@@ -58,7 +58,8 @@ def _():
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE,
-        TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS,
+        TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
+        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -85,6 +86,7 @@ def _():
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
+        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
         max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
@@ -123,12 +125,13 @@ def _(VirtualMicroscope, in_browser, mo):
     # The open tab (Live / Results), kept across page rebuilds; bumping
     # tab_switch rebuilds the page with the tab in `view_tab` open.
     view_tab = {"tab": "Live"}
+    panel_tab = {"tab": "Settings"}  # the open control tab (Settings / Objective / Light / ...), kept the same way
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
         get_bleach_version, get_bleaching_default, get_live_stops, get_manual_levels, get_optics_version, get_results,
-        get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, set_bleach_version, set_bleaching_default,
-        set_live_stops, set_manual_levels, set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top,
-        shown_frames, view_tab, zstack_clicks,
+        get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, panel_tab, set_bleach_version,
+        set_bleaching_default, set_live_stops, set_manual_levels, set_optics_version, set_results, set_tab_switch,
+        set_z_bottom, set_z_top, shown_frames, view_tab, zstack_clicks,
     )
 
 
@@ -381,6 +384,15 @@ def _(anywidget, traitlets):
           if (window.__focusArrowKeys) document.removeEventListener("keydown", window.__focusArrowKeys);
           window.__focusArrowKeys = onKey;
           document.addEventListener("keydown", onKey);
+          // A tab clicked with the mouse gives up the keyboard focus, so the arrow keys focus the sample
+          // again instead of switching tabs (keyboard users who reach the tabs with Tab keep them).
+          const onClick = (e) => {
+            const tab = e.detail > 0 && e.composedPath()[0] instanceof Element && e.composedPath()[0].closest("[role=tab]");
+            if (tab) setTimeout(() => tab.blur(), 0);
+          };
+          if (window.__focusTabClicks) document.removeEventListener("click", window.__focusTabClicks);
+          window.__focusTabClicks = onClick;
+          document.addEventListener("click", onClick);
           model.on("change:ack", () => { waiting = false; clearTimeout(timer); send(); });
           model.on("change:limit_um", () => {  // e.g. switched to a lens with a shorter working distance
             if (position > model.get("limit_um")) { position = model.get("limit_um"); show(); send(); }
@@ -602,6 +614,14 @@ def _(HELP, get_bleaching_default, mo):
     # the sample), on for live cells (realistic: every live experiment bleaches).
     photobleaching = mo.ui.switch(value=get_bleaching_default(), label=HELP["photobleaching"].label)
     return (photobleaching,)
+
+
+@app.cell
+def _(HELP, mo):
+    # Show all: beginner / expert view of the control panel (like "Show All" in ZEN). Its own
+    # control, so switching it rebuilds only the control panel, never the image.
+    show_all = mo.ui.switch(value=False, label=HELP["show_all"].label)
+    return (show_all,)
 
 
 @app.cell
@@ -1024,8 +1044,9 @@ def _(
 
 @app.cell
 def _(
-    HELP, controls, display_controls, focus_drive, html, live_zstack, manual_display_from_image, manual_display_range,
-    manual_range_label, mo, photobleaching, presets, shutter, zstack_record, zstack_set_bottom, zstack_set_top,
+    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, GREYED_OUT_REASONS, HELP, HIDDEN_SETTING_NOTE, controls,
+    display_controls, focus_drive, get_z_bottom, get_z_top, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
+    mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
 ):
     # Compact hover cards: appear after a short pause over a control, never
@@ -1058,6 +1079,28 @@ def _(
     def _item(key):
         return with_help(key, controls[key] if key in controls else display_controls[key], hints_on)
 
+    def _shown(element, visible):
+        """Hide without removing: the panel structure stays the same (see the layout note below)."""
+        return mo.Html(f'<div style="display:{"block" if visible else "none"}">{element.text}</div>')
+
+    def _greyed(element, usable, reason):
+        """Grey out a control that cannot be used now, with its physical reason underneath. The
+        structure stays the same whether usable or not (marimo's own `disabled` would rebuild the
+        control, which the frontend handles badly; marimo drops the `inert` attribute). The style
+        blocks the mouse; a keyboard change is harmless, because the physics ignores it here."""
+        lock = "" if usable else ' style="opacity:.45;pointer-events:none"'
+        return mo.Html(
+            f"<div><div{lock}>{element.text}</div>"
+            f'<div style="display:{"none" if usable else "block"};font-size:12px;line-height:1.35;color:#6b7280;'
+            f'margin-top:3px">{html.escape(reason)}</div></div>')
+
+    def _advanced(key, default, shown_value):
+        """A setting shown only with Show all. Hidden, it still applies: if it differs from its default,
+        a note says so (shown_value: the value as the student saw it)."""
+        changed = controls[key].value != default
+        note = mo.md(HIDDEN_SETTING_NOTE.format(label=HELP[key].label, value=shown_value))
+        return mo.vstack([_shown(_item(key), show_all.value), _shown(note, changed and not show_all.value)], gap=0)
+
     def _channel_card(name):
         """One channel row: on/off, laser power, exposure, framed in the channel's false color."""
         row = controls["channels"][name]
@@ -1070,22 +1113,25 @@ def _(
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
 
     def _dic_bias():
-        """The DIC bias slider, hidden (not removed) outside DIC: removing it would shift the controls
-        below it, which the marimo frontend renders blank (see the laser power sliders)."""
-        shown = controls["condenser"].value == presets.DIC_POSITION
-        return mo.Html(f'<div style="display:{"block" if shown else "none"}">{_item("dic_bias_nm").text}</div>')
+        """The DIC bias slider, greyed out outside the DIC turret position (it needs the prisms)."""
+        return _greyed(_item("dic_bias_nm"), controls["condenser"].value == presets.DIC_POSITION,
+                       GREYED_OUT_REASONS["dic_bias_nm"])
 
-    def _transmitted_card():
-        """Multi-channel transmitted frame: on/off, the transmitted-light lamp, turret, aperture and bias
-        (the same controls as in transmitted-light mode) and its own exposure, framed in grey."""
+    def _transmitted_card(framed):
+        """Lamp, turret, aperture and bias, shared by transmitted-light mode and the multi-channel
+        transmitted frame. As a frame (framed=True) it adds on/off and its own exposure and is framed
+        in grey; otherwise those two are only hidden, so the panel structure stays the same."""
         row = controls["transmitted_channel"]
         r, g, b = (int(255 * c) for c in presets.TRANSMITTED_CHANNEL_COLOR_RGB)
         parts = mo.vstack([
-            with_help("transmitted_channel_on", row["on"], hints_on), _item("lamp_percent"), _item("condenser"),
-            _item("condenser_na"), _dic_bias(),
-            with_help("transmitted_channel_exposure_ms", row["exposure_ms"], hints_on),
-        ], gap=0.4)
-        return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
+            _shown(with_help("transmitted_channel_on", row["on"], hints_on), framed),
+            _item("lamp_percent"), _item("condenser"),
+            _advanced("condenser_na", presets.CONDENSER_DEFAULT_NA, f'NA {controls["condenser_na"].value:g}'),
+            _dic_bias(),
+            _shown(with_help("transmitted_channel_exposure_ms", row["exposure_ms"], hints_on), framed),
+        ], gap=0.4 if framed else 1.1)
+        frame = f"border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px" if framed else ""
+        return mo.Html(f'<div style="{frame}">{parts.text}</div>')
 
     def _level_slider(name):
         """Black / white slider of one frame; a channel's is framed in its false color."""
@@ -1100,40 +1146,66 @@ def _(
     _frame_names = ([n for n, row in controls["channels"].value.items() if row["on"]]
                     + ([presets.TRANSMITTED_CHANNEL] if controls["transmitted_channel"].value["on"] else [])
                     if _multi else ["Camera"])
-    _items = [_item("specimen"), _item("objective"), _item("immersion"),
-              with_help("focus_drive", focus_drive, hints_on), _item("illumination")]
-    if _transmitted:
-        # The aperture diaphragm stays in every turret position (it can clip a phase annulus).
-        _items += [_item("lamp_percent"), _item("condenser"), _item("condenser_na"), _dic_bias(), _item("exposure_ms")]
-    else:
-        _items += [_item("acquisition_mode")]
-    if _transmitted:
-        pass
-    elif _multi:
-        _items += [_item("excitation_mode")] + [_channel_card(name) for name in presets.CHANNELS] + [_transmitted_card()]
-    else:
-        _items += [_item("filter_cube"), _item("laser_lines")]
-        # A power slider for each laser line that is switched on. All sliders stay in the panel
-        # (lines that are off are only hidden): inserting a slider above another one makes the
-        # marimo frontend wire the moved slider to its neighbour, so dragging one moves both.
-        _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
-        _items += [mo.Html(
-            f'<div style="display:{"block" if label in _on else "none"}">'
-            f'{with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on).text}</div>'
-        ) for label in controls["laser_power_mw"]]
-        _items += [_item("exposure_ms")]
-    _items += [with_help("shutter", shutter, hints_on), with_help("photobleaching", photobleaching, hints_on)]
-    _items += [_item("binning")]
-    # Z-stack: range from two focus positions, step, cost table (live_zstack), record.
-    _items += [mo.Html(
-        '<div style="font:600 13px sans-serif;color:#374151;border-top:1px solid #e5e7eb;padding-top:10px">'
-        "Z-stack</div>"
-    ), mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
-                  with_help("zstack_set_top", zstack_set_top, hints_on)], justify="start", gap=0.6),
-        with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack,
-        with_help("zstack_record", zstack_record, hints_on)]
-    _items += [_item("didactic_hints")]
-    panel = mo.vstack(_items, gap=1.1)
+
+    # Layout (GUI research, docs/SPEC.md): an always-visible strip (focus, shutter, light path) above
+    # workflow tabs (Settings / Objective / Light / Camera / Z-stack), like the Locate / Acquisition tabs of ZEN.
+    # The panel structure never changes: every control is always rendered and controls of the other
+    # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
+    # their neighbours (dragging one moves both) or render them blank.
+    _objective = presets.OBJECTIVES[controls["objective"].value]
+    _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
+    _single_fluorescence = mo.vstack([_item("filter_cube"), _item("laser_lines")] + [
+        _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on)
+        for label in controls["laser_power_mw"]], gap=1.1)
+    _multi_fluorescence = mo.vstack(
+        [_advanced("excitation_mode", EXCITATION_MODES[0], controls["excitation_mode"].value)]
+        + [_channel_card(name) for name in presets.CHANNELS], gap=1.1)
+    _light_tab = mo.vstack([
+        _shown(_item("acquisition_mode"), not _transmitted),
+        _shown(_single_fluorescence, not _transmitted and not _multi),
+        _shown(_multi_fluorescence, _multi),
+        _shown(_transmitted_card(framed=_multi), _transmitted or _multi),
+        _shown(_item("exposure_ms"), not _multi),
+    ], gap=1.1)
+    _tab_contents = {
+        # Settings: what the sample is and how the simulator behaves (practice switches).
+        "Settings": mo.vstack([_item("specimen"), with_help("photobleaching", photobleaching, hints_on),
+                               _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
+        # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
+        "Objective": mo.vstack([_item("objective"), _greyed(
+            _item("immersion"), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
+            GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
+        "Light": _light_tab,
+        "Camera": mo.vstack([
+            mo.md(CAMERA_FACTS.format(
+                name="sCMOS", pixel_um=microscope.camera.pixel_size_um, bits=microscope.camera.bit_depth,
+                max_adu=microscope.camera.max_adu, qe_percent=100 * microscope.camera.quantum_efficiency,
+                read_noise_e=microscope.camera.read_noise_e)),
+            _advanced("binning", 1, f'{controls["binning"].value} x {controls["binning"].value}'),
+            _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
+        ], gap=1.1),
+        # Range from two focus positions, step, cost table (live_zstack), record.
+        "Z-stack": mo.vstack([mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
+                                         with_help("zstack_set_top", zstack_set_top, hints_on)],
+                                        justify="start", gap=0.6),
+                              with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack,
+                              _greyed(with_help("zstack_record", zstack_record, hints_on),
+                                      get_z_bottom() is not None and get_z_top() is not None,
+                                      GREYED_OUT_REASONS["zstack_record"])], gap=1.1),
+    }
+    # Tab contents are rendered apart from the page (shadow DOM), so each carries the hover-card styles.
+    control_tabs = mo.ui.tabs(
+        {name: mo.Html(help_css + '<div style="padding-top:10px">' + content.text + "</div>")
+         for name, content in _tab_contents.items()},
+        value=panel_tab["tab"], on_change=lambda tab: panel_tab.update(tab=tab),
+    )
+    _strip = mo.vstack([with_help("focus_drive", focus_drive, hints_on), with_help("shutter", shutter, hints_on),
+                        _item("illumination")], gap=0.8)
+    panel = mo.vstack([
+        mo.Html('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;background:#f9fafb">'
+                + _strip.text + "</div>"),
+        control_tabs,
+    ], gap=1.1)
     # Display controls sit under the image, next to the histogram they act on
     # (like Brightness/Contrast in Fiji): they change only how the data are shown.
     _shown = [_item("display_range")]
@@ -1142,7 +1214,7 @@ def _(
         _shown += [with_help("manual_display_from_image", manual_display_from_image, hints_on)]
     _shown += [_item("hilo_lut")]
     display_panel = mo.vstack(_shown, gap=0.8)
-    return display_panel, help_css, hints_on, panel, with_help
+    return control_tabs, display_panel, help_css, hints_on, panel, with_help
 
 
 @app.cell
@@ -1441,7 +1513,7 @@ def _(
         help_css + _css
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield microscope</div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
-        + f'<div style="flex:0 0 320px;max-width:320px;align-self:flex-start">{panel.text}</div>'
+        + f'<div style="flex:0 0 360px;max-width:360px;align-self:flex-start">{panel.text}</div>'
         + '<div class="ms-image-column" style="flex:0 0 auto;width:512px;max-width:512px">'
         + view_tabs.text + "</div>"
         + "</div>"

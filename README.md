@@ -23,6 +23,7 @@ Doing this on a real microscope takes booked instrument time, expensive samples 
 - **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
 - **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. $Z$-stacks that cost time and light. Phase-contrast halos, a phase objective used with the wrong condenser annulus, and DIC relief that flips with the prism bias.
 - **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
+- **Uncluttered controls.** Settings are grouped in tabs in the order of an experiment (sample, objective, light, camera, $Z$-stack), with focus and shutter always at hand. Beginners see the essentials; *Show all* reveals the advanced settings. A control that cannot be used says why.
 - **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
 ## What Students Learn
@@ -53,10 +54,10 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] $Z$-stacks: Z range and step with Nyquist guidance, light dose per stack, plane browser, maximum intensity projection, XZ side view
 - [x] Transmitted light: brightfield, phase contrast, DIC, condenser aperture, transmitted channel in multi-channel images and $Z$-stacks
 - [x] Arrow-key fine focus
+- [x] Control panel in workflow tabs: always-visible focus strip, *Show all* for advanced settings, greyed-out controls with their physical reason
 - [ ] Specimen library: *C. elegans*, zebrafish, *Arabidopsis* (tissue fully covering the field of view), cytoskeleton for cultured cells
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
-- [ ] Deconvolution (post-processing of recorded $Z$-stacks): how acquisition choices (Z step, stack depth, signal-to-noise, sampling) decide what can be recovered
 - [ ] Guided challenges
 - [ ] End-to-end browser tests
 
@@ -161,9 +162,14 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **DIC:** Nomarski prisms shear the beam by 0.4 λ/NA at 45°; the bias slider runs from −λ/4 to +λ/4 (0 = darkest background, edges bright on both sides; the sign flips the shadow side). Polarizer and analyzer pass 35 % of the lamp light. Beads use an exact 2D patch (a DIC image is not round).
 - **Not modelled:** darkfield (an annulus outside the objective NA gives a black image), Köhler misalignment, strong scattering in thick tissue.
 
-### Planned models
+### User interface *(implemented)*
 
-- **Deconvolution** as a post-processing step on recorded $Z$-stacks.
+The layout follows usability research on progressive disclosure (Nielsen Norman Group), the workflow tabs and *Show All* mode of ZEISS ZEN, and the PhET guidelines for teaching simulations (few controls, in small groups, separate from the play area).
+
+- **Always visible:** coarse and fine focus (also ← / → anywhere on the page, Shift for coarse), shutter and light path (fluorescence / transmitted light); on the right, the image, channel strip, histogram and the time and dose readouts.
+- **Workflow tabs:** *Settings* (specimen, photobleaching, didactic hints, Show all), *Objective* (lens, immersion medium), *Light* (channels with laser power and exposure, or lamp, condenser and DIC bias), *Camera* (camera facts, binning), *$Z$-stack* (range, step, cost, record). The open tab stays open while settings change.
+- **Show all** (off by default): reveals sequential / simultaneous excitation, the condenser aperture and camera binning. Hidden, they keep their defaults; one changed and then hidden is named in a note, so nothing changes the image unseen.
+- **Hidden vs. greyed out:** controls of the inactive mode are hidden. A control that cannot be used for a physical reason is greyed out with the reason underneath: the immersion medium of a lens working farther from the coverslip than a drop can bridge, the DIC bias without the DIC prisms, *Record* before the $Z$ range is set.
 
 ### Specimens & labels
 
