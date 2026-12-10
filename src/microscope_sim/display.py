@@ -54,6 +54,20 @@ def auto_contrast_limits(
     return float(black), float(white)
 
 
+DISPLAY_CLIP_WARNING_FRACTION = 0.8  # warn when this much of a frame shows as plain white or plain black
+
+
+def display_clipping(adu: np.ndarray, black_adu: float, white_adu: float) -> str | None:
+    """'white' or 'black' if most of the frame lies beyond the display range (and so shows one flat
+    color), else None. Only a display matter: the recorded data are unchanged."""
+    sample = adu[::2, ::2]
+    if np.mean(sample >= white_adu) >= DISPLAY_CLIP_WARNING_FRACTION:
+        return "white"
+    if np.mean(sample <= black_adu) >= DISPLAY_CLIP_WARNING_FRACTION:
+        return "black"
+    return None
+
+
 def to_display_rgb(
     adu: np.ndarray,
     black_adu: float,

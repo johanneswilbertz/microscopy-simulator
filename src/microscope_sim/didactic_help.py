@@ -186,6 +186,22 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Long exposures slow the acquisition and, in simultaneous mode, keep every laser on "
         "longer. Watch bright channels for saturation.",
     ),
+    "transmitted_channel_on": HelpEntry(
+        label="Transmitted light (lamp)",
+        physics="Adds a transmitted-light frame (brightfield, phase contrast or DIC, as set by the turret "
+        "below) to each multi-channel image, taken through an empty filter position.",
+        image="Shows the cells' outlines in grey under the fluorescence, so stains can be placed in their cells.",
+        trade_offs="Costs a light-path change per image; with DIC also an analyzer move (it would dim "
+        "fluorescence by ~60 % if left in), during which lasers in simultaneous mode stay on. The lamp "
+        "itself does not bleach. A Ph objective dims fluorescence a little.",
+    ),
+    "transmitted_channel_exposure_ms": HelpEntry(
+        label="Exposure (ms)",
+        physics="How long the camera collects lamp light for the transmitted frame.",
+        image="Longer exposure: a brighter, smoother transmitted frame; the lamp setting does the same.",
+        trade_offs="Set lamp and exposure so the grey frame is well exposed but not saturated; it adds "
+        "to the time of every multi-channel image.",
+    ),
     "exposure_ms": HelpEntry(
         label="Exposure time (ms)",
         physics="How long the camera collects photons for one frame.",
@@ -457,6 +473,19 @@ RESULTS_EMPTY_NOTE = (
 RESULTS_NOTE = (
     "Recorded in **{duration_s:.1f} s** of microscope time *(computed in {compute_s:.1f} s on this "
     "computer)*. Live view stopped after recording: open the shutter on the Live tab to continue."
+)
+# Under the live image when the manual display range turns most of a frame into one flat color.
+DISPLAY_CLIPPED_NOTE = (
+    "**{frame}: most of the image is shown {color}** because it lies {side} the display range "
+    "(Black / white). The camera data are fine. Press **Set from image** or choose **Auto contrast**."
+)
+DISPLAY_CLIPPED_SIDES = {"white": "above", "black": "below"}
+# Under a maximum intensity projection of a transmitted-light stack.
+TRANSMITTED_PROJECTION_NOTE = (
+    "**A projection does not suit transmitted light.** Transparent cells are seen as small brighter and "
+    "darker changes of a bright background, which differ from plane to plane. Taking the brightest value of "
+    "every pixel keeps the bright fringes of out-of-focus planes and the noise peaks, and drops the dark "
+    "in-focus detail: a washed-out image. Look at single planes (or the XZ side view) instead."
 )
 # Warnings under the Z-stack cost table. "lens_contact", "too_many_frames" and
 # "frame_limit" are always shown; the sampling warnings follow the didactic-hints switch.

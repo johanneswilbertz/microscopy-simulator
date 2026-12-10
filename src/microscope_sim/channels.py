@@ -13,12 +13,24 @@ differs is the excitation and the light path:
   dye is lit during every frame (more light dose, later: more bleaching), and
   a dye excited by another channel's laser can leak into its neighbor's
   emission band (cross-excitation bleed-through, e.g. mCherry into GFP).
+
+A transmitted-light channel (presets.TRANSMITTED_CHANNEL: brightfield, phase
+contrast or DIC, as set for transmitted light) can join either mode. Its frame
+is taken through an empty turret position (or an open filter-wheel slot), so
+changing to it costs one light-path change. With DIC and fluorescence in one
+image, the motorized analyzer moves into the emission path for the DIC frame
+(ANALYZER_SWITCH_S; out again for fluorescence, which it would dim ~60 %).
+The lasers are blanked during the transmitted exposure; the lamp light
+itself causes no bleaching or light dose (as in transmitted-light mode).
 """
 
 from dataclasses import dataclass, replace
 
 from .microscope import AcquisitionSettings
-from .presets import CHANNELS, CUBE_TURRET_SWITCH_S, FILTER_WHEEL_SWITCH_S, emission_wheel_path
+from .presets import (
+    ANALYZER_SWITCH_S, CHANNELS, CUBE_TURRET_SWITCH_S, DIC_POSITION, FILTER_WHEEL_SWITCH_S, TRANSMITTED_CHANNEL,
+    emission_wheel_path,
+)
 
 SEQUENTIAL = "Sequential"
 SIMULTANEOUS = "Simultaneous excitation"
@@ -30,8 +42,16 @@ class ChannelSetting:
     """What the student chose for one channel row (presets.CHANNELS gives the hardware)."""
 
     channel_name: str
-    laser_power_mw: float
+    laser_power_mw: float  # 0 for the transmitted channel (its lamp is set for transmitted light)
     exposure_ms: float
+
+
+def _fluorescence(channels: list[ChannelSetting]) -> list[ChannelSetting]:
+    return [c for c in channels if c.channel_name != TRANSMITTED_CHANNEL]
+
+
+def _transmitted(channels: list[ChannelSetting]) -> ChannelSetting | None:
+    return next((c for c in channels if c.channel_name == TRANSMITTED_CHANNEL), None)
 
 
 def channel_acquisitions(
@@ -40,11 +60,16 @@ def channel_acquisitions(
     """Settings of every channel's camera frame (same sample, focus, stage and camera as `base`)."""
     if mode not in EXCITATION_MODES:
         raise ValueError(f"unknown excitation mode {mode!r}")
-    if mode == SIMULTANEOUS:  # every channel laser is on during every frame
-        lines = sorted((CHANNELS[c.channel_name].laser_nm, c.laser_power_mw) for c in channels)
+    if mode == SIMULTANEOUS:  # every channel laser is on during every fluorescence frame
+        lines = sorted((CHANNELS[c.channel_name].laser_nm, c.laser_power_mw) for c in _fluorescence(channels))
         lasers_nm, powers_mw = tuple(nm for nm, _ in lines), tuple(mw for _, mw in lines)
     acquisitions = {}
     for setting in channels:
+        if setting.channel_name == TRANSMITTED_CHANNEL:  # lamp, turret, aperture and bias come from `base`
+            acquisitions[setting.channel_name] = replace(
+                base, illumination="Transmitted light", exposure_ms=setting.exposure_ms, lasers_on_nm=(),
+                laser_power_mw=())
+            continue
         channel = CHANNELS[setting.channel_name]
         if mode == SEQUENTIAL:
             light = dict(filter_cube_name=channel.cube_name, lasers_on_nm=(channel.laser_nm,),
@@ -56,26 +81,39 @@ def channel_acquisitions(
     return acquisitions
 
 
-def acquisition_time_s(channels: list[ChannelSetting], mode: str) -> float:
-    """Time for one multi-channel image: all exposures plus the light-path changes between them."""
+def analyzer_swap_s(channels: list[ChannelSetting], condenser: str) -> float:
+    """Analyzer move per image: only when a DIC frame and fluorescence frames share the image."""
+    dic = _transmitted(channels) is not None and condenser == DIC_POSITION
+    return ANALYZER_SWITCH_S if dic and _fluorescence(channels) else 0.0
+
+
+def acquisition_time_s(channels: list[ChannelSetting], mode: str, condenser: str = "Brightfield") -> float:
+    """Time for one multi-channel image: all exposures, the light-path changes between them, and the
+    analyzer move for a DIC frame (`condenser`: turret position of the transmitted channel)."""
     switch_s = CUBE_TURRET_SWITCH_S if mode == SEQUENTIAL else FILTER_WHEEL_SWITCH_S
-    return sum(c.exposure_ms for c in channels) / 1000.0 + switch_s * max(0, len(channels) - 1)
+    return (sum(c.exposure_ms for c in channels) / 1000.0 + switch_s * max(0, len(channels) - 1)
+            + analyzer_swap_s(channels, condenser))
 
 
-def illumination_time_s(channels: list[ChannelSetting], mode: str) -> dict[str, float]:
-    """How long each channel's laser lights the sample per multi-channel image.
+def illumination_time_s(
+    channels: list[ChannelSetting], mode: str, condenser: str = "Brightfield",
+) -> dict[str, float]:
+    """How long each fluorescence channel's laser lights the sample per multi-channel image.
 
     Sequential: only during its own exposure. Simultaneous: during the whole
-    acquisition, including the other channels' exposures and filter changes.
+    acquisition, including the other channels' exposures and filter changes,
+    except the transmitted exposure (lasers blanked).
     """
     if mode == SEQUENTIAL:
-        return {c.channel_name: c.exposure_ms / 1000.0 for c in channels}
-    total_s = acquisition_time_s(channels, mode)
-    return {c.channel_name: total_s for c in channels}
+        return {c.channel_name: c.exposure_ms / 1000.0 for c in _fluorescence(channels)}
+    transmitted = _transmitted(channels)
+    total_s = acquisition_time_s(channels, mode, condenser) - (transmitted.exposure_ms / 1000.0 if transmitted else 0.0)
+    return {c.channel_name: total_s for c in _fluorescence(channels)}
 
 
 def illumination_schedule(
     acquisitions: dict[str, AcquisitionSettings], channels: list[ChannelSetting], mode: str,
+    condenser: str = "Brightfield",
 ) -> list[tuple[AcquisitionSettings, float]]:
     """Which light reaches the sample during live multi-channel imaging, and for
     what fraction of the time: (settings, duty) pairs for VirtualMicroscope.illuminate.
@@ -83,11 +121,14 @@ def illumination_schedule(
     The camera cycles through the channels continuously. Sequential: each
     channel's laser is on only during its own exposure (the lasers are
     blanked while the turret turns). Simultaneous: all channel lasers stay on
-    for the whole cycle, including the filter-wheel moves.
+    for the whole cycle, including the filter-wheel and analyzer moves, but
+    not during a transmitted exposure. The lamp adds nothing (harmless).
     """
-    if not channels:
+    fluorescence = _fluorescence(channels)
+    if not fluorescence:
         return []
-    if mode == SIMULTANEOUS:  # every frame has all lasers on; light the sample once, all the time
-        return [(acquisitions[channels[0].channel_name], 1.0)]
-    cycle_s = acquisition_time_s(channels, mode)
-    return [(acquisitions[c.channel_name], c.exposure_ms / 1000.0 / cycle_s) for c in channels]
+    cycle_s = acquisition_time_s(channels, mode, condenser)
+    if mode == SIMULTANEOUS:  # every fluorescence frame has all lasers on: one entry, lit most of the time
+        lit_s = illumination_time_s(channels, mode, condenser)[fluorescence[0].channel_name]
+        return [(acquisitions[fluorescence[0].channel_name], lit_s / cycle_s)]
+    return [(acquisitions[c.channel_name], c.exposure_ms / 1000.0 / cycle_s) for c in fluorescence]
