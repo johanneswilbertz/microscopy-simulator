@@ -13,13 +13,15 @@ visible to the current view are skipped. Everything after the cached focus
 images is recomputed on every slider move and takes ~20-40 ms.
 """
 
+import math
 import time
 from dataclasses import dataclass
 
 import numpy as np
 
 from .aberrations import (
-    effective_numerical_aperture, immersion_status, is_matched, medium_at_lens, rms_aberration_waves,
+    effective_numerical_aperture, immersion_status, is_matched, medium_at_lens, mismatch_pupil_phase,
+    rms_aberration_waves,
 )
 from .camera import acquire_frame
 from .focus import (
@@ -37,14 +39,14 @@ from .photon_budget import (
     line_powers_mw, photons_per_molecule,
 )
 from .presets import (
-    CONDENSER_DEFAULT_NA, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
+    CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM,
     WATER, Camera, Fluorophore, ImmersionMedium,
 )
 from .brightfield import (
     PADDING_PX, CellLayers, background_photons_per_pixel, layer_step_um, relative_image, split_matter,
 )
-from .weak_object import TransmittedOptics
+from .weak_object import ABERRATION_SAMPLES, DicPrism, TransmittedOptics
 from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
 from .illumination import beam_radius_um, field_mean, irradiance_profile
@@ -107,6 +109,7 @@ class AcquisitionSettings:
     lamp_percent: float = LAMP_DEFAULT_PERCENT  # transmitted-light lamp
     condenser_na: float = CONDENSER_DEFAULT_NA  # condenser aperture diaphragm (brightfield position)
     condenser: str = "Brightfield"  # condenser turret: a key of presets.CONDENSER_POSITIONS
+    dic_bias_nm: float = DIC_DEFAULT_BIAS_NM  # DIC prism bias (retardation between the two beams)
 
     @property
     def transmitted(self) -> bool:
@@ -420,16 +423,17 @@ class VirtualMicroscope:
     def transmitted_optics(self, settings: AcquisitionSettings) -> TransmittedOptics:
         """Objective NA (as limited by immersion and specimen medium), illumination, green light, medium.
 
-        Turret at 'Brightfield': a disk of NA_c (aperture diaphragm). At a phase
+        Turret at 'Brightfield' or 'DIC': a disk of NA_c (aperture diaphragm). At a phase
         annulus: that annulus, clipped by the aperture diaphragm if it is closed
         further than the annulus (no light at all below its inner edge). A Ph
         objective adds its phase ring to the pupil, whatever the turret position.
+        The wrong immersion medium adds its spherical aberration (at 550 nm).
         """
         n_medium = self.specimen(settings.specimen_name).medium.refractive_index
         objective = OBJECTIVES[settings.objective_name]
         objective_na = min(self.effective_numerical_aperture(settings), n_medium)
         inner_na, outer_na = 0.0, settings.condenser_na
-        if settings.condenser != "Brightfield":
+        if settings.condenser in PHASE_RINGS:
             inner_na, outer_na = PHASE_RINGS[settings.condenser].annulus_na
             outer_na = max(inner_na, min(outer_na, settings.condenser_na))  # inner = outer: no light
         ring = {}
@@ -438,7 +442,32 @@ class VirtualMicroscope:
             ring = dict(ring_na=phase_ring.ring_na, ring_amplitude=phase_ring.ring_amplitude,
                         ring_phase_rad=phase_ring.ring_phase_rad)
         return TransmittedOptics(objective_na, outer_na, TRANSMITTED_WAVELENGTH_NM, n_medium,
-                                 condenser_inner_na=inner_na, **ring)
+                                 condenser_inner_na=inner_na, aberration_rad=self._transmitted_aberration(settings),
+                                 **ring)
+
+    def _transmitted_aberration(self, settings: AcquisitionSettings) -> tuple[float, ...]:
+        """Wavefront error of a mismatched immersion (aberrations.mismatch_pupil_phase) at 550 nm, sampled
+        for TransmittedOptics.aberration_rad (rounded: equal settings give equal, cacheable optics)."""
+        objective = OBJECTIVES[settings.objective_name]
+        medium = self.lens_medium(settings)
+        if medium is None:
+            return ()
+        phase_rad, _ = mismatch_pupil_phase(objective, medium, TRANSMITTED_WAVELENGTH_NM)
+        n_medium = self.specimen(settings.specimen_name).medium.refractive_index
+        na_eff = self.effective_numerical_aperture(settings)
+        rho = np.linspace(0.0, min(na_eff, n_medium), ABERRATION_SAMPLES) / na_eff
+        return tuple(round(float(v), 4) for v in phase_rad(rho))
+
+    def dic_prism(self, settings: AcquisitionSettings) -> DicPrism | None:
+        """The DIC prisms when the turret is at DIC (else None): shear DIC_SHEAR_FRACTION x lambda / NA of
+        the objective along DIC_SHEAR_ANGLE_DEG, bias phase 2 pi x bias / lambda."""
+        if settings.condenser != DIC_POSITION:
+            return None
+        objective = OBJECTIVES[settings.objective_name]
+        wavelength_um = TRANSMITTED_WAVELENGTH_NM / 1000.0
+        return DicPrism(shear_um=DIC_SHEAR_FRACTION * wavelength_um / objective.numerical_aperture,
+                        angle_rad=math.radians(DIC_SHEAR_ANGLE_DEG),
+                        bias_rad=2 * math.pi * settings.dic_bias_nm / TRANSMITTED_WAVELENGTH_NM)
 
     def _cells_and_spheres(self, settings: AcquisitionSettings) -> tuple[CellLayers, tuple]:
         """The specimen's matter at this stage position: weak slabs (cached) and the exact spheres."""
@@ -457,7 +486,8 @@ class VirtualMicroscope:
         return self._cell_layers[key], spheres
 
     def brightfield_image(self, settings: AcquisitionSettings) -> np.ndarray:
-        """Expected photons per camera pixel in brightfield: clear background x relative image.
+        """Expected photons per camera pixel in transmitted light (brightfield, phase contrast, DIC):
+        clear background x relative image.
 
         Beyond FOCUS_RANGE_UM the image at the range edge gets the extra
         geometric defocus blur, as in fluorescence.
@@ -466,11 +496,13 @@ class VirtualMicroscope:
         optics = self.transmitted_optics(settings)
         cells, spheres = self._cells_and_spheres(settings)
         edge_um, extra_um = self._focus_edge_um(settings)
-        image = relative_image(cells, spheres, optics, edge_um)
+        prism = self.dic_prism(settings)
+        image = relative_image(cells, spheres, optics, edge_um, prism)
         if extra_um != 0.0:
             image = blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / cells.pixel_um)
         background = background_photons_per_pixel(
             settings.lamp_percent, optics, objective.magnification, settings.exposure_ms, self.camera.pixel_size_um,
+            polarized=prism is not None,
         )
         return np.float32(background) * image
 

@@ -467,6 +467,10 @@ def _(
             start=0.05, stop=presets.CONDENSER_MAX_NA, step=0.05, value=presets.CONDENSER_DEFAULT_NA,
             show_value=True, full_width=True, label=HELP["condenser_na"].label,
         ),
+        "dic_bias_nm": mo.ui.slider(
+            start=-presets.DIC_BIAS_LIMIT_NM, stop=presets.DIC_BIAS_LIMIT_NM, step=presets.DIC_BIAS_STEP_NM,
+            value=presets.DIC_DEFAULT_BIAS_NM, show_value=True, full_width=True, label=HELP["dic_bias_nm"].label,
+        ),
         "acquisition_mode": mo.ui.radio(
             options=["Single channel", "Multi-channel"], value="Single channel", inline=True,
             label=HELP["acquisition_mode"].label,
@@ -717,6 +721,7 @@ def _(
         lamp_percent=float(controls["lamp_percent"].value),
         condenser_na=round(float(controls["condenser_na"].value), 2),
         condenser=controls["condenser"].value,
+        dic_bias_nm=float(controls["dic_bias_nm"].value),
     )
     channel_settings = [
         ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
@@ -1047,7 +1052,12 @@ def _(
               with_help("focus_drive", focus_drive, hints_on), _item("illumination")]
     if _transmitted:
         # The aperture diaphragm stays in every turret position (it can clip a phase annulus).
-        _items += [_item("lamp_percent"), _item("condenser"), _item("condenser_na"), _item("exposure_ms")]
+        _items += [_item("lamp_percent"), _item("condenser"), _item("condenser_na")]
+        # The bias slider is only hidden outside DIC: removing it would shift the controls below it,
+        # which the marimo frontend renders blank (see the laser power sliders).
+        _dic = controls["condenser"].value == presets.DIC_POSITION
+        _items += [mo.Html(f'<div style="display:{"block" if _dic else "none"}">{_item("dic_bias_nm").text}</div>'),
+                   _item("exposure_ms")]
     else:
         _items += [_item("acquisition_mode")]
     if _transmitted:

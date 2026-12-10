@@ -45,7 +45,7 @@ def _radial_mean(image, r_um):
 
 
 def test_turret_offers_brightfield_and_every_annulus():
-    assert CONDENSER_POSITIONS == ("Brightfield", "Ph1", "Ph2", "Ph3")
+    assert CONDENSER_POSITIONS == ("Brightfield", "Ph1", "Ph2", "Ph3", "DIC")
     ph = {o.phase_ring for o in OBJECTIVES.values() if o.phase_ring}
     assert ph == set(PHASE_RINGS)
 

@@ -24,7 +24,13 @@ Physical model
    illumination direction of the condenser (Abbe). The result is stamped
    at each bead's position. Beads never overlap; light scattered by one
    bead onto its neighbours is ignored.
-4. Camera pixels integrate the light over their area (sinc factor in
+4. DIC (weak_object.py, DicPrism): the cells' phase and relief terms
+   come from the same slab sums (two running totals instead of one). A
+   DIC image of a sphere is not round (it is lit from one side), so the
+   exact path computes a 2D patch per bead type (sphere_dic_patch) with
+   fewer illumination directions, using its mirror symmetry about the
+   shear axis. Polarizer and analyzer pass DIC_POLARIZER_TRANSMISSION.
+5. Camera pixels integrate the light over their area (sinc factor in
    Fourier space). The relative image (1 = clear background) times the
    background photons is the mean photon image for the camera model.
 
@@ -38,15 +44,17 @@ from functools import lru_cache
 
 import numpy as np
 import scipy.fft as sfft
+from scipy.ndimage import map_coordinates
 
 from .phase_object import optical_layers
 from .presets import (
-    CONDENSER_MAX_NA, LAMP_PHOTONS_PER_UM2_PER_MS, OPTICS_TRANSMISSION, STRUCTURE_REFRACTIVE_INDEX,
+    CONDENSER_MAX_NA, DIC_EXTINCTION_LEAK, DIC_POLARIZER_TRANSMISSION, LAMP_PHOTONS_PER_UM2_PER_MS, OPTICS_TRANSMISSION, STRUCTURE_REFRACTIVE_INDEX,
     TRANSMITTED_LAYER_STEP_UM,
 )
 from .specimens import Specimen
 from .weak_object import (
-    RADIAL_SAMPLES, TransmittedOptics, defocused_pupil, direct_light_na2, pupil_factor, radial_transfer,
+    RADIAL_SAMPLES, DicPrism, TransmittedOptics, defocused_pupil, dic_intensity, dic_shear_factors, direct_light_na2,
+    pupil_factor, radial_transfer,
 )
 
 LIGHT_DIRECTION = -1  # inverted microscope: light comes down from the condenser
@@ -54,6 +62,11 @@ SPHERE_MATERIALS = ("polystyrene", "silica")  # imaged exactly (strong phase obj
 SPHERE_SLICE_UM = 0.1  # multislice step through a sphere
 SPHERE_GRID_UM = 0.08  # sampling of the exact sphere image
 SPHERE_RINGS = 16  # rings of illumination directions in the exact sphere image
+SPHERE_DIC_RINGS = 4  # DIC sphere patch: at least this many rings of illumination directions ...
+SPHERE_DIC_ANGLES = 6  # ... and directions per half ring (the other half by mirror symmetry)
+SPHERE_DIC_SPACING_UM = 0.5  # more of both out of focus: images of neighbouring directions this far apart
+SPHERE_DIC_MAX_SOURCES = 96  # at most this many directions per half (cost); a blur fills the gaps
+SPHERE_DIC_MAX_SIZE = 256  # DIC sphere patch: at most this many grid points across (coarser grid beyond)
 SPHERE_MAX_SPREAD = 2.5  # tan of the steepest ray followed beyond the sphere (steeper light is faint)
 MAX_LAYER_STEP_UM = 0.75  # thickest slab (low NA): cells are only a few um thick
 FINE_TABLE = 4  # radial tables are refined 4x, then looked up by the nearest entry
@@ -68,6 +81,7 @@ def quantized_defocus_um(focus_um: float, z_um: float) -> float:
 
 def background_photons_per_pixel(
     lamp_percent: float, optics: TransmittedOptics, magnification: float, exposure_ms: float, camera_pixel_um: float,
+    polarized: bool = False,
 ) -> float:
     """Clear-background photons per camera pixel (module docstring, step 1).
 
@@ -75,8 +89,12 @@ def background_photons_per_pixel(
     weighted by the pupil (weak_object.direct_light_na2), relative to the
     fully open condenser: (min(NA_c, NA_o) / NA_c,max)^2 for an open aperture;
     a phase annulus lights a thin ring whose light the phase ring dims to a^2.
+    `polarized` (DIC): polarizer and analyzer pass DIC_POLARIZER_TRANSMISSION
+    (the bias then sets how much of that reaches the camera: relative image).
     """
     accepted = direct_light_na2(optics) / (math.pi * CONDENSER_MAX_NA**2)
+    if polarized:
+        accepted *= DIC_POLARIZER_TRANSMISSION
     pixel_area_um2 = (camera_pixel_um / magnification) ** 2
     return (LAMP_PHOTONS_PER_UM2_PER_MS * lamp_percent / 100.0 * accepted * pixel_area_um2
             * OPTICS_TRANSMISSION * exposure_ms)
@@ -106,6 +124,16 @@ def pixel_integration(shape: tuple[int, int]) -> np.ndarray:
     return (np.sinc(fy)[:, None] * np.sinc(fx)[None, :]).astype(np.float32)
 
 
+def edge_taper(n: int, padding_px: int) -> np.ndarray:
+    """1 over the camera field, falling smoothly (cos^2) to 0 across the padding: the specimen fades out
+    instead of ending in a straight cut, which a badly aberrated lens would smear into the field as streaks."""
+    ramp = np.ones(n, dtype=np.float32)
+    if padding_px > 0:
+        edge = (0.5 - 0.5 * np.cos(np.pi * (np.arange(padding_px) + 0.5) / padding_px)).astype(np.float32)
+        ramp[:padding_px], ramp[n - padding_px:] = edge, edge[::-1]
+    return ramp[:, None] * ramp[None, :]
+
+
 class CellLayers:
     """The weak part of a specimen on a padded camera grid, Fourier transformed slab by slab.
 
@@ -115,6 +143,8 @@ class CellLayers:
     cached per optics and defocus) are spread over the 2D frequencies below the
     cut-off by a precomputed index, so a focus or condenser change costs a few
     array operations.
+
+    The slabs fade out across the padding (edge_taper).
 
     Within a slab the defocus varies by the slab thickness. Treating it as
     one defocus turns every height contour of a cell into a faint ring, so
@@ -137,7 +167,7 @@ class CellLayers:
             halves_um = np.arange(low_um - 1.25 * step_um, high_um + 2 * step_um, step_um / 2)
             halves_um = halves_um[:2 * (len(halves_um) // 2)]
             holder = Specimen(f"{matter.name} (holder)", medium=matter.medium, transparent=matter)
-            phase = optical_layers(holder, 1000.0 * pixel_um, n, halves_um).phase_rad()
+            phase = optical_layers(holder, 1000.0 * pixel_um, n, halves_um).phase_rad() * edge_taper(n, padding_px)
             for k in range(0, len(halves_um), 2):
                 lower, upper = phase[k], phase[k + 1]
                 if lower.any() or upper.any():
@@ -145,8 +175,9 @@ class CellLayers:
                     self.slabs.append((float(halves_um[k] + halves_um[k + 1]) / 2,
                                        sfft.rfft2((lower + upper).astype(np.float32)),
                                        sfft.rfft2(moment.astype(np.float32))))
-        f_cycles_um = np.hypot(sfft.fftfreq(n, d=pixel_um)[:, None], sfft.rfftfreq(n, d=pixel_um)[None, :])
-        self._f_um = f_cycles_um.astype(np.float32).ravel()
+        fy, fx = np.meshgrid(sfft.fftfreq(n, d=pixel_um), sfft.rfftfreq(n, d=pixel_um), indexing="ij")
+        self._fx_um, self._fy_um = fx.astype(np.float32).ravel(), fy.astype(np.float32).ravel()
+        self._f_um = np.hypot(self._fx_um, self._fy_um)
         self._sinc = pixel_integration(self.shape)
         self._lookup: dict[TransmittedOptics, tuple] = {}
 
@@ -164,28 +195,47 @@ class CellLayers:
             self._lookup = {optics: (inside, index, spectra)}
         return self._lookup[optics]
 
-    def contrast(self, optics: TransmittedOptics, focus_um: float) -> np.ndarray:
-        """Relative intensity minus 1 on the camera field (size_px x size_px)."""
-        if not self.slabs:
-            return np.zeros((self.size_px, self.size_px), dtype=np.float32)
+    def _slab_sum(self, optics: TransmittedOptics, focus_um: float, which: int) -> np.ndarray:
+        """sum over slabs of H(d) x phase - L H'(d) x moment on the passband; which: 0 = H_phase, 1 = H_abs."""
         inside, index, spectra = self._passband(optics)
         coarse = np.linspace(0.0, 1.0, RADIAL_SAMPLES)
         fine = np.linspace(0.0, 1.0, RADIAL_SAMPLES * FINE_TABLE)
         passband = np.zeros(inside.size, dtype=spectra[0][0].dtype)
 
         def table(defocus_um):
-            return radial_transfer(optics, round(defocus_um, 4))[0]
+            return radial_transfer(optics, round(defocus_um, 4))[which]
         for (z_um, _, _), (phase, moment) in zip(self.slabs, spectra):
             d_um = quantized_defocus_um(focus_um, z_um)
             slope = (table(d_um + DEFOCUS_STEP_UM) - table(d_um - DEFOCUS_STEP_UM)) / (2 * DEFOCUS_STEP_UM)
             passband += np.interp(fine, coarse, table(d_um)).astype(np.float32)[index] * phase
             passband -= np.interp(fine, coarse, LIGHT_DIRECTION * slope).astype(np.float32)[index] * moment
+        return passband
+
+    def _to_image(self, optics: TransmittedOptics, passband: np.ndarray) -> np.ndarray:
+        """Passband values back to an image on the camera field, averaged over each camera pixel."""
+        inside = self._passband(optics)[0]
         total = np.zeros(self.shape[0] * (self.shape[1] // 2 + 1), dtype=passband.dtype)
         total[inside] = passband
-        total = total.reshape(self.shape[0], -1)
-        image = sfft.irfft2(total * self._sinc, s=self.shape)
+        image = sfft.irfft2(total.reshape(self.shape[0], -1) * self._sinc, s=self.shape)
         p = self.padding_px
         return image[p:p + self.size_px, p:p + self.size_px].astype(np.float32)
+
+    def contrast(self, optics: TransmittedOptics, focus_um: float) -> np.ndarray:
+        """Relative intensity minus 1 on the camera field (size_px x size_px)."""
+        if not self.slabs:
+            return np.zeros((self.size_px, self.size_px), dtype=np.float32)
+        return self._to_image(optics, self._slab_sum(optics, focus_um, 0))
+
+    def dic_terms(self, optics: TransmittedOptics, focus_um: float, prism: DicPrism) -> tuple[np.ndarray, np.ndarray]:
+        """(A, D) of weak_object's DIC formula on the camera field: the sheared brightfield and relief terms."""
+        if not self.slabs:
+            zero = np.zeros((self.size_px, self.size_px), dtype=np.float32)
+            return zero, zero
+        inside = self._passband(optics)[0]
+        cos, sin = dic_shear_factors(self._fx_um[inside], self._fy_um[inside], prism)
+        brightfield_part = self._to_image(optics, cos.astype(np.float32) * self._slab_sum(optics, focus_um, 0))
+        relief = self._to_image(optics, (-1j * sin).astype(np.complex64) * self._slab_sum(optics, focus_um, 1))
+        return brightfield_part, relief
 
 
 def _sphere_exit_field(radius_um: float, delta_n: float, wavelength_nm: float, n_medium: float,
@@ -232,14 +282,14 @@ def _exit_spectrum(radius_um, delta_n, wavelength_nm, n_medium, size) -> np.ndar
     return spectrum
 
 
-def _ring_sources(optics: TransmittedOptics) -> list[tuple[float, float]]:
+def _ring_sources(optics: TransmittedOptics, n_rings: int = SPHERE_RINGS) -> list[tuple[float, float]]:
     """(radius per um, weight) of rings of illumination directions filling the condenser disk (or annulus)."""
     radius = optics.condenser_na / (optics.wavelength_nm / 1000.0)
     if radius == 0.0:
         return [(0.0, 1.0)]
     if optics.condenser_inner_na >= optics.condenser_na:  # an annulus fully blocked by the diaphragm
         return [(0.0, 0.0)]
-    edges = np.linspace(optics.condenser_inner_na / (optics.wavelength_nm / 1000.0), radius, SPHERE_RINGS + 1)
+    edges = np.linspace(optics.condenser_inner_na / (optics.wavelength_nm / 1000.0), radius, n_rings + 1)
     return [(0.5 * (a + b), math.pi * (b * b - a * a)) for a, b in zip(edges[:-1], edges[1:])]
 
 
@@ -294,6 +344,106 @@ def sphere_profile(
     return _rotational_average(contrast)
 
 
+def _dic_sampling(optics: TransmittedOptics, defocus_um: float) -> tuple[int, int]:
+    """(rings, directions per half ring) for the DIC sphere patch.
+
+    A direction tilted by dNA shifts the image of a plane d out of focus by
+    d dNA / sqrt(n^2 - NA^2); neighbouring samples must stay within about
+    SPHERE_DIC_SPACING_UM, else the patch shows separate ghost copies.
+    """
+    n = optics.medium_index
+    shift_per_na = abs(defocus_um) / math.sqrt(max(n * n - optics.condenser_na**2, 1e-9))
+    span_um = optics.condenser_na * shift_per_na
+    rings = max(SPHERE_DIC_RINGS, math.ceil(span_um / SPHERE_DIC_SPACING_UM))
+    angles = max(SPHERE_DIC_ANGLES, math.ceil(math.pi * span_um / SPHERE_DIC_SPACING_UM))
+    while rings * angles > SPHERE_DIC_MAX_SOURCES:
+        rings, angles = max(SPHERE_DIC_RINGS, rings - 1), max(SPHERE_DIC_ANGLES, angles - 2)
+        if (rings, angles) == (SPHERE_DIC_RINGS, SPHERE_DIC_ANGLES):
+            break
+    return rings, angles
+
+
+def _dic_sources(optics: TransmittedOptics, prism: DicPrism, rings: int, angles: int) -> list[tuple[float, float, float]]:
+    """(fx, fy, weight) of illumination directions on one side of the shear axis (the other side mirrors them)."""
+    sources = []
+    for ring_radius, weight in _ring_sources(optics, rings):
+        if ring_radius == 0.0:
+            sources.append((0.0, 0.0, weight / 2))  # one on-axis wave: half here, half in the mirror image
+            continue
+        for k in range(angles):
+            theta = prism.angle_rad + (k + 0.5) * math.pi / angles
+            sources.append((ring_radius * math.cos(theta), ring_radius * math.sin(theta), weight / (2 * angles)))
+    return sources
+
+
+def _mirror_about_shear(image: np.ndarray, prism: DicPrism) -> np.ndarray:
+    """Mirror image about the shear axis through the patch center (a transpose for the 45 degree axis)."""
+    if not math.isclose(prism.angle_rad, math.pi / 4):
+        raise ValueError("the DIC sphere patch assumes a 45 degree shear")
+    return image.T
+
+
+def _band_limited_spectrum(spectrum: np.ndarray, size: int) -> np.ndarray:
+    """The central size x size frequencies of a (larger) spectrum: the same field on a coarser grid, valid
+    while the grid still samples everything the objective passes. Scaled for the smaller inverse FFT."""
+    big = spectrum.shape[0]
+    if big == size:
+        return spectrum
+    keep = np.fft.ifftshift(np.arange(size) - size // 2) % big  # frequency indices -size/2 .. size/2 - 1
+    return spectrum[np.ix_(keep, keep)] * np.float32((size / big) ** 2)
+
+
+def _dic_cell_blur_um(optics: TransmittedOptics, defocus_um: float, rings: int, angles: int) -> float:
+    """Std. dev. of the blur that stands in for the directions between the source samples: an illumination
+    direction tilted by dNA shifts a defocused image by d dNA / sqrt(n^2 - NA^2) (uniform cell: / sqrt(12))."""
+    radius = optics.condenser_na
+    cell_na = max(radius / rings, radius * math.pi / angles * (1 - 0.5 / rings))
+    n = optics.medium_index
+    return abs(defocus_um) * cell_na / math.sqrt(max(n * n - radius * radius, 1e-9)) / math.sqrt(12)
+
+
+@lru_cache(maxsize=64)
+def sphere_dic_patch(
+    radius_um: float, material: str, optics: TransmittedOptics, defocus_um: float, camera_pixel_um: float,
+    prism: DicPrism,
+) -> tuple[np.ndarray, float]:
+    """(patch, grid um): exact DIC image of one sphere minus the DIC background, relative to the brightfield
+    background, centered on the sphere (cached, read-only).
+
+    Abbe sum as in sphere_profile over the directions of _dic_sampling; each field is split, sheared and biased (i sin(alpha + b/2)
+    in Fourier space, weak_object.exact_thin_layer_image). Far from focus
+    the patch is wide: its grid gets coarser (the light there is smooth),
+    and a blur fills in the directions between the samples.
+    """
+    shear_px = math.ceil(prism.shear_um / SPHERE_GRID_UM)
+    fine = int(32 * math.ceil((_patch_size(radius_um, defocus_um, optics) + 2 * shear_px) / 32))
+    size = min(fine, SPHERE_DIC_MAX_SIZE)
+    grid_um = SPHERE_GRID_UM * fine / size
+    delta_n = STRUCTURE_REFRACTIVE_INDEX[material] - optics.medium_index
+    spectrum = _band_limited_spectrum(
+        _exit_spectrum(radius_um, delta_n, optics.wavelength_nm, optics.medium_index, fine), size)
+    f = sfft.fftfreq(size, d=grid_um)
+    cos, sin = dic_shear_factors(f[None, :], f[:, None], prism)
+    b = prism.bias_rad / 2
+    spectrum = spectrum * (1j * (sin * math.cos(b) + cos * math.sin(b))).astype(np.complex64)
+    image, background = np.zeros((size, size), dtype=np.float32), 0.0
+    rings, angles = _dic_sampling(optics, defocus_um)
+    for sx, sy, weight in _dic_sources(optics, prism, rings, angles):
+        pupil = defocused_pupil(f[None, :] + sx, f[:, None] + sy, optics, defocus_um).astype(np.complex64)
+        image += np.float32(weight) * np.abs(sfft.ifft2(spectrum * pupil)) ** 2
+        background += 2 * weight * abs(complex(defocused_pupil(sx, sy, optics, defocus_um))) ** 2
+    if background == 0.0:
+        return np.zeros((2, 2), dtype=np.float32), grid_um
+    image = (image + _mirror_about_shear(image, prism)) / np.float32(background) - np.float32(prism.background)
+    sigma_um = _dic_cell_blur_um(optics, defocus_um, rings, angles)
+    smooth = np.exp(-2 * (math.pi * sigma_um * f) ** 2) * np.sinc(f * camera_pixel_um)  # blur x camera pixel
+    smooth = smooth.astype(np.float32)
+    patch = sfft.irfft2(sfft.rfft2(image) * smooth[:, None] * smooth[None, :size // 2 + 1], s=(size, size))
+    patch = patch.astype(np.float32)
+    patch.flags.writeable = False
+    return patch, grid_um
+
+
 def _rotational_average(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Mean over rings one grid step wide around the patch center (where the sphere is): (r_um, mean)."""
     size = image.shape[0]
@@ -325,8 +475,43 @@ def stamp_spheres(
     return out
 
 
-def relative_image(cells: CellLayers, spheres, optics: TransmittedOptics, focus_um: float) -> np.ndarray:
-    """Brightfield image relative to the clear background (1 = no specimen; never negative)."""
+def stamp_dic_spheres(
+    shape: tuple[int, int], pixel_um: float, spheres, optics: TransmittedOptics, focus_um: float, prism: DicPrism,
+) -> np.ndarray:
+    """Sum of the spheres' exact DIC patches (sphere_dic_patch), resampled onto the camera pixels."""
+    out = np.zeros(shape, dtype=np.float32)
+    center = shape[0] // 2
+    for sphere in spheres:
+        x_um, y_um, z_um = sphere.center_um
+        radius_um = sphere.semi_axes_um[0]
+        defocus_um = quantized_defocus_um(focus_um, z_um - radius_um)
+        patch, grid_um = sphere_dic_patch(radius_um, sphere.label, optics, defocus_um, pixel_um, prism)
+        half_um = patch.shape[0] // 2 * grid_um
+        col, row = x_um / pixel_um + center, y_um / pixel_um + center
+        reach_px = int(math.ceil(half_um / pixel_um))
+        rows = np.arange(max(0, int(row) - reach_px), min(shape[0], int(row) + reach_px + 2))
+        cols = np.arange(max(0, int(col) - reach_px), min(shape[1], int(col) + reach_px + 2))
+        if rows.size and cols.size:
+            grid_rows = (rows[:, None] - row) * pixel_um / grid_um + patch.shape[0] // 2
+            grid_cols = (cols[None, :] - col) * pixel_um / grid_um + patch.shape[1] // 2
+            coords = np.broadcast_arrays(grid_rows, grid_cols)
+            out[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1] += map_coordinates(patch, coords, order=1, cval=0.0)
+    return out
+
+
+def relative_image(
+    cells: CellLayers, spheres, optics: TransmittedOptics, focus_um: float, prism: DicPrism | None = None,
+) -> np.ndarray:
+    """Transmitted-light image relative to the brightfield clear background (never negative).
+
+    Brightfield and phase contrast: 1 + contrast. DIC (`prism`): the cells'
+    DIC image (weak_object.dic_intensity) plus the spheres' exact patches,
+    plus the light that leaks through the crossed polarizers.
+    """
     shape = (cells.size_px, cells.size_px)
-    contrast = cells.contrast(optics, focus_um) + stamp_spheres(shape, cells.pixel_um, spheres, optics, focus_um)
-    return np.clip(1.0 + contrast, 0.0, None).astype(np.float32)
+    if prism is None:
+        contrast = cells.contrast(optics, focus_um) + stamp_spheres(shape, cells.pixel_um, spheres, optics, focus_um)
+        return np.clip(1.0 + contrast, 0.0, None).astype(np.float32)
+    image = dic_intensity(*cells.dic_terms(optics, focus_um, prism), prism) + np.float32(DIC_EXTINCTION_LEAK)
+    image += stamp_dic_spheres(shape, cells.pixel_um, spheres, optics, focus_um, prism)
+    return np.clip(image, 0.0, None).astype(np.float32)

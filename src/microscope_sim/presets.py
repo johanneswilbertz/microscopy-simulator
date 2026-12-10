@@ -50,8 +50,25 @@ PHASE_RINGS: dict[str, PhaseRing] = {
         PhaseRing("Ph3", annulus_na=(0.43, 0.50), ring_na=(0.42, 0.51)),
     )
 }
-# Condenser turret positions: an open aperture (brightfield) or a phase annulus.
-CONDENSER_POSITIONS: tuple[str, ...] = ("Brightfield", *PHASE_RINGS)
+# Condenser turret positions: an open aperture (brightfield), a phase annulus, or DIC.
+DIC_POSITION: str = "DIC"
+CONDENSER_POSITIONS: tuple[str, ...] = ("Brightfield", *PHASE_RINGS, DIC_POSITION)
+
+# DIC (Nomarski): a polarizer, a Wollaston/Nomarski prism under the condenser
+# and one above the objective, then an analyzer. The prisms split the light
+# into two beams a "shear" apart; the analyzer makes them interfere.
+DIC_SHEAR_FRACTION: float = 0.4  # shear = 0.4 x lambda / NA of the objective (just below its resolution)
+DIC_SHEAR_ANGLE_DEG: float = 45.0  # shear direction: the image diagonal (sets the 'light' direction)
+# Bias retardation between the two beams (moving the objective prism or a de Senarmont
+# compensator): 0 = dark background; +-lambda/4 at 550 nm = half the light, flat relief.
+DIC_BIAS_LIMIT_NM: float = 135.0
+DIC_BIAS_STEP_NM: float = 5.0
+DIC_DEFAULT_BIAS_NM: float = 70.0  # ~lambda/8: the classic gray, shadow-cast look
+# Polarizer on the unpolarized lamp light (~40 %) times the analyzer's loss on polarized light (~85 %).
+DIC_POLARIZER_TRANSMISSION: float = 0.35
+# Crossed polarizers never block all light (imperfect extinction, strain in the glass): this
+# fraction of the brightfield background leaks through even at zero bias.
+DIC_EXTINCTION_LEAK: float = 0.001
 
 
 @dataclass(frozen=True)
