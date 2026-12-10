@@ -37,8 +37,8 @@ HELP: dict[str, HelpEntry] = {
         image="Higher NA gives sharper detail, a thinner in-focus layer and much more collected light. "
         "Higher M shows a smaller field of view with finer pixels.",
         trade_offs="At the same laser power, a higher-M objective concentrates the light on a smaller "
-        "area (M²): brighter, but more bleaching. Oil objectives (NA > 1) need immersion oil and "
-        "have a working distance of only ~0.14 mm.",
+        "area (M²): brighter, but more bleaching. Oil objectives (NA > 1) need immersion oil. "
+        "'Ph' lenses carry a phase ring for phase contrast; it costs ~3-9 % of fluorescence light.",
     ),
     "immersion": HelpEntry(
         label="Immersion medium",
@@ -64,15 +64,26 @@ HELP: dict[str, HelpEntry] = {
     ),
     "illumination": HelpEntry(
         label="Illumination",
-        physics="Fluorescence: lasers excite the dyes and only their emitted light is imaged. Brightfield: "
-        "a lamp below the condenser shines through the sample; the camera sees the light that passes "
-        "(green filter, 550 nm).",
+        physics="Fluorescence: lasers excite the dyes and only their emitted light is imaged. Transmitted "
+        "light: a lamp shines through the sample via the condenser (green filter, 550 nm); the "
+        "condenser turret selects brightfield or phase contrast.",
         image="Unstained cells and beads absorb almost no light: in brightfield they show up only through "
         "how they bend and delay it. In perfect focus they nearly vanish; slightly defocused they "
         "appear with bright or dark rims.",
         trade_offs="Brightfield needs no stain and the dim lamp light is harmless (no bleaching), but "
         "transparent cells give little contrast. Beginners close the condenser to see them - "
         "that costs resolution (see 'Condenser aperture').",
+    ),
+    "condenser": HelpEntry(
+        label="Condenser turret",
+        physics="Brightfield: an open aperture (set its size below). Ph1 / Ph2 / Ph3: a ring-shaped "
+        "annulus that lights the sample from a cone of angles; a phase objective images it onto its "
+        "phase ring, which dims the direct light and shifts it by a quarter wave.",
+        image="Matching pair (e.g. Ph2 annulus + 40x Ph2 objective): transparent cells turn dark on grey, "
+        "with bright halos at their edges and paler middles of large flat regions (shade-off).",
+        trade_offs="The annulus must match the objective's Ph number: a wrong annulus misses the ring "
+        "and the phase effect is gone (or the image turns black if the annulus lies outside the "
+        "objective's NA). Annuli pass little light: turn the lamp up.",
     ),
     "lamp_percent": HelpEntry(
         label="Lamp intensity (%)",
@@ -89,9 +100,9 @@ HELP: dict[str, HelpEntry] = {
         "Resolution limit ~ lambda / (NA_objective + NA_condenser).",
         image="Closed (small NA_c): more contrast and a deeper in-focus layer, transparent cells stand "
         "out, with halos and fringes around edges. Open: finer detail but faint, washed-out contrast.",
-        trade_offs="Rule of thumb: about 70-80 % of the objective NA. Closing it fully makes a cell "
-        "easy to see but throws away resolution - a classic beginner habit. Opening beyond the "
-        "objective NA adds no light to the image.",
+        trade_offs="Brightfield: about 70-80 % of the objective NA; closing it fully trades resolution "
+        "for contrast - a classic beginner habit. Phase contrast: open it fully, or it cuts off the "
+        "annulus (dimmer image, then no light at all).",
     ),
     "filter_cube": HelpEntry(
         label="Filter cube",

@@ -88,7 +88,9 @@ def test_subpixels_only_where_camera_undersamples():
     """10x pixels (650 nm) are 1.5x coarser than lambda/(4 NA) = 433 nm and get
     2 x 2 internal sub-pixels; the others are within the 20 % allowance."""
     chosen = {name: ImagingSetup(o, WAVELENGTH_NM).subpixels_per_axis for name, o in OBJECTIVES.items()}
-    assert chosen == {"10x / 0.30 Dry": 2, "40x / 0.75 Dry": 1, "63x / 1.40 Oil": 1, "100x / 1.45 Oil": 1}
+    expected = {"10x / 0.30 Dry": 2, "40x / 0.75 Dry": 1, "63x / 1.40 Oil": 1, "100x / 1.45 Oil": 1}
+    expected |= {"10x / 0.30 Dry Ph1": 2, "40x / 0.75 Dry Ph2": 1, "63x / 1.40 Oil Ph3": 1}  # same optics + ring
+    assert chosen == expected
 
 
 @pytest.mark.parametrize("setup", [SMALL, SMALL_10X], ids=["63x", "10x"])

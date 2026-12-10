@@ -38,8 +38,8 @@ from .photon_budget import (
 )
 from .presets import (
     CONDENSER_DEFAULT_NA, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
-    IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WATER, Camera,
-    Fluorophore, ImmersionMedium,
+    IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM,
+    WATER, Camera, Fluorophore, ImmersionMedium,
 )
 from .brightfield import (
     PADDING_PX, CellLayers, background_photons_per_pixel, layer_step_um, relative_image, split_matter,
@@ -64,7 +64,7 @@ SPECIMEN_FACTORIES = {
     "Microspheres 3 µm (in water)": lambda: microsphere_slide(seed=1, medium=WATER),
     "Microspheres 3 µm (in mountant)": lambda: microsphere_slide(seed=1, medium=MOUNTANT),
 }
-ILLUMINATIONS = ("Fluorescence", "Brightfield")
+ILLUMINATIONS = ("Fluorescence", "Transmitted light")
 
 # A dye is left out of the image when it delivers fewer photons per molecule
 # than this (absolute, far below read noise even for a bright vesicle) or less
@@ -105,11 +105,12 @@ class AcquisitionSettings:
     lasers_on_nm: tuple[float, ...] = (488.0,)
     illumination: str = "Fluorescence"  # one of ILLUMINATIONS
     lamp_percent: float = LAMP_DEFAULT_PERCENT  # transmitted-light lamp
-    condenser_na: float = CONDENSER_DEFAULT_NA  # condenser aperture diaphragm
+    condenser_na: float = CONDENSER_DEFAULT_NA  # condenser aperture diaphragm (brightfield position)
+    condenser: str = "Brightfield"  # condenser turret: a key of presets.CONDENSER_POSITIONS
 
     @property
-    def brightfield(self) -> bool:
-        return self.illumination == "Brightfield"
+    def transmitted(self) -> bool:
+        return self.illumination == "Transmitted light"
 
 
 def snap_stage_um(stage_xy_um: tuple[float, float], pixel_size_um: float) -> tuple[float, float]:
@@ -204,7 +205,7 @@ class VirtualMicroscope:
 
     def visible_dyes(self, settings: AcquisitionSettings) -> list[str]:
         """Dyes contributing a visible signal to this view (the others are not computed; none in brightfield)."""
-        if settings.brightfield:
+        if settings.transmitted:
             return []
         photons = self.dye_photons(settings)
         brightest = max(photons.values(), default=0.0)
@@ -259,7 +260,7 @@ class VirtualMicroscope:
         'color' (optics computed for another dye's emission wavelength),
         'stage' (specimen re-rendered at a new stage position), or None (fast).
         """
-        if settings.brightfield:
+        if settings.transmitted:
             return None if settings.specimen_name in self._specimens else "specimen"
         if len(self._imagers) == 0:
             return "startup"
@@ -392,7 +393,7 @@ class VirtualMicroscope:
         Both are applied after the optical blur: they vary over tens of um,
         far more slowly than the blur.
         """
-        if settings.brightfield:
+        if settings.transmitted:
             return self.brightfield_image(settings)
         edge_um, extra_um = self._focus_edge_um(settings)
         photons = self.dye_photons(settings)
@@ -417,10 +418,27 @@ class VirtualMicroscope:
     # --- Transmitted light (brightfield.py) ------------------------------
 
     def transmitted_optics(self, settings: AcquisitionSettings) -> TransmittedOptics:
-        """Objective NA (as limited by immersion and specimen medium), condenser NA, green light, medium."""
+        """Objective NA (as limited by immersion and specimen medium), illumination, green light, medium.
+
+        Turret at 'Brightfield': a disk of NA_c (aperture diaphragm). At a phase
+        annulus: that annulus, clipped by the aperture diaphragm if it is closed
+        further than the annulus (no light at all below its inner edge). A Ph
+        objective adds its phase ring to the pupil, whatever the turret position.
+        """
         n_medium = self.specimen(settings.specimen_name).medium.refractive_index
+        objective = OBJECTIVES[settings.objective_name]
         objective_na = min(self.effective_numerical_aperture(settings), n_medium)
-        return TransmittedOptics(objective_na, settings.condenser_na, TRANSMITTED_WAVELENGTH_NM, n_medium)
+        inner_na, outer_na = 0.0, settings.condenser_na
+        if settings.condenser != "Brightfield":
+            inner_na, outer_na = PHASE_RINGS[settings.condenser].annulus_na
+            outer_na = max(inner_na, min(outer_na, settings.condenser_na))  # inner = outer: no light
+        ring = {}
+        if objective.phase_ring is not None:
+            phase_ring = PHASE_RINGS[objective.phase_ring]
+            ring = dict(ring_na=phase_ring.ring_na, ring_amplitude=phase_ring.ring_amplitude,
+                        ring_phase_rad=phase_ring.ring_phase_rad)
+        return TransmittedOptics(objective_na, outer_na, TRANSMITTED_WAVELENGTH_NM, n_medium,
+                                 condenser_inner_na=inner_na, **ring)
 
     def _cells_and_spheres(self, settings: AcquisitionSettings) -> tuple[CellLayers, tuple]:
         """The specimen's matter at this stage position: weak slabs (cached) and the exact spheres."""
@@ -452,8 +470,7 @@ class VirtualMicroscope:
         if extra_um != 0.0:
             image = blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / cells.pixel_um)
         background = background_photons_per_pixel(
-            settings.lamp_percent, settings.condenser_na, optics.objective_na, objective.magnification,
-            settings.exposure_ms, self.camera.pixel_size_um,
+            settings.lamp_percent, optics, objective.magnification, settings.exposure_ms, self.camera.pixel_size_um,
         )
         return np.float32(background) * image
 
@@ -548,7 +565,7 @@ class VirtualMicroscope:
         cube's excitation filter, so one channel's laser also bleaches other
         dyes that absorb it (cross-excitation).
         """
-        if settings.brightfield:  # green lamp light: treated as harmless to the dyes
+        if settings.transmitted:  # green lamp light: treated as harmless to the dyes
             return {label: 0.0 for label in self.specimen(settings.specimen_name).labels}
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         return {
@@ -607,7 +624,7 @@ class VirtualMicroscope:
     def phototoxic_dose_rate(self, settings: AcquisitionSettings) -> float:
         """488 nm equivalent dose rate (J/cm^2 per s), mean over the field, of the lines reaching the sample.
         Zero in brightfield: the dim green lamp light is treated as harmless."""
-        if settings.brightfield:
+        if settings.transmitted:
             return 0.0
         usable_nm = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
         hoechst = "Hoechst" in self.specimen(settings.specimen_name).labels

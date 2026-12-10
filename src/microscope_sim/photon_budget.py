@@ -58,7 +58,7 @@ import math
 
 from .aberrations import effective_numerical_aperture
 from .presets import (
-    AVOGADRO_PER_MOL, OPTICS_TRANSMISSION, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S, WATER,
+    AVOGADRO_PER_MOL, OPTICS_TRANSMISSION, PHASE_RINGS, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S, WATER,
     FilterCube, Fluorophore, ImmersionMedium, Objective,
 )
 from .spectra import emission_fraction, relative_excitation, usable_laser_lines_nm
@@ -112,6 +112,20 @@ def excitation_rate_per_s(
 def collection_efficiency(numerical_aperture: float, refractive_index: float) -> float:
     """Exact solid-angle fraction collected: (1 - sqrt(1 - (NA/n)^2)) / 2."""
     return 0.5 * (1.0 - math.sqrt(1.0 - (numerical_aperture / refractive_index) ** 2))
+
+
+def phase_ring_transmission(objective: Objective) -> float:
+    """Fraction of collected fluorescence passing a phase-contrast objective's ring (1 for plain lenses).
+
+    The ring dims everything crossing it to a^2 of its intensity; emitted light
+    fills the pupil roughly evenly, so the loss is (1 - a^2) x ring area / pupil
+    area: ~5 % for the presets. (The ring also slightly changes the PSF; not modelled.)
+    """
+    if objective.phase_ring is None:
+        return 1.0
+    ring = PHASE_RINGS[objective.phase_ring]
+    area_fraction = (ring.ring_na[1] ** 2 - ring.ring_na[0] ** 2) / objective.numerical_aperture**2
+    return 1.0 - (1.0 - ring.ring_amplitude**2) * area_fraction
 
 
 def collected_fraction(
@@ -176,8 +190,9 @@ def photons_per_molecule(
 ) -> float:
     """Mean photons from one molecule of this dye reaching the camera through a filter cube.
 
-    N = k_exc (excitation_rate_through_cube_per_s) * QY * eta * T_optics * F_em * t.
+    N = k_exc (excitation_rate_through_cube_per_s) * QY * eta * T_optics * F_em * T_ring * t.
     eta: collected_fraction (the specimen's medium limits the usable cone).
+    T_ring: phase_ring_transmission (Ph objectives lose a little light in the ring).
     a(lambda) and F_em come from spectra.py. Zero if no laser line passes the
     cube or the dye emits nothing in the emission band.
     """
@@ -185,6 +200,6 @@ def photons_per_molecule(
         fluorophore, objective, cube, lasers_on_nm, laser_power_mw, camera_pixel_size_um, image_size_px,
     )
     eta = collected_fraction(objective, lens_medium, specimen_medium)
-    transmission = OPTICS_TRANSMISSION * emission_fraction(fluorophore, cube)
+    transmission = OPTICS_TRANSMISSION * emission_fraction(fluorophore, cube) * phase_ring_transmission(objective)
     return k_exc * fluorophore.quantum_yield * eta * transmission * exposure_ms * 1.0e-3
 

@@ -93,11 +93,16 @@ def test_every_cell_is_visible_in_transmitted_light():
     assert {"cytoplasm", "nucleus"} <= set(live_cell_culture(seed=1).transparent.labels)
 
 
-def test_cell_matter_is_smooth_and_leaves_out_small_stained_organelles():
-    """Stain texture is dye distribution, not thickness; vesicles and mitochondria are invisible in brightfield."""
+def test_cell_matter_has_its_own_graininess_and_leaves_out_small_stained_organelles():
+    """Stain texture is dye distribution, not thickness: the matter has its own, independent graininess.
+    Vesicles and mitochondria are invisible in brightfield."""
     for culture in (cell_culture(seed=1), live_cell_culture(seed=1)):
         matter = culture.transparent
-        assert all(b.texture == () for b in matter.blobs)
+        stained = {b.center_um: b for b in culture.blobs}
+        for blob in matter.blobs:
+            assert blob.texture  # finely granular
+            twin = stained.get(blob.center_um)
+            assert twin is None or (blob.texture_seed, blob.texture) != (twin.texture_seed, twin.texture)
         assert not matter.beads and not matter.clouds
         assert not {"vesicle", "mitochondrion"} & set(matter.labels)
 

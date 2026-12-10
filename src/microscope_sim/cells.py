@@ -74,6 +74,12 @@ NUCLEAR_MCHERRY_RANGE = (0.15, 0.35)  # nuclear / cytoplasmic mCherry concentrat
 CHROMATIN_TEXTURE = ((0.25, 0.12), (0.6, 0.12), (1.5, 0.08))  # (grain width um, std): DAPI graininess
 CYTOPLASM_TEXTURE = ((0.4, 0.08), (1.2, 0.10), (4.0, 0.08))  # organelles exclude the cytosolic dye
 MITOTIC_TEXTURE = ((0.6, 0.05), (2.0, 0.05))
+# Refractive-index graininess of the matter (transmitted light), independent of
+# any stain: ER, small granules and droplets scatter a little light, so the
+# cytoplasm of a real cell looks finely granular in phase contrast. The matter
+# is thickest around the nucleus, so the graininess shows most there.
+CYTOPLASM_MATTER_TEXTURE = ((0.3, 0.035), (0.8, 0.025))
+NUCLEUS_MATTER_TEXTURE = ((0.5, 0.02),)
 
 
 def _texture_seed(rng) -> int:
@@ -269,16 +275,19 @@ def _cell_matter(body, nucleus, plates):
     Unit-density copies of the stained geometry, labeled by structure: the
     cytoplasm (cell body without the nucleus), the nucleus, its nucleoli (the
     dark spots of the DNA stain: factor < 1) and chromosome plates. Cells are
-    included whether or not they express a fluorescent protein. The matter is
-    smooth: the patchiness of a stain is dye distribution, not thickness.
+    included whether or not they express a fluorescent protein. The matter
+    has its own fine graininess (CYTOPLASM_MATTER_TEXTURE), not the stain's:
+    the patchiness of a stain is dye distribution, not thickness.
     Small stained organelles (vesicles, mitochondria) are left out: in
     brightfield they are practically invisible.
     """
-    cytoplasm = replace(body, density_per_um3=1.0, label="cytoplasm", spots=(), rim_boost=0.0, texture=(),
+    cytoplasm = replace(body, density_per_um3=1.0, label="cytoplasm", spots=(), rim_boost=0.0,
+                        texture=CYTOPLASM_MATTER_TEXTURE, texture_seed=body.texture_seed + 1,
                         excluded_factor=0.0 if body.excluded is not None else 1.0)
     blobs, ellipsoids = [cytoplasm], [replace(p, fluorophores_per_um3=1.0, label="chromosomes") for p in plates]
     if nucleus is not None:
-        blobs.append(replace(nucleus, density_per_um3=1.0, label="nucleus", spots=(), rim_boost=0.0, texture=()))
+        blobs.append(replace(nucleus, density_per_um3=1.0, label="nucleus", spots=(), rim_boost=0.0,
+                             texture=NUCLEUS_MATTER_TEXTURE, texture_seed=nucleus.texture_seed + 1))
         middle_um = nucleus.z_base_um + nucleus.height_um / 2
         for dx, dy, radius_um, factor in nucleus.spots:
             if factor < 1.0:  # a nucleolus (DNA-poor, protein-rich)

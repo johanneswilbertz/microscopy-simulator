@@ -45,7 +45,9 @@ from .presets import (
     TRANSMITTED_LAYER_STEP_UM,
 )
 from .specimens import Specimen
-from .weak_object import RADIAL_SAMPLES, TransmittedOptics, defocused_pupil, radial_transfer
+from .weak_object import (
+    RADIAL_SAMPLES, TransmittedOptics, defocused_pupil, direct_light_na2, pupil_factor, radial_transfer,
+)
 
 LIGHT_DIRECTION = -1  # inverted microscope: light comes down from the condenser
 SPHERE_MATERIALS = ("polystyrene", "silica")  # imaged exactly (strong phase objects)
@@ -65,11 +67,16 @@ def quantized_defocus_um(focus_um: float, z_um: float) -> float:
 
 
 def background_photons_per_pixel(
-    lamp_percent: float, condenser_na: float, objective_na: float, magnification: float,
-    exposure_ms: float, camera_pixel_um: float,
+    lamp_percent: float, optics: TransmittedOptics, magnification: float, exposure_ms: float, camera_pixel_um: float,
 ) -> float:
-    """Clear-background photons per camera pixel (module docstring, step 1)."""
-    accepted = (min(condenser_na, objective_na) / CONDENSER_MAX_NA) ** 2
+    """Clear-background photons per camera pixel (module docstring, step 1).
+
+    The accepted fraction is the lit condenser area that the objective passes,
+    weighted by the pupil (weak_object.direct_light_na2), relative to the
+    fully open condenser: (min(NA_c, NA_o) / NA_c,max)^2 for an open aperture;
+    a phase annulus lights a thin ring whose light the phase ring dims to a^2.
+    """
+    accepted = direct_light_na2(optics) / (math.pi * CONDENSER_MAX_NA**2)
     pixel_area_um2 = (camera_pixel_um / magnification) ** 2
     return (LAMP_PHOTONS_PER_UM2_PER_MS * lamp_percent / 100.0 * accepted * pixel_area_um2
             * OPTICS_TRANSMISSION * exposure_ms)
@@ -226,11 +233,13 @@ def _exit_spectrum(radius_um, delta_n, wavelength_nm, n_medium, size) -> np.ndar
 
 
 def _ring_sources(optics: TransmittedOptics) -> list[tuple[float, float]]:
-    """(radius per um, weight) of rings of illumination directions filling the condenser disk."""
+    """(radius per um, weight) of rings of illumination directions filling the condenser disk (or annulus)."""
     radius = optics.condenser_na / (optics.wavelength_nm / 1000.0)
     if radius == 0.0:
         return [(0.0, 1.0)]
-    edges = np.linspace(0.0, radius, SPHERE_RINGS + 1)
+    if optics.condenser_inner_na >= optics.condenser_na:  # an annulus fully blocked by the diaphragm
+        return [(0.0, 0.0)]
+    edges = np.linspace(optics.condenser_inner_na / (optics.wavelength_nm / 1000.0), radius, SPHERE_RINGS + 1)
     return [(0.5 * (a + b), math.pi * (b * b - a * a)) for a, b in zip(edges[:-1], edges[1:])]
 
 
@@ -244,14 +253,14 @@ def _patch_size(radius_um: float, defocus_um: float, optics: TransmittedOptics) 
 
 @lru_cache(maxsize=4)
 def _ring_pupils(optics: TransmittedOptics, size: int) -> list[tuple[float, float, np.ndarray, np.ndarray]]:
-    """Per ring of _ring_sources: (radius, weight, pupil mask, kz - k) on the patch frequency grid, shifted
-    by the ring's illumination direction (defocus-free part of defocused_pupil; float32, cached)."""
+    """Per ring of _ring_sources: (radius, weight, pupil_factor, kz - k) on the patch frequency grid, shifted
+    by the ring's illumination direction (defocus-free part of defocused_pupil; 32 bit, cached)."""
     f = sfft.fftfreq(size, d=SPHERE_GRID_UM)
     k_um = optics.medium_index / (optics.wavelength_nm / 1000.0)
     rings = []
     for ring_radius, weight in _ring_sources(optics):
         f2 = (f[None, :] + ring_radius) ** 2 + f[:, None] ** 2
-        inside = (f2 <= optics.pupil_radius_per_um**2).astype(np.float32)
+        inside = pupil_factor(f2, optics).astype(np.complex64)
         kz = (np.sqrt(np.clip(k_um**2 - f2, 0.0, None)) - k_um).astype(np.float32)
         rings.append((ring_radius, weight, inside, kz))
     return rings
@@ -261,7 +270,8 @@ def _ring_pupils(optics: TransmittedOptics, size: int) -> list[tuple[float, floa
 def sphere_profile(
     radius_um: float, material: str, optics: TransmittedOptics, defocus_um: float, camera_pixel_um: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """(r_um, contrast): exact brightfield image of one sphere minus the background, versus distance.
+    """(r_um, contrast): exact image (brightfield or phase contrast) of one sphere minus the background,
+    relative to the background, versus distance.
 
     defocus_um: from the sphere's lowest point to the focal plane, along the
     light. Abbe sum over rings of illumination directions; by symmetry one

@@ -35,6 +35,19 @@ itself, shifted by f, averaged over the condenser disk. Consequences:
 - A thick specimen is a stack of slabs, each with its own defocus; their
   contributions add (first Born approximation: no multiple scattering).
 
+Phase contrast (Zernike) uses the same formulas with a different source and
+pupil: the condenser annulus lights the specimen from a ring of directions
+(NA_c,inner .. NA_c), and the objective's phase ring multiplies the pupil by
+a e^(i theta) where the annulus is imaged (a: ring amplitude, theta: quarter
+wave). In focus, C then has an imaginary part, so phase objects are visible.
+Light scattered by low spatial frequencies (large, smooth objects) still
+falls on the ring and is treated like the direct light: large objects lose
+contrast towards their middle ("shade-off") and are ringed by a bright halo.
+If the annulus misses the ring (wrong annulus for the objective), the
+effect is lost; if it lies outside the objective's NA, no direct light
+enters at all (darkfield; second order in phase, not modelled here: the
+weak-object image is then empty).
+
 Limits: strictly valid for phase < ~0.5 rad per structure. A cell nucleus
 reaches ~1-2 rad, so contrast there is approximate; `exact_thin_layer_image`
 (slow, for tests) sums the full Abbe images to check the linear model.
@@ -62,6 +75,10 @@ class TransmittedOptics:
     condenser_na: float  # illumination NA set by the condenser aperture diaphragm (0 = a point source)
     wavelength_nm: float
     medium_index: float  # refractive index between the slabs and the focal plane
+    condenser_inner_na: float = 0.0  # > 0: an annulus (phase contrast) lights NA_c,inner .. NA_c
+    ring_na: tuple[float, float] = (0.0, 0.0)  # objective phase ring zone (inner, outer NA); (0, 0) = none
+    ring_amplitude: float = 1.0  # amplitude transmission of the phase ring
+    ring_phase_rad: float = 0.0  # phase shift of the light passing the ring
 
     @property
     def pupil_radius_per_um(self) -> float:
@@ -73,24 +90,34 @@ class TransmittedOptics:
         return (self.objective_na + self.condenser_na) / (self.wavelength_nm / 1000.0)
 
 
+def pupil_factor(f2_per_um2, optics: TransmittedOptics) -> np.ndarray:
+    """Focus-free objective pupil at |f|^2: 0 outside NA / lambda, a e^(i theta) on the phase ring, else 1."""
+    f2 = np.asarray(f2_per_um2, dtype=float)
+    to_na2 = (optics.wavelength_nm / 1000.0) ** 2
+    ring = (f2 * to_na2 >= optics.ring_na[0] ** 2) & (f2 * to_na2 <= optics.ring_na[1] ** 2)
+    factor = np.where(ring, optics.ring_amplitude * np.exp(1j * optics.ring_phase_rad), 1.0 + 0j)
+    return np.where(f2 <= optics.pupil_radius_per_um**2, factor, 0.0)
+
+
 def defocused_pupil(fx_per_um, fy_per_um, optics: TransmittedOptics, defocus_um: float) -> np.ndarray:
-    """Objective pupil with defocus: circ(|f| <= NA/lambda) * exp(i 2 pi d (sqrt(n^2/lambda^2 - f^2) - n/lambda))."""
+    """Objective pupil with defocus: pupil_factor(f) * exp(i 2 pi d (sqrt(n^2/lambda^2 - f^2) - n/lambda))."""
     f2 = np.asarray(fx_per_um) ** 2 + np.asarray(fy_per_um) ** 2
     k_um = optics.medium_index / (optics.wavelength_nm / 1000.0)
-    inside = f2 <= optics.pupil_radius_per_um**2
     kz = np.sqrt(np.clip(k_um**2 - f2, 0.0, None)) - k_um
-    return np.where(inside, np.exp(2j * math.pi * defocus_um * kz), 0.0)
+    return pupil_factor(f2, optics) * np.exp(2j * math.pi * defocus_um * kz)
 
 
 def condenser_source(optics: TransmittedOptics, n_radial: int = 24, n_angular: int = 48):
-    """(fx, fy, weight) of illumination directions: the condenser disk, midpoint rule in polar cells.
+    """(fx, fy, weight) of illumination directions: the condenser disk (or annulus), midpoint rule in polar cells.
 
     Weights are the cell areas (a uniformly filled aperture). NA_c = 0: one on-axis plane wave.
     """
     radius = optics.condenser_na / (optics.wavelength_nm / 1000.0)
     if radius == 0.0:
         return np.zeros(1), np.zeros(1), np.ones(1)
-    edges = np.linspace(0.0, radius, n_radial + 1)
+    if optics.condenser_inner_na >= optics.condenser_na:  # an annulus fully blocked by the diaphragm
+        return np.zeros(1), np.zeros(1), np.zeros(1)
+    edges = np.linspace(optics.condenser_inner_na / (optics.wavelength_nm / 1000.0), radius, n_radial + 1)
     r = 0.5 * (edges[1:] + edges[:-1])
     theta = (np.arange(n_angular) + 0.5) * 2 * math.pi / n_angular
     area = 0.5 * (edges[1:] ** 2 - edges[:-1] ** 2) * 2 * math.pi / n_angular
@@ -109,28 +136,40 @@ def cross_coefficient(f_per_um: np.ndarray, optics: TransmittedOptics, defocus_u
     return (shifted * (weight * np.conj(p_source))[None, :]).sum(axis=1) / background
 
 
+def direct_light_na2(optics: TransmittedOptics) -> float:
+    """sum_s S |P(s)|^2 in NA^2 units: the illuminated area (pi NA_c^2 for an open condenser
+    inside the objective NA) weighted by how much of it the objective passes (ring: a^2; outside: 0)."""
+    sx, sy, weight = condenser_source(optics)
+    transmitted = np.abs(pupil_factor(sx**2 + sy**2, optics)) ** 2
+    return float(np.sum(weight * transmitted)) * (optics.wavelength_nm / 1000.0) ** 2
+
+
 @lru_cache(maxsize=16)
 def _radial_pairs(optics: TransmittedOptics) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(radial sample, kz difference, weight) of every (source point, shifted pupil point) pair inside the pupil.
+    """(radial sample, kz difference, complex weight) of every (source point, shifted pupil point) pair inside
+    the pupil.
 
     The defocus-free part of cross_coefficient along the radial samples:
-    C(f) = sum over pairs of weight x exp(i 2 pi d (kz(s + f) - kz(s))). The
-    condenser disk is mirror-symmetric about the frequency axis, so only
-    source points with s_y > 0 are kept, with doubled weight.
+    C(f) = sum over pairs of weight x exp(i 2 pi d (kz(s + f) - kz(s))), with
+    weight = S(s) P0(s + f) P0*(s) / background (P0: pupil_factor). Source
+    and pupil are mirror-symmetric about the frequency axis, so only source
+    points with s_y > 0 are kept, with doubled weight.
     """
     f_per_um = np.linspace(0.0, optics.cutoff_per_um, RADIAL_SAMPLES)
     sx, sy, weight = condenser_source(optics)
     radius2, k_um = optics.pupil_radius_per_um**2, optics.medium_index / (optics.wavelength_nm / 1000.0)
-    lit = sx**2 + sy**2 <= radius2
-    background = float(np.sum(weight[lit]))
+    p_source = pupil_factor(sx**2 + sy**2, optics)
+    background = float(np.sum(weight * np.abs(p_source) ** 2))
     if background == 0.0:
-        return np.zeros(0, dtype=np.intp), np.zeros(0), np.zeros(0)
-    half = lit & (sy >= 0.0)
-    sx, sy, weight = sx[half], sy[half], np.where(sy[half] > 0.0, 2.0, 1.0) * weight[half] / background
+        return np.zeros(0, dtype=np.intp), np.zeros(0), np.zeros(0, dtype=complex)
+    half = (p_source != 0) & (sy >= 0.0)
+    sx, sy, p_source = sx[half], sy[half], p_source[half]
+    weight = np.where(sy > 0.0, 2.0, 1.0) * weight[half] / background
     shifted2 = (sx[None, :] + f_per_um[:, None]) ** 2 + sy[None, :] ** 2
     rows, cols = np.nonzero(shifted2 <= radius2)
-    kz = np.sqrt(np.clip(k_um**2 - shifted2[rows, cols], 0.0, None)) - np.sqrt(k_um**2 - sx[cols] ** 2 - sy[cols] ** 2)
-    return rows, kz, weight[cols]
+    f2 = shifted2[rows, cols]
+    kz = np.sqrt(np.clip(k_um**2 - f2, 0.0, None)) - np.sqrt(k_um**2 - sx[cols] ** 2 - sy[cols] ** 2)
+    return rows, kz, weight[cols] * pupil_factor(f2, optics) * np.conj(p_source[cols])
 
 
 @lru_cache(maxsize=RADIAL_CACHE)
@@ -141,8 +180,9 @@ def radial_transfer(optics: TransmittedOptics, defocus_um: float) -> tuple[np.nd
     """
     rows, dkz, weight = _radial_pairs(optics)
     angle = 2.0 * math.pi * defocus_um * dkz
-    c = (np.bincount(rows, weight * np.cos(angle), minlength=RADIAL_SAMPLES)
-         + 1j * np.bincount(rows, weight * np.sin(angle), minlength=RADIAL_SAMPLES))
+    cos, sin = np.cos(angle), np.sin(angle)
+    c = (np.bincount(rows, weight.real * cos - weight.imag * sin, minlength=RADIAL_SAMPLES)
+         + 1j * np.bincount(rows, weight.real * sin + weight.imag * cos, minlength=RADIAL_SAMPLES))
     h_phase, h_abs = (-2.0 * c.imag).astype(np.float32), (-2.0 * c.real).astype(np.float32)
     for array in (h_phase, h_abs):
         array.flags.writeable = False

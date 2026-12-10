@@ -21,6 +21,40 @@ class ImmersionMedium:
 
 
 @dataclass(frozen=True)
+class PhaseRing:
+    """Zernike phase contrast: a condenser annulus and the matching ring in the objective.
+
+    In Koehler illumination the annulus is imaged onto the objective's back
+    focal plane, where a ring (slightly wider than the annulus image) dims
+    the direct, unscattered light and shifts its phase by a quarter wave.
+    Light scattered by the specimen mostly passes beside the ring, so the
+    two interfere and invisible phase delays become intensity. Both are
+    given as NA (radius in the pupil = NA / lambda).
+    """
+
+    name: str
+    annulus_na: tuple[float, float]  # condenser annulus, inner and outer NA
+    ring_na: tuple[float, float]  # phase ring in the objective pupil, inner and outer NA
+    ring_amplitude: float = 0.5  # amplitude transmission of the ring (0.5 = 25 % of the direct light)
+    # The ring advances the direct light by a quarter wave (-pi/2 here: positive phase = delayed), so it
+    # interferes destructively with light scattered by denser matter: positive (dark) phase contrast.
+    ring_phase_rad: float = -1.5707963267948966
+
+
+# Annuli of a universal condenser turret and the rings of matching objectives.
+PHASE_RINGS: dict[str, PhaseRing] = {
+    ring.name: ring
+    for ring in (
+        PhaseRing("Ph1", annulus_na=(0.09, 0.12), ring_na=(0.08, 0.13)),
+        PhaseRing("Ph2", annulus_na=(0.21, 0.26), ring_na=(0.20, 0.27)),
+        PhaseRing("Ph3", annulus_na=(0.43, 0.50), ring_na=(0.42, 0.51)),
+    )
+}
+# Condenser turret positions: an open aperture (brightfield) or a phase annulus.
+CONDENSER_POSITIONS: tuple[str, ...] = ("Brightfield", *PHASE_RINGS)
+
+
+@dataclass(frozen=True)
 class Objective:
     """A microscope objective lens.
 
@@ -39,6 +73,7 @@ class Objective:
     immersion: ImmersionMedium
     working_distance_mm: float
     parfocal_error_um: float = 0.0
+    phase_ring: str | None = None  # a key of PHASE_RINGS for phase-contrast (Ph) objectives
 
     def __post_init__(self) -> None:
         if self.magnification <= 0:
@@ -124,8 +159,14 @@ OBJECTIVES: dict[str, Objective] = {
         # Parfocal errors: a few um at most, invisible at 10x (depth of field
         # ~8 um) but enough to need a fine-focus touch-up at 63x and 100x.
         Objective("10x / 0.30 Dry", 10.0, 0.30, AIR, working_distance_mm=16.0, parfocal_error_um=2.0),
+        Objective("10x / 0.30 Dry Ph1", 10.0, 0.30, AIR, working_distance_mm=16.0, parfocal_error_um=2.0,
+                  phase_ring="Ph1"),
         Objective("40x / 0.75 Dry", 40.0, 0.75, AIR, working_distance_mm=0.66, parfocal_error_um=0.0),
+        Objective("40x / 0.75 Dry Ph2", 40.0, 0.75, AIR, working_distance_mm=0.66, parfocal_error_um=0.0,
+                  phase_ring="Ph2"),
         Objective("63x / 1.40 Oil", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8),
+        Objective("63x / 1.40 Oil Ph3", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8,
+                  phase_ring="Ph3"),
         Objective("100x / 1.45 Oil", 100.0, 1.45, OIL, working_distance_mm=0.13, parfocal_error_um=0.6),
     )
 }

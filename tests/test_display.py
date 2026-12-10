@@ -40,7 +40,11 @@ def test_contrast_limits():
     adu = np.random.default_rng(0).integers(100, 1100, (64, 64)).astype(np.uint16)
     black, white = auto_contrast_limits(adu)
     assert 100 <= black < 110 and 1090 < white <= 1100
-    assert auto_contrast_limits(np.full((8, 8), 100, np.uint16)) == (100.0, 101.0)
+    # A flat image never divides by zero; a fully saturated one shows white, not black.
+    assert auto_contrast_limits(np.full((8, 8), 100, np.uint16)) == (99.0, 100.0)
+    saturated = np.full((8, 8), CAM.max_adu, np.uint16)
+    assert to_display_rgb(saturated, *auto_contrast_limits(saturated), CAM).min() == 255
+    assert to_display_rgb(np.zeros((8, 8), np.uint16), *auto_contrast_limits(np.zeros((8, 8))), CAM).max() == 0
 
 
 def test_manual_slider_is_fine_for_dim_images_and_reaches_full_range():
