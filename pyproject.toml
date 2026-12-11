@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # SPDX licence expression (PEP 639)
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "microscope-sim"
 version = "0.1.0"
 description = "Interactive widefield light microscopy simulator for teaching"
 readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "LICENSE-docs.md"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy",
