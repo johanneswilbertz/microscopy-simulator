@@ -190,31 +190,81 @@ class SphereSet:
     label: str
 
     @property
+    def volumes_um3(self) -> np.ndarray:
+        return 4.0 / 3.0 * np.pi * self.radii_um**3
+
+    @property
+    def half_depths_um(self) -> np.ndarray:
+        """How far each object reaches above and below its center."""
+        return self.radii_um
+
+    @property
     def total_fluorophores(self) -> float:
-        return float(np.sum(4.0 / 3.0 * np.pi * self.radii_um**3 * self.fluorophores_per_um3))
+        return float(np.sum(self.volumes_um3 * self.fluorophores_per_um3))
 
     @property
     def z_extent_um(self) -> tuple[float, float]:
         if not len(self.radii_um):
             return 0.0, 0.0
-        z_um = self.centers_um[:, 2]
-        return float(np.min(z_um - self.radii_um)), float(np.max(z_um + self.radii_um))
+        z_um, half_um = self.centers_um[:, 2], self.half_depths_um
+        return float(np.min(z_um - half_um)), float(np.max(z_um + half_um))
+
+    def chords(self, index: np.ndarray, dx_um: np.ndarray, dy_um: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(Z offset of the middle, half-length) of the column through object `index` at lateral
+        offset (dx, dy) from its center (half-length 0 outside)."""
+        r_um = self.radii_um[index]
+        return np.zeros_like(dx_um), r_um * np.sqrt(np.clip(1.0 - (dx_um**2 + dy_um**2) / r_um**2, 0.0, None))
 
     def _subset(self, keep: np.ndarray, centers_um: np.ndarray) -> "SphereSet":
-        return SphereSet(centers_um[keep], self.radii_um[keep], self.fluorophores_per_um3[keep], self.label)
+        return replace(self, centers_um=centers_um[keep], radii_um=self.radii_um[keep],
+                       fluorophores_per_um3=self.fluorophores_per_um3[keep])
 
     def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "SphereSet":
         """Moved by (dx, dy); optionally only spheres reaching within keep_within_um of the origin (X and Y)."""
         moved_um = self.centers_um + (dx_um, dy_um, 0.0)
         if keep_within_um is None:
-            return SphereSet(moved_um, self.radii_um, self.fluorophores_per_um3, self.label)
+            return replace(self, centers_um=moved_um)
         return self._subset(np.all(np.abs(moved_um[:, :2]) - self.radii_um[:, None] <= keep_within_um, axis=1),
                             moved_um)
 
     def within_z(self, low_um: float, high_um: float) -> "SphereSet":
         """Only the spheres reaching depths between low_um and high_um."""
-        z_um = self.centers_um[:, 2]
-        return self._subset((z_um + self.radii_um >= low_um) & (z_um - self.radii_um <= high_um), self.centers_um)
+        z_um, half_um = self.centers_um[:, 2], self.half_depths_um
+        return self._subset((z_um + half_um >= low_um) & (z_um - half_um <= high_um), self.centers_um)
+
+
+@dataclass(frozen=True, eq=False)
+class LensSet(SphereSet):
+    """Many lens-shaped bodies (chloroplasts): oblate spheroids of equatorial radius radii_um
+    and half-thickness thickness_ratio x radius along each one's unit axis `normals`.
+
+    For a pixel at lateral offset u from the center, the points of the column z inside the
+    spheroid satisfy |p|^2 / a^2 + (p.n)^2 (1/c^2 - 1/a^2) <= 1 with p = (u, z): a quadratic
+    in z, so its exact Z interval follows from the roots.
+    """
+
+    normals: np.ndarray  # (n, 3) unit vectors: the short axis of each lens
+    thickness_ratio: float  # c / a
+
+    @property
+    def volumes_um3(self) -> np.ndarray:
+        return 4.0 / 3.0 * np.pi * self.radii_um**3 * self.thickness_ratio
+
+    @property
+    def half_depths_um(self) -> np.ndarray:
+        nz2 = self.normals[:, 2] ** 2
+        return self.radii_um * np.sqrt((1.0 - nz2) + self.thickness_ratio**2 * nz2)
+
+    def chords(self, index, dx_um, dy_um):
+        a2, n = self.radii_um[index] ** 2, self.normals[index]
+        k = (1.0 / self.thickness_ratio**2 - 1.0) / a2
+        m = dx_um * n[:, 0] + dy_um * n[:, 1]
+        qa, qb = 1.0 / a2 + k * n[:, 2] ** 2, 2.0 * k * m * n[:, 2]
+        qc = (dx_um**2 + dy_um**2) / a2 + k * m**2 - 1.0
+        return -qb / (2.0 * qa), np.sqrt(np.clip(qb**2 - 4.0 * qa * qc, 0.0, None)) / (2.0 * qa)
+
+    def _subset(self, keep: np.ndarray, centers_um: np.ndarray) -> "LensSet":
+        return replace(super()._subset(keep, centers_um), normals=self.normals[keep])
 
 
 class TissueLayer(Protocol):
@@ -721,47 +771,48 @@ SPHERE_BATCH_PAIRS = 400_000  # (sphere, pixel) pairs drawn at once (limits temp
 
 
 def _deposit_spheres(volume: np.ndarray, spheres: SphereSet, grid: _Grid) -> None:
-    """Draw many spheres: the exact Z extent of each sphere through each pixel center it covers.
+    """Draw many spheres (or lenses): the exact Z extent of each through each pixel center it covers.
 
-    Each sphere's sampled volume is rescaled to its true volume, so its total
-    is exact at any pixel size; a sphere smaller than a pixel (no pixel center
-    inside) becomes one column [z - r, z + r] at its nearest pixel. Spheres
+    Each object's sampled volume is rescaled to its true volume, so its total
+    is exact at any pixel size; an object smaller than a pixel (no pixel center
+    inside) becomes one column through its center at its nearest pixel. Objects
     wholly off the grid are skipped; parts beyond the edge are dropped.
     """
     center, half_um = grid.size_px // 2, (grid.size_px // 2 + 1) * grid.pixel_um
-    c_um, r_um, rho = spheres.centers_um, spheres.radii_um, spheres.fluorophores_per_um3
-    near = np.all(np.abs(c_um[:, :2]) - r_um[:, None] < half_um, axis=1)
-    c_um, r_um, rho = c_um[near], r_um[near], rho[near]
+    near = np.all(np.abs(spheres.centers_um[:, :2]) - spheres.radii_um[:, None] < half_um, axis=1)
+    spheres = spheres._subset(near, spheres.centers_um)
+    c_um, r_um = spheres.centers_um, spheres.radii_um
     first = np.floor((c_um[:, :2] - r_um[:, None]) / grid.pixel_um).astype(np.intp) + center  # (x, y)
     width = np.ceil((c_um[:, :2] + r_um[:, None]) / grid.pixel_um).astype(np.intp) + center - first + 1
     pairs = width[:, 0] * width[:, 1]
     start = 0
-    while start < len(r_um):  # whole spheres per batch
+    while start < len(r_um):  # whole objects per batch
         stop = max(start + 1, int(np.searchsorted(np.cumsum(pairs[start:]), SPHERE_BATCH_PAIRS)) + start)
-        _deposit_sphere_batch(volume, c_um[start:stop], r_um[start:stop], rho[start:stop],
-                              first[start:stop], width[start:stop], grid)
+        _deposit_sphere_batch(volume, spheres, np.arange(start, stop), first[start:stop], width[start:stop], grid)
         start = stop
 
 
-def _deposit_sphere_batch(volume, c_um, r_um, rho, first, width, grid: _Grid) -> None:
-    """One batch of `_deposit_spheres`: every (sphere, pixel) pair of the spheres' bounding boxes."""
-    center, n = grid.size_px // 2, len(r_um)
+def _deposit_sphere_batch(volume, spheres: SphereSet, index, first, width, grid: _Grid) -> None:
+    """One batch of `_deposit_spheres`: every (object, pixel) pair of the objects' bounding boxes."""
+    center, n = grid.size_px // 2, len(index)
+    c_um = spheres.centers_um[index]
     counts = width[:, 0] * width[:, 1]
-    sphere = np.repeat(np.arange(n), counts)
+    obj = np.repeat(np.arange(n), counts)
     k = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
-    col, row = first[sphere, 0] + k % width[sphere, 0], first[sphere, 1] + k // width[sphere, 0]
-    dx_um, dy_um = (col - center) * grid.pixel_um - c_um[sphere, 0], (row - center) * grid.pixel_um - c_um[sphere, 1]
-    half_um = r_um[sphere] * np.sqrt(np.clip(1.0 - (dx_um**2 + dy_um**2) / r_um[sphere] ** 2, 0.0, None))
-    total = 4.0 / 3.0 * np.pi * r_um**3 * rho  # fluorophores per sphere
-    sampled_um3 = np.bincount(sphere, 2.0 * half_um * grid.pixel_um**2, minlength=n)
+    col, row = first[obj, 0] + k % width[obj, 0], first[obj, 1] + k // width[obj, 0]
+    dx_um, dy_um = (col - center) * grid.pixel_um - c_um[obj, 0], (row - center) * grid.pixel_um - c_um[obj, 1]
+    offset_um, half_um = spheres.chords(index[obj], dx_um, dy_um)
+    total = spheres.volumes_um3[index] * spheres.fluorophores_per_um3[index]  # fluorophores per object
+    sampled_um3 = np.bincount(obj, 2.0 * half_um * grid.pixel_um**2, minlength=n)
     per_um = np.where(sampled_um3 > 0, total / np.where(sampled_um3 > 0, sampled_um3, 1.0), 0.0)
-    amount_per_um = per_um[sphere] * grid.pixel_um**2
+    amount_per_um = per_um[obj] * grid.pixel_um**2
     missed = np.flatnonzero(sampled_um3 == 0)  # smaller than a pixel: one column at the nearest pixel
+    depth_um = spheres.half_depths_um[index[missed]]
     col = np.concatenate((col, np.rint(c_um[missed, 0] / grid.pixel_um).astype(np.intp) + center))
     row = np.concatenate((row, np.rint(c_um[missed, 1] / grid.pixel_um).astype(np.intp) + center))
-    z_um = np.concatenate((c_um[sphere, 2], c_um[missed, 2]))
-    half_um = np.concatenate((half_um, r_um[missed]))
-    amount_per_um = np.concatenate((amount_per_um, total[missed] / (2.0 * r_um[missed])))
+    z_um = np.concatenate((c_um[obj, 2] + offset_um, c_um[missed, 2]))
+    half_um = np.concatenate((half_um, depth_um))
+    amount_per_um = np.concatenate((amount_per_um, total[missed] / (2.0 * depth_um)))
     ok = (half_um > 0) & (col >= 0) & (col < grid.size_px) & (row >= 0) & (row < grid.size_px)
     _deposit_column_list(volume, (row * grid.size_px + col)[ok], (z_um - half_um)[ok], (z_um + half_um)[ok],
                          amount_per_um[ok], grid)

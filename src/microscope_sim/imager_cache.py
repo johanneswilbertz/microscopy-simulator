@@ -21,20 +21,32 @@ from .imaging import ImagingSetup, OtfBuilder, ProfileBuilder, WidefieldImager, 
 from .slab_imaging import (
     SlabImager, SlabOptics, SlabPlan, cached_plan, exact_fits, haze_max_offset, specimen_thickness_um,
 )
+from .presets import THICK_SPECIMEN_UM
 from .specimens import Specimen
+
+
+def engine_depth_um(specimen: Specimen, focus_range_um=None) -> float:
+    """The depth an engine for this (one-dye) specimen must cover: its thickness, or, inside a
+    thick specimen (focus range deeper than THICK_SPECIMEN_UM), the whole focus range. The
+    exact engine keeps a transfer function for every plane-to-focus distance, so a thin
+    layer (a leaf's epidermis) focused through 100 um of leaf costs as much as a thick one."""
+    depth_um = specimen_thickness_um(specimen)
+    if focus_range_um is not None and focus_range_um[1] - focus_range_um[0] > THICK_SPECIMEN_UM:
+        depth_um = max(depth_um, focus_range_um[1] - focus_range_um[0])
+    return round(depth_um, 3)
 
 
 def slab_plan(setup: ImagingSetup, specimen: Specimen, focus_range_um=None) -> SlabPlan | None:
     """The thick-specimen split for this setup and specimen, or None: the exact engine.
 
-    Takes ~0.5 s the first time per setup and thickness (then remembered).
+    Takes ~0.5 s the first time per setup and depth (then remembered).
     """
-    return cached_plan(setup, round(specimen_thickness_um(specimen), 3))
+    return cached_plan(setup, engine_depth_um(specimen, focus_range_um))
 
 
-def surely_exact(setup: ImagingSetup, specimen: Specimen) -> bool:
+def surely_exact(setup: ImagingSetup, specimen: Specimen, focus_range_um=None) -> bool:
     """True if this specimen keeps the exact engine, known without the ~0.5 s slab search."""
-    return exact_fits(setup, round(specimen_thickness_um(specimen), 3))
+    return exact_fits(setup, engine_depth_um(specimen, focus_range_um))
 
 
 def _shared_optics(builder):
@@ -124,8 +136,8 @@ class ImagerCache:
         if key not in self._builders:
             # Dyes of thin specimens share one diffraction integral; a thick specimen's few
             # near OTFs are computed per dye (sharing would need every dye's slab search at once).
-            shared = group and key in group and surely_exact(setup, specimen)
-            profiles = self._profile_builder(tuple(k for k in group if surely_exact(*k[:2]))) if shared else None
+            shared = group and key in group and surely_exact(setup, specimen, focus_range_um)
+            profiles = self._profile_builder(tuple(k for k in group if surely_exact(*k[:3]))) if shared else None
             plan = slab_plan(*key)
             if plan is None:
                 self._builders[key] = OtfBuilder(setup, otf_defocus_um(*key), profiles)
