@@ -25,7 +25,7 @@ from .aberrations import (
 )
 from .camera import acquire_frame
 from .focus import (
-    blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
+    axial_scale, blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
 )
 from collections import OrderedDict
@@ -472,11 +472,20 @@ class VirtualMicroscope:
         """Free distance between front lens and coverslip (shown to the student)."""
         return lens_gap_um(OBJECTIVES[settings.objective_name], self.focus_position_um(settings))
 
+    def axial_scale(self, settings: AcquisitionSettings) -> float:
+        """Focal shift per objective travel: n_sample / n of the medium under the lens (focus.py)."""
+        objective = OBJECTIVES[settings.objective_name]
+        lens_medium = self.lens_medium(settings) or objective.immersion
+        return axial_scale(self.specimen(settings.specimen_name).medium.refractive_index, lens_medium.refractive_index)
+
+    def focal_plane_um(self, settings: AcquisitionSettings) -> float:
+        """Height above the coverslip that is in focus, in the sample (focus.focal_plane_um)."""
+        objective = OBJECTIVES[settings.objective_name]
+        return focal_plane_um(objective, self.focus_position_um(settings), self.axial_scale(settings))
+
     def _focus_edge_um(self, settings: AcquisitionSettings) -> tuple[float, float]:
         """(nearest focal plane simulated in detail, extra defocus beyond it)."""
-        objective = OBJECTIVES[settings.objective_name]
-        return split_defocus_um(focal_plane_um(objective, self.focus_position_um(settings)),
-                                self.focus_range_um(settings.specimen_name))
+        return split_defocus_um(self.focal_plane_um(settings), self.focus_range_um(settings.specimen_name))
 
     def mean_photon_image(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
         """Expected photons per camera pixel: sum over dyes of image x photons per molecule.

@@ -168,16 +168,18 @@ def _width_um(profile, center, step_um):
 
 
 def _bead_widths_um(objective_name, bottom_um, top_um):
-    """(lateral, axial) FWHM of the brightest bead in a fine stack, read from its side view."""
+    """(lateral, axial) FWHM of the brightest bead in a fine stack, read from its side view.
+    The axial width is converted from knob travel to depth in the sample (focal shift)."""
     beads = AcquisitionSettings(BEADS, objective_name, 0.0, 0.1, 100.0)
-    stack = _record(VirtualMicroscope(seed=0), beads, ZStackPlan(bottom_um, top_um, 0.1), bleach=False)
+    microscope = VirtualMicroscope(seed=0)
+    stack = _record(microscope, beads, ZStackPlan(bottom_um, top_um, 0.1), bleach=False)
     frames = stack.frames_adu["Camera"]
     plane, row, col = np.unravel_index(np.argmax(frames), frames.shape)
     side = xz_section(frames, int(row)).astype(float)
     assert side.shape == (len(stack.planes_um), frames.shape[2])
     window = slice(max(col - 15, 0), col + 16)
     return (_width_um(side[plane, window], int(col) - window.start, stack.pixel_size_um),
-            _width_um(side[:, col], int(plane), stack.z_step_um))
+            _width_um(side[:, col], int(plane), stack.z_step_um) * microscope.axial_scale(beads))
 
 
 def test_side_view_shows_beads_stretched_along_z_more_at_lower_na():
@@ -185,7 +187,7 @@ def test_side_view_shows_beads_stretched_along_z_more_at_lower_na():
     stretch grows as NA falls (axial width ~ 1/NA^2, lateral ~ 1/NA)."""
     lateral_dry_um, axial_dry_um = _bead_widths_um("40x / 0.75 Dry", -3.0, 5.0)
     lateral_oil_um, axial_oil_um = _bead_widths_um("63x / 1.40 Oil", -2.0, 3.0)
-    assert axial_dry_um > 3.0 * lateral_dry_um
+    assert axial_dry_um > 2.5 * lateral_dry_um  # ~2.8 (widths counted in whole pixels and planes)
     assert axial_oil_um > 2.0 * lateral_oil_um
     assert axial_dry_um / lateral_dry_um > axial_oil_um / lateral_oil_um
 
