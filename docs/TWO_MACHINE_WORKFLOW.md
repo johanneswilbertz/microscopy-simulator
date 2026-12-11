@@ -161,12 +161,12 @@ On the other computer, Claude only knows what's in the repo. To bridge that gap:
 
 1. **Before leaving**, ask Claude: *"Summarise where we are: current phase,
    what's done, what's next, open decisions."* Paste the answer into
-   `docs/PROGRESS.md` (or the PR description), then commit and push.
+   `docs/HANDOFF.md` (status, open tasks, decisions, notes), then commit and push.
 2. **On arrival**, paste:
 
 ```text
 Continuing work from my other computer.
-1. Read CLAUDE.md, docs/SPEC.md and docs/PROGRESS.md.
+1. Read CLAUDE.md, docs/HANDOFF.md, docs/AUDIT_2026-12.md and docs/SPEC.md.
 2. Run `git status`, `git log --oneline -10` and `git branch -a`, and tell me
    which branch we're on and what was last completed.
 3. Run `.venv\Scripts\python -m pytest` and report the result.

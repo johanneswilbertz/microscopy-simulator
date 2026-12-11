@@ -18,7 +18,7 @@ This covers:
 You may share and adapt this material for any purpose, including in your own
 teaching material, as long as you give appropriate credit, link to the licence
 and indicate if changes were made. Suggested credit:
-"Widefield Microscopy Simulator by Johannes H. Wilbertz, IGBMC
+"Widefield Microscopy Simulator by Johannes Wilbertz, IGBMC
 (CNRS, Inserm, Université de Strasbourg), CC BY 4.0".
 
 All code is licensed under the BSD 3-Clause licence (see `LICENSE`).
