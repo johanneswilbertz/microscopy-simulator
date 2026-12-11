@@ -54,7 +54,7 @@ from .illumination import beam_radius_um, field_mean, irradiance_profile
 from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
-from .spectra import usable_laser_lines_nm
+from .spectra import detected_wavelength_nm, usable_laser_lines_nm
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
@@ -227,12 +227,12 @@ class VirtualMicroscope:
         return effective_numerical_aperture(objective, self.lens_medium(settings) or objective.immersion)
 
     def rms_aberration_waves(self, settings: AcquisitionSettings) -> float:
-        """Wavefront error at the emission wavelength of the brightest dye in view."""
+        """Wavefront error at the detected wavelength of the brightest dye in view."""
         objective = OBJECTIVES[settings.objective_name]
         medium = self.lens_medium(settings) or objective.immersion
         photons = self.dye_photons(settings)
         brightest = max(photons, key=photons.get) if any(photons.values()) else EGFP.name
-        return rms_aberration_waves(objective, medium, self.fluorophores[brightest].emission_wavelength_nm)
+        return rms_aberration_waves(objective, medium, self.detected_wavelength_nm(settings, brightest))
 
     def dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Photons per molecule of each dye in the specimen reaching the camera (spectra.py)."""
@@ -258,11 +258,15 @@ class VirtualMicroscope:
             if n >= MIN_PHOTONS_PER_MOLECULE and n >= MIN_RELATIVE_SIGNAL * brightest
         ]
 
+    def detected_wavelength_nm(self, settings: AcquisitionSettings, label: str) -> float:
+        """Mean wavelength of a dye's light reaching the camera through this light path (spectra.py)."""
+        return detected_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
+
     def _imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
-        """(setup, stage position) identifying the imager for one dye."""
+        """(setup, stage position) identifying the imager for one dye, imaged at its detected wavelength."""
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
-            self.fluorophores[label].emission_wavelength_nm,
+            self.detected_wavelength_nm(settings, label),
             camera_pixel_size_um=self.camera.pixel_size_um,
             lens_medium=self.lens_medium(settings),
         )

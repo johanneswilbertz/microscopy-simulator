@@ -9,7 +9,7 @@ from microscope_sim.presets import (
     DAPI, EGFP, FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FLUOROPHORES, LASER_LINES_NM, MCHERRY, OBJECTIVES,
 )
 from microscope_sim.spectra import (
-    emission_fraction, emission_spectrum, relative_excitation, usable_laser_lines_nm,
+    detected_wavelength_nm, emission_fraction, emission_spectrum, relative_excitation, usable_laser_lines_nm,
 )
 
 CELLS, LIVE_CELLS, BEADS = (
@@ -103,6 +103,30 @@ def test_red_dye_has_a_wider_psf_than_blue(microscope):
         patch = image[y - 8:y + 9, x - 8:x + 9]
         return patch.sum() / patch.max()  # effective area in pixels
     assert bead_width_px(RED_CUBE, 561.0, "mCherry") > 1.3 * bead_width_px(DAPI_CUBE, 405.0, "DAPI")
+
+
+def test_detected_wavelength_is_the_mean_of_the_light_passing_the_filter():
+    """lambda_det = integral(lambda S T) / integral(S T): near the peak in the dye's own channel
+    (shifted by the filter edges), far into the tail for bleed-through."""
+    assert detected_wavelength_nm(EGFP, GFP_CUBE) == pytest.approx(522.0, abs=2.0)
+    assert detected_wavelength_nm(EGFP, RED_CUBE) == pytest.approx(596.0, abs=2.0)  # peak 507 nm
+    assert detected_wavelength_nm(DAPI, RED_CUBE) == pytest.approx(600.0, abs=3.0)  # peak 461 nm
+    for dye in (DAPI, EGFP, MCHERRY):
+        for cube in FILTER_CUBES.values():
+            band_nm = [(c - w / 2, c + w / 2) for c, w in cube.emission_bands_nm]
+            low_nm, high_nm = min(b[0] for b in band_nm), max(b[1] for b in band_nm)
+            assert low_nm <= detected_wavelength_nm(dye, cube) <= high_nm  # always inside the filter
+
+
+def test_bleed_through_is_imaged_with_the_detected_light(microscope):
+    """EGFP's red tail through the mCherry filter blurs like ~596 nm light, not like its green
+    peak: the same bead looks larger in the red channel (area ~ lambda^2, (596/522)^2 = 1.3)."""
+    def bead_area_px(cube, laser_nm):
+        image = microscope.imager(_settings(cube, (laser_nm,), specimen=BEADS), "EGFP").image_at(0.0)
+        y, x = np.unravel_index(np.argmax(image), image.shape)
+        patch = image[y - 8:y + 9, x - 8:x + 9]
+        return patch.sum() / patch.max()
+    assert bead_area_px(RED_CUBE, 561.0) > 1.2 * bead_area_px(GFP_CUBE, 488.0)
 
 
 def test_all_dye_imagers_of_a_frame_stay_cached_within_a_small_budget():

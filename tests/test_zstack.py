@@ -8,7 +8,7 @@ import pytest
 from microscope_sim.focus import contact_focus_position_um
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import axial_nyquist_step_um
-from microscope_sim.presets import EGFP, OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT, ZSTACK_FRAME_WARNING
+from microscope_sim.presets import OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT, ZSTACK_FRAME_WARNING
 from microscope_sim.zstack import (
     ZStackPlan, axial_nyquist_step_for, brightest_row_px, max_intensity_projection, record_zstack, stack_cost,
     stack_duration_s, xz_aspect_ratio, xz_section,
@@ -121,7 +121,7 @@ def test_bead_stack_peaks_in_focus_and_fades_on_both_sides():
 
 def test_nyquist_step_uses_the_formula_and_shrinks_with_na():
     microscope = VirtualMicroscope()
-    expected = axial_nyquist_step_um(EGFP.emission_wavelength_nm, 0.75, 1.0)
+    expected = axial_nyquist_step_um(522.0, 0.75, 1.0)  # EGFP's light detected through the GFP filter
     single = replace(GFP_40X, specimen_name=BEADS, lasers_on_nm=(488.0,))
     steps = {name: axial_nyquist_step_for(microscope, {"c": replace(single, objective_name=name)})
              for name in OBJECTIVES}

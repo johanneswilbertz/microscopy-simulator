@@ -14,6 +14,12 @@ Bleed-through (crosstalk) is simply this product for the "wrong" dye: e.g.
 the long red tail of EGFP emission passing a red emission filter, or 488 nm
 light weakly exciting mCherry. Nothing extra has to be simulated.
 
+3. Detected wavelength: the image is blurred by the PSF of the light that
+   reaches the camera, not of the dye's emission peak. Its mean wavelength
+   is lambda_det = integral(lambda S_em T) / integral(S_em T): EGFP seen
+   through a red filter is detected at ~596 nm (peak 507 nm), so its
+   bleed-through image is ~18 % blurrier than its green image.
+
 Spectral shapes are smooth approximations (presets.Fluorophore): a two-sided
 Gaussian around the peak, and for emission an added vibronic shoulder on the
 red side (amplitude 0.35, offset and width 1.2 x the red sigma). This is
@@ -85,6 +91,16 @@ def emission_fraction(fluorophore: Fluorophore, cube: FilterCube) -> float:
     spectrum = emission_spectrum(fluorophore, _GRID_NM)
     passed = spectrum * _in_bands(_GRID_NM, cube.emission_bands_nm)
     return float(FILTER_PASSBAND_TRANSMISSION * passed.sum() / spectrum.sum())
+
+
+@lru_cache(maxsize=None)
+def detected_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
+    """Mean wavelength of the dye's light passing the emission filter (whole nm, so that
+    optics computed for one dye and cube are reused); the emission peak if none passes."""
+    passed = emission_spectrum(fluorophore, _GRID_NM) * _in_bands(_GRID_NM, cube.emission_bands_nm)
+    if passed.sum() <= 0.0:
+        return float(fluorophore.emission_wavelength_nm)
+    return float(round((_GRID_NM * passed).sum() / passed.sum()))
 
 
 def usable_laser_lines_nm(cube: FilterCube, lasers_on_nm: tuple[float, ...]) -> tuple[float, ...]:
