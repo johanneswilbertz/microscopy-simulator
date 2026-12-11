@@ -71,3 +71,6 @@ desktop.ini
 
 # Browser build (scripts/build_web.py)
 site/
+
+# Validation figures (validation/make_figures.py)
+validation/figures/

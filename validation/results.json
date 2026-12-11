@@ -1,0 +1,82 @@
+{
+ "engine_commit": "8452c35",
+ "V1": [
+  {
+   "objective": "10x / 0.30 Dry",
+   "lat_fwhm_sim_nm": 874.667362313318,
+   "lat_fwhm_airy_nm": 874.65,
+   "lat_max_dev": 2.017789740210718e-05,
+   "ax_fwhm_sim_nm": 9810.642462503227,
+   "ax_fwhm_exact_nm": 9809.946521302258,
+   "ax_fwhm_paraxial_nm": 10040.120546197071,
+   "ax_max_dev": 5.469201021307546e-05
+  },
+  {
+   "objective": "40x / 0.75 Dry",
+   "lat_fwhm_sim_nm": 349.8669449253272,
+   "lat_fwhm_airy_nm": 349.85999999999996,
+   "lat_max_dev": 2.0177897402162692e-05,
+   "ax_fwhm_sim_nm": 1345.4154780769254,
+   "ax_fwhm_exact_nm": 1345.2925920927023,
+   "ax_fwhm_paraxial_nm": 1606.419213426983,
+   "ax_max_dev": 6.916172291870915e-05
+  },
+  {
+   "objective": "63x / 1.40 Oil",
+   "lat_fwhm_sim_nm": 187.42872049571102,
+   "lat_fwhm_airy_nm": 187.425,
+   "lat_max_dev": 2.0177897402273715e-05,
+   "ax_fwhm_sim_nm": 504.4970162503944,
+   "ax_fwhm_exact_nm": 504.4277883862665,
+   "ax_fwhm_paraxial_nm": 699.8373517872692,
+   "ax_max_dev": 0.0001013886868542202
+  },
+  {
+   "objective": "100x / 1.45 Oil",
+   "lat_fwhm_sim_nm": 180.96566116827267,
+   "lat_fwhm_airy_nm": 180.96206896551723,
+   "lat_max_dev": 2.0177897402162692e-05,
+   "ax_fwhm_sim_nm": 448.743616379527,
+   "ax_fwhm_exact_nm": 448.6675280510764,
+   "ax_fwhm_paraxial_nm": 652.4048642737882,
+   "ax_max_dev": 0.00012451404292834756
+  }
+ ],
+ "V3": [
+  {
+   "medium": "Immersion oil",
+   "na_eff": 1.4,
+   "rms_waves": 0.0,
+   "strehl": 1.0,
+   "peak_rel_oil": 1.0,
+   "light_within_radius": 0.9953694452384709,
+   "half_light_radius_nm": 96.42385026568832
+  },
+  {
+   "medium": "Water",
+   "na_eff": 1.333,
+   "rms_waves": 10.162775870501187,
+   "strehl": 0.006854089220663138,
+   "peak_rel_oil": 0.006213752929191277,
+   "light_within_radius": 0.2614925474117331,
+   "half_light_radius_nm": null
+  },
+  {
+   "medium": "Air",
+   "na_eff": 1.0,
+   "rms_waves": 10.825991932251407,
+   "strehl": 0.005690475782389555,
+   "peak_rel_oil": 0.0029033039706069155,
+   "light_within_radius": 0.11394185924935743,
+   "half_light_radius_nm": null
+  }
+ ],
+ "V4": {
+  "gain_set": 0.45,
+  "gain_fit": 0.44938266204987376,
+  "read_noise_set_e": 1.6,
+  "read_noise_dark_e": 1.6126188419613374,
+  "saturation_mean_adu": 65435.0,
+  "max_adu_above_offset": 65435
+ }
+}
