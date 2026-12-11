@@ -104,6 +104,11 @@ class PointCloud:
         z_um = self.positions_um[:, 2]
         return (float(z_um.min()), float(z_um.max())) if z_um.size else (0.0, 0.0)
 
+    def within_z(self, low_um: float, high_um: float) -> "PointCloud":
+        """Only the points at depths low_um <= z <= high_um."""
+        keep = (self.positions_um[:, 2] >= low_um) & (self.positions_um[:, 2] <= high_um)
+        return PointCloud(self.positions_um[keep], self.fluorophores[keep], self.label)
+
 
 @dataclass(frozen=True, eq=False)
 class Filaments:
@@ -151,8 +156,21 @@ class Filaments:
         low_um = np.minimum.reduceat(moved_um[:, :2], first, axis=0)
         high_um = np.maximum.reduceat(moved_um[:, :2], first, axis=0)
         keep = np.all((low_um <= keep_within_um) & (high_um >= -keep_within_um), axis=1)  # bounding boxes
+        return self._subset(keep, moved_um)
+
+    def within_z(self, low_um: float, high_um: float) -> "Filaments":
+        """Only the (whole) filaments that reach depths between low_um and high_um."""
+        if not len(self.fluorophores_per_um):
+            return self
+        z_um = self.vertices_um[:, 2]
+        first = self.starts[:-1]
+        keep = (np.maximum.reduceat(z_um, first) >= low_um) & (np.minimum.reduceat(z_um, first) <= high_um)
+        return self._subset(keep, self.vertices_um)
+
+    def _subset(self, keep: np.ndarray, vertices_um: np.ndarray) -> "Filaments":
+        """The filaments selected by the boolean `keep`, with these vertex positions."""
         counts = np.diff(self.starts)
-        return Filaments(moved_um[np.repeat(keep, counts)], np.concatenate(([0], np.cumsum(counts[keep]))),
+        return Filaments(vertices_um[np.repeat(keep, counts)], np.concatenate(([0], np.cumsum(counts[keep]))),
                          self.fluorophores_per_um[keep], self.label)
 
 
@@ -232,6 +250,25 @@ class Specimen:
             lows.append(low_um)
             highs.append(high_um)
         return min(lows), max(highs)
+
+    def within_z(self, low_um: float, high_um: float) -> "Specimen":
+        """The stained objects that reach depths between low_um and high_um.
+
+        Cheap culling before drawing a few planes of a thick specimen: objects
+        entirely above or below are left out (the drawing itself still keeps
+        only the material inside its planes). Matter and living cells are dropped.
+        """
+        def reaches(extent_um):
+            return extent_um[1] >= low_um and extent_um[0] <= high_um
+        return Specimen(
+            self.name,
+            tuple(b for b in self.beads if low_um <= b.position_um[2] <= high_um),
+            tuple(e for e in self.ellipsoids if reaches(e.z_extent_um)),
+            tuple(b for b in self.blobs if reaches(b.z_extent_um)),
+            tuple(c.within_z(low_um, high_um) for c in self.clouds),
+            medium=self.medium,
+            filaments=tuple(f.within_z(low_um, high_um) for f in self.filaments),
+        )
 
     @cached_property
     def _bead_xy_um(self) -> np.ndarray:
