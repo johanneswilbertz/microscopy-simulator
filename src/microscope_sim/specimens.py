@@ -13,6 +13,7 @@ its slab z_j +/- dz / 2.
 
 from dataclasses import dataclass, replace
 from functools import cached_property
+from typing import Protocol
 
 import numpy as np
 
@@ -174,6 +175,67 @@ class Filaments:
                          self.fluorophores_per_um[keep], self.label)
 
 
+@dataclass(frozen=True, eq=False)
+class SphereSet:
+    """Many small, uniformly stained spheres of one dye (granules, nuclei), stored as arrays.
+
+    Optically the same as Ellipsoids with equal semi-axes (each column through
+    a pixel center is integrated exactly along Z), but thousands are drawn in a
+    few array operations. Compared by identity, like PointCloud.
+    """
+
+    centers_um: np.ndarray  # (n, 3): x, y, z
+    radii_um: np.ndarray  # (n,)
+    fluorophores_per_um3: np.ndarray  # (n,)
+    label: str
+
+    @property
+    def total_fluorophores(self) -> float:
+        return float(np.sum(4.0 / 3.0 * np.pi * self.radii_um**3 * self.fluorophores_per_um3))
+
+    @property
+    def z_extent_um(self) -> tuple[float, float]:
+        if not len(self.radii_um):
+            return 0.0, 0.0
+        z_um = self.centers_um[:, 2]
+        return float(np.min(z_um - self.radii_um)), float(np.max(z_um + self.radii_um))
+
+    def _subset(self, keep: np.ndarray, centers_um: np.ndarray) -> "SphereSet":
+        return SphereSet(centers_um[keep], self.radii_um[keep], self.fluorophores_per_um3[keep], self.label)
+
+    def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "SphereSet":
+        """Moved by (dx, dy); optionally only spheres reaching within keep_within_um of the origin (X and Y)."""
+        moved_um = self.centers_um + (dx_um, dy_um, 0.0)
+        if keep_within_um is None:
+            return SphereSet(moved_um, self.radii_um, self.fluorophores_per_um3, self.label)
+        return self._subset(np.all(np.abs(moved_um[:, :2]) - self.radii_um[:, None] <= keep_within_um, axis=1),
+                            moved_um)
+
+    def within_z(self, low_um: float, high_um: float) -> "SphereSet":
+        """Only the spheres reaching depths between low_um and high_um."""
+        z_um = self.centers_um[:, 2]
+        return self._subset((z_um + self.radii_um >= low_um) & (z_um - self.radii_um <= high_um), self.centers_um)
+
+
+class TissueLayer(Protocol):
+    """A continuous stained tissue described per pixel column (e.g. worm.WormLayer).
+
+    `columns(x_um, y_um)` gets the pixel-center coordinates of a grid (1D, along
+    X and Y) and returns the rows and columns it covers plus, for each covered
+    pixel, a few stained intervals along Z: [(z_low, z_high, density per um^3)],
+    each a 2D array over the covered box (empty intervals have z_high <= z_low).
+    """
+
+    label: str
+
+    @property
+    def z_extent_um(self) -> tuple[float, float]: ...
+
+    def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "TissueLayer": ...
+
+    def columns(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[slice, slice, list]: ...
+
+
 @dataclass(frozen=True)
 class LivingCell:
     """One living cell that can react to light (phototoxicity.py).
@@ -211,11 +273,14 @@ class Specimen:
     transparent: "Specimen | None" = None
     # Thin labeled fibres (microtubules, actin), drawn as lines.
     filaments: tuple[Filaments, ...] = ()
+    # Many small spheres (granules, nuclei) and continuous tissues (worm muscle, gut).
+    spheres: tuple[SphereSet, ...] = ()
+    layers: tuple[TissueLayer, ...] = ()
 
     @cached_property
     def _hash(self) -> int:
         return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells,
-                     self.medium, self.transparent, self.filaments))
+                     self.medium, self.transparent, self.filaments, self.spheres, self.layers))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -224,7 +289,8 @@ class Specimen:
     @property
     def labels(self) -> tuple[str, ...]:
         """Dyes present in the specimen, in a fixed order."""
-        objects = (*self.beads, *self.ellipsoids, *self.blobs, *self.clouds, *self.filaments)
+        objects = (*self.beads, *self.ellipsoids, *self.blobs, *self.clouds, *self.filaments, *self.spheres,
+                   *self.layers)
         return tuple(sorted({o.label for o in objects}))
 
     def only(self, label: str) -> "Specimen":
@@ -237,6 +303,8 @@ class Specimen:
             tuple(c for c in self.clouds if c.label == label),
             medium=self.medium,
             filaments=tuple(f for f in self.filaments if f.label == label),
+            spheres=tuple(s for s in self.spheres if s.label == label),
+            layers=tuple(t for t in self.layers if t.label == label),
         )
 
     @property
@@ -245,7 +313,8 @@ class Specimen:
         lows = [b.position_um[2] for b in self.beads]
         highs = list(lows)
         for e in (*self.ellipsoids, *self.blobs, *(c for c in self.clouds if len(c.fluorophores)),
-                  *(f for f in self.filaments if len(f.fluorophores_per_um))):
+                  *(f for f in self.filaments if len(f.fluorophores_per_um)),
+                  *(s for s in self.spheres if len(s.radii_um)), *self.layers):
             low_um, high_um = e.z_extent_um
             lows.append(low_um)
             highs.append(high_um)
@@ -268,6 +337,8 @@ class Specimen:
             tuple(c.within_z(low_um, high_um) for c in self.clouds),
             medium=self.medium,
             filaments=tuple(f.within_z(low_um, high_um) for f in self.filaments),
+            spheres=tuple(s.within_z(low_um, high_um) for s in self.spheres),
+            layers=tuple(t for t in self.layers if reaches(t.z_extent_um)),
         )
 
     @cached_property
@@ -299,6 +370,8 @@ class Specimen:
             self.medium,
             None if self.transparent is None else self.transparent.translated(dx_um, dy_um, keep_beads_within_um),
             tuple(f.translated(dx_um, dy_um, keep_beads_within_um) for f in self.filaments),
+            tuple(s.translated(dx_um, dy_um, keep_beads_within_um) for s in self.spheres),
+            tuple(t.translated(dx_um, dy_um, keep_beads_within_um) for t in self.layers),
         )
 
 
@@ -430,6 +503,10 @@ def rasterize(
         _deposit_points(volume, cloud.positions_um, cloud.fluorophores, grid)
     for filaments in specimen.filaments:
         _deposit_filaments(volume, filaments, grid)
+    for spheres in specimen.spheres:
+        _deposit_spheres(volume, spheres, grid)
+    for layer in specimen.layers:
+        _deposit_layer(volume, layer, grid)
     return volume.astype(np.float32)
 
 
@@ -569,6 +646,81 @@ def _deposit_columns(target, z_low_um, z_high_um, amount_per_um, grid: _Grid) ->
         box = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))  # tall part only
         overlap_um = np.minimum(z_high_um[box], slab_low_um + grid.dz_um) - np.maximum(z_low_um[box], slab_low_um)
         target[j][box] += amount_per_um[box] * np.clip(overlap_um, 0.0, None)
+
+
+SPHERE_BATCH_PAIRS = 400_000  # (sphere, pixel) pairs drawn at once (limits temporary memory)
+
+
+def _deposit_spheres(volume: np.ndarray, spheres: SphereSet, grid: _Grid) -> None:
+    """Draw many spheres: the exact Z extent of each sphere through each pixel center it covers.
+
+    Each sphere's sampled volume is rescaled to its true volume, so its total
+    is exact at any pixel size; a sphere smaller than a pixel (no pixel center
+    inside) becomes one column [z - r, z + r] at its nearest pixel. Spheres
+    wholly off the grid are skipped; parts beyond the edge are dropped.
+    """
+    center, half_um = grid.size_px // 2, (grid.size_px // 2 + 1) * grid.pixel_um
+    c_um, r_um, rho = spheres.centers_um, spheres.radii_um, spheres.fluorophores_per_um3
+    near = np.all(np.abs(c_um[:, :2]) - r_um[:, None] < half_um, axis=1)
+    c_um, r_um, rho = c_um[near], r_um[near], rho[near]
+    first = np.floor((c_um[:, :2] - r_um[:, None]) / grid.pixel_um).astype(np.intp) + center  # (x, y)
+    width = np.ceil((c_um[:, :2] + r_um[:, None]) / grid.pixel_um).astype(np.intp) + center - first + 1
+    pairs = width[:, 0] * width[:, 1]
+    start = 0
+    while start < len(r_um):  # whole spheres per batch
+        stop = max(start + 1, int(np.searchsorted(np.cumsum(pairs[start:]), SPHERE_BATCH_PAIRS)) + start)
+        _deposit_sphere_batch(volume, c_um[start:stop], r_um[start:stop], rho[start:stop],
+                              first[start:stop], width[start:stop], grid)
+        start = stop
+
+
+def _deposit_sphere_batch(volume, c_um, r_um, rho, first, width, grid: _Grid) -> None:
+    """One batch of `_deposit_spheres`: every (sphere, pixel) pair of the spheres' bounding boxes."""
+    center, n = grid.size_px // 2, len(r_um)
+    counts = width[:, 0] * width[:, 1]
+    sphere = np.repeat(np.arange(n), counts)
+    k = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+    col, row = first[sphere, 0] + k % width[sphere, 0], first[sphere, 1] + k // width[sphere, 0]
+    dx_um, dy_um = (col - center) * grid.pixel_um - c_um[sphere, 0], (row - center) * grid.pixel_um - c_um[sphere, 1]
+    half_um = r_um[sphere] * np.sqrt(np.clip(1.0 - (dx_um**2 + dy_um**2) / r_um[sphere] ** 2, 0.0, None))
+    total = 4.0 / 3.0 * np.pi * r_um**3 * rho  # fluorophores per sphere
+    sampled_um3 = np.bincount(sphere, 2.0 * half_um * grid.pixel_um**2, minlength=n)
+    per_um = np.where(sampled_um3 > 0, total / np.where(sampled_um3 > 0, sampled_um3, 1.0), 0.0)
+    amount_per_um = per_um[sphere] * grid.pixel_um**2
+    missed = np.flatnonzero(sampled_um3 == 0)  # smaller than a pixel: one column at the nearest pixel
+    col = np.concatenate((col, np.rint(c_um[missed, 0] / grid.pixel_um).astype(np.intp) + center))
+    row = np.concatenate((row, np.rint(c_um[missed, 1] / grid.pixel_um).astype(np.intp) + center))
+    z_um = np.concatenate((c_um[sphere, 2], c_um[missed, 2]))
+    half_um = np.concatenate((half_um, r_um[missed]))
+    amount_per_um = np.concatenate((amount_per_um, total[missed] / (2.0 * r_um[missed])))
+    ok = (half_um > 0) & (col >= 0) & (col < grid.size_px) & (row >= 0) & (row < grid.size_px)
+    _deposit_column_list(volume, (row * grid.size_px + col)[ok], (z_um - half_um)[ok], (z_um + half_um)[ok],
+                         amount_per_um[ok], grid)
+
+
+def _deposit_column_list(volume, pixel, z_low_um, z_high_um, amount_per_um, grid: _Grid) -> None:
+    """Like _deposit_columns, for a list of (flat pixel index, column) pairs: each plane j
+    receives amount per um x the length of the column inside its slab (exact Z integral)."""
+    j_low = np.maximum(np.floor((z_low_um - grid.z0_um) / grid.dz_um + 0.5).astype(np.intp), 0)
+    j_high = np.minimum(np.floor((z_high_um - grid.z0_um) / grid.dz_um + 0.5).astype(np.intp), grid.n_z - 1)
+    keep = j_high >= j_low
+    pixel, z_low_um, z_high_um, amount_per_um = pixel[keep], z_low_um[keep], z_high_um[keep], amount_per_um[keep]
+    j_low, j_high = j_low[keep], j_high[keep]
+    flat = volume.reshape(-1)
+    for k in range(int((j_high - j_low).max()) + 1 if j_low.size else 0):
+        on = np.flatnonzero(j_low + k <= j_high)
+        j = j_low[on] + k
+        slab_low_um = grid.z0_um + (j - 0.5) * grid.dz_um
+        overlap_um = np.minimum(z_high_um[on], slab_low_um + grid.dz_um) - np.maximum(z_low_um[on], slab_low_um)
+        np.add.at(flat, j * grid.size_px**2 + pixel[on], amount_per_um[on] * np.clip(overlap_um, 0.0, None))
+
+
+def _deposit_layer(volume: np.ndarray, layer: TissueLayer, grid: _Grid) -> None:
+    """A continuous tissue: its stained Z intervals through each pixel center (see TissueLayer)."""
+    coords_um = (np.arange(grid.size_px) - grid.size_px // 2) * grid.pixel_um
+    rows, cols, intervals = layer.columns(coords_um, coords_um)
+    for z_low_um, z_high_um, density_per_um3 in intervals:
+        _deposit_columns(volume[:, rows, cols], z_low_um, z_high_um, density_per_um3 * grid.pixel_um**2, grid)
 
 
 def _deposit_blob(volume: np.ndarray, blob: Blob, grid: _Grid) -> None:

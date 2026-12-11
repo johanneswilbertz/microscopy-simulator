@@ -73,6 +73,7 @@ from .aberrations import effective_numerical_aperture
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
 )
+from .presets import THICK_SPECIMEN_UM
 from .psf import PSF_TAIL_RADII, radial_psf
 from .sampling import cubic_weights
 from .specimens import Specimen, add_bead_spectra, rasterize
@@ -88,6 +89,9 @@ HAZE_NODE_SPACING = 0.03  # relative spacing of the defocus nodes of the haze OT
 HAZE_FREQUENCY_NODES = 256
 CHUNK_PLANES = 8  # near planes drawn and transformed at once
 EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imaging.py)
+# Thick specimens keep the exact imager only while it is this cheap; above, the cheaper of the
+# two (several dyes, e.g. a dye and autofluorescence, may each need an imager in one view).
+EXACT_CHEAP_MB = 150.0
 IMAGE_CACHE_SIZE = 16  # focus images kept (1 MB each; recomputing one takes ~0.1 s)
 QUICK_HAZE_NODE_SPACING = 0.15  # previews: coarser haze defocus nodes, all geometric
 PREFETCH_REACH = IMAGE_CACHE_SIZE // 2 - 2  # focus positions prefetched on each side (they must stay cached)
@@ -119,10 +123,12 @@ def tan_max(setup: ImagingSetup) -> float:
     return na / math.sqrt(n**2 - na**2)
 
 
-def _near_chunks(reach: int) -> int:
+def _near_chunks(reach: int, n_planes: int | None = None) -> int:
     """Plane chunks kept: the near window (reach planes on each side of focus) of every focus
-    position prefetched around the current one, wherever the chunk boundaries fall."""
-    return math.ceil((2 * (reach + PREFETCH_REACH) + 1) / CHUNK_PLANES) + 1
+    position prefetched around the current one, wherever the chunk boundaries fall; never
+    more than the specimen's `n_planes` need (a slab nearly as deep as the specimen)."""
+    chunks = math.ceil((2 * (reach + PREFETCH_REACH) + 1) / CHUNK_PLANES) + 1
+    return chunks if n_planes is None else min(chunks, math.ceil(n_planes / CHUNK_PLANES) + 1)
 
 
 def band_rows(setup: ImagingSetup) -> int:
@@ -153,15 +159,16 @@ def _memory_mb(setup: ImagingSetup, n_planes: int, plan: SlabPlan | None) -> flo
         return n_planes * size * (size // 2 + 1) * (8 + 2 * 4) / 1e6
     coarse = size // plan.coarse_factor
     haze_b = n_planes * coarse * (coarse // 2 + 1) * 4 + 2 * n_planes * (coarse // 2 + 1) ** 2 * 4
-    return _near_memory_mb(setup, plan.reach_um) + (haze_b + IMAGE_CACHE_SIZE * setup.image_size_px**2 * 4) / 1e6
+    near_mb = _near_memory_mb(setup, plan.reach_um, n_planes)
+    return near_mb + (haze_b + IMAGE_CACHE_SIZE * setup.image_size_px**2 * 4) / 1e6
 
 
-def _near_memory_mb(setup: ImagingSetup, reach_um: float) -> float:
+def _near_memory_mb(setup: ImagingSetup, reach_um: float, n_planes: int | None = None) -> float:
     """Memory of the near slab (MB): its OTFs and plane chunks (see `_memory_mb`)."""
     reach = math.ceil(reach_um / setup.z_step_um)
     top = band_rows(setup)
     band = band_row_index(setup.internal_padded_size_px, top).size * top
-    return ((reach + 1) * top * top * 4 + _near_chunks(reach) * CHUNK_PLANES * band * 4) / 1e6
+    return ((reach + 1) * top * top * 4 + _near_chunks(reach, n_planes) * CHUNK_PLANES * band * 4) / 1e6
 
 
 def _coarse_factors(size: int) -> list[int]:
@@ -197,16 +204,20 @@ def plan_slab(setup: ImagingSetup, thickness_um: float,
     """The memory-saving split for a specimen this thick, or None: use the exact imager.
 
     The exact imager is kept while it needs at most `exact_limit_mb` (cell
-    monolayers, bead slides). Otherwise, of the coarse factors whose slab fits
-    well inside the specimen, returns the cheapest if it needs less memory.
+    monolayers, bead slides), or for specimens thicker than THICK_SPECIMEN_UM at
+    most EXACT_CHEAP_MB. Otherwise returns the cheapest plan if it needs less
+    memory (for thin specimens only slabs that fit well inside the specimen).
     """
     if exact_fits(setup, thickness_um, exact_limit_mb):
         return None
     n_planes = int(math.ceil(thickness_um / setup.z_step_um)) + 5
     best_mb, best = _memory_mb(setup, n_planes, None), None
-    max_um = min(MAX_HALF_WIDTH_UM, thickness_um / (2 * (1 + SLAB_RAMP_FRACTION)))
+    # Thick specimens: the near slab may reach across the whole specimen (it still saves memory:
+    # its planes are stored band-limited at half precision, see SlabImager).
+    deepest_um = thickness_um if thickness_um > THICK_SPECIMEN_UM else thickness_um / (2 * (1 + SLAB_RAMP_FRACTION))
+    max_um = min(MAX_HALF_WIDTH_UM, deepest_um)
     for half_width_um, factors in _half_width_search(setup, max_um):
-        if _near_memory_mb(setup, (1 + SLAB_RAMP_FRACTION) * half_width_um) >= best_mb:
+        if _near_memory_mb(setup, (1 + SLAB_RAMP_FRACTION) * half_width_um, n_planes) >= best_mb:
             break  # wider slabs only cost more: the near slab alone exceeds the best plan
         for q in factors:
             plan = SlabPlan(q, half_width_um, SLAB_RAMP_FRACTION * half_width_um)
@@ -217,10 +228,11 @@ def plan_slab(setup: ImagingSetup, thickness_um: float,
 
 
 def exact_fits(setup: ImagingSetup, thickness_um: float, exact_limit_mb: float = EXACT_MEMORY_LIMIT_MB) -> bool:
-    """True if the exact imager for a specimen this thick needs at most `exact_limit_mb`
-    (then `plan_slab` returns None at once, without its search)."""
+    """True if the exact imager for a specimen this thick is kept without comparing plans
+    (then `plan_slab` returns None at once, without its search): see `plan_slab`."""
     n_planes = int(math.ceil(thickness_um / setup.z_step_um)) + 5
-    return _memory_mb(setup, n_planes, None) <= exact_limit_mb
+    limit_mb = min(exact_limit_mb, EXACT_CHEAP_MB) if thickness_um > THICK_SPECIMEN_UM else exact_limit_mb
+    return _memory_mb(setup, n_planes, None) <= limit_mb
 
 
 @lru_cache(maxsize=64)
@@ -451,7 +463,7 @@ class SlabImager:
         self.near_otfs = optics.near_otfs
         self._near_w = near_weight(np.arange(-self._near_reach, self._near_reach + 1) * setup.z_step_um, plan)
         self._chunks: OrderedDict[int, np.ndarray] = OrderedDict()
-        self._max_chunks = _near_chunks(self._near_reach)
+        self._max_chunks = _near_chunks(self._near_reach, len(self._plane_lattice))
         self._haze_spectra = self._coarse_spectra()
         self._haze_first, self._haze_otfs = optics.haze_first, optics.haze_otfs
         self._image_cache: OrderedDict[int, np.ndarray] = OrderedDict()

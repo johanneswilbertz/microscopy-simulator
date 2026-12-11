@@ -375,3 +375,40 @@ def test_live_culture_is_deterministic_for_a_seed():
     a, b = _live_culture(), live_cell_culture(seed=1, field_um=200.0)
     np.testing.assert_array_equal(a.clouds[0].positions_um, b.clouds[0].positions_um)
     assert a.blobs == b.blobs
+
+
+# --- SphereSet: many small spheres drawn at once -----------------------------
+
+def _sphere_set():
+    from microscope_sim.specimens import SphereSet
+    rng = np.random.default_rng(0)
+    n = 300
+    centers_um = np.column_stack((rng.uniform(-10, 10, (n, 2)), rng.uniform(2.0, 8.0, n)))
+    return SphereSet(centers_um, rng.uniform(0.2, 2.0, n), rng.uniform(500.0, 2000.0, n), "EGFP")
+
+
+@pytest.mark.parametrize("pixel_nm", [65.0, 400.0, 3000.0])
+def test_sphere_sets_conserve_their_total_at_any_pixel_size(pixel_nm):
+    """Even spheres smaller than a pixel keep all their dye (drawn as one column)."""
+    spheres = _sphere_set()
+    size_px = int(np.ceil(30_000 / pixel_nm / 2) * 2)
+    volume = rasterize(Specimen("s", spheres=(spheres,)), pixel_nm, size_px, np.arange(0.0, 10.5, 0.25))
+    assert volume.sum() == pytest.approx(spheres.total_fluorophores, rel=1e-4)
+
+
+def test_sphere_set_matches_ellipsoids():
+    spheres = _sphere_set()
+    ellipsoids = tuple(Ellipsoid(tuple(c), (r, r, r), rho) for c, r, rho in
+                       zip(spheres.centers_um, spheres.radii_um, spheres.fluorophores_per_um3))
+    planes_um = np.arange(0.0, 10.5, 0.25)
+    a = rasterize(Specimen("s", spheres=(spheres,)), 100.0, 256, planes_um)
+    b = rasterize(Specimen("e", ellipsoids=ellipsoids), 100.0, 256, planes_um)
+    assert np.abs(a - b).sum() < 0.02 * b.sum()  # same shapes; the set is rescaled to exact totals
+
+
+def test_sphere_set_moves_and_is_culled_by_depth():
+    spheres = _sphere_set()
+    moved = spheres.translated(5.0, -2.0, keep_within_um=4.0)
+    assert np.all(np.abs(moved.centers_um[:, :2]) - moved.radii_um[:, None] <= 4.0)
+    deep = spheres.within_z(7.0, 9.0)
+    assert np.all(deep.centers_um[:, 2] + deep.radii_um >= 7.0) and len(deep.radii_um) < len(spheres.radii_um)

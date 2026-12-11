@@ -41,7 +41,7 @@ from .photon_budget import (
 from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
     THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM,
-    IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM,
+    IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, Camera, Fluorophore, ImmersionMedium,
 )
 from .brightfield import (
@@ -58,6 +58,9 @@ from .spectra import usable_laser_lines_nm
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
+from .worm import c_elegans
+
+WORM = "C. elegans, live adult (muscle GFP, nuclear mCherry)"
 
 SPECIMEN_FACTORIES = {
     "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
@@ -69,7 +72,15 @@ SPECIMEN_FACTORIES = {
     "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)": lambda: bead_block(seed=1, thickness_um=100.0, field_um=840.0),
     "Microspheres 3 µm (in water)": lambda: microsphere_slide(seed=1, medium=WATER),
     "Microspheres 3 µm (in mountant)": lambda: microsphere_slide(seed=1, medium=MOUNTANT),
+    WORM: lambda: c_elegans(seed=1),
 }
+# Stage travel (+/- um from the slide center) for specimens larger than the usual field.
+STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM}
+
+
+def stage_limit_um(specimen_name: str) -> float:
+    """How far the stage travels from the center for this specimen (+/- um in X and Y)."""
+    return STAGE_LIMITS_UM.get(specimen_name, STAGE_LIMIT_UM)
 ILLUMINATIONS = ("Fluorescence", "Transmitted light")
 
 # A dye is left out of the image when it delivers fewer photons per molecule
@@ -120,14 +131,16 @@ class AcquisitionSettings:
         return self.illumination == "Transmitted light"
 
 
-def snap_stage_um(stage_xy_um: tuple[float, float], pixel_size_um: float) -> tuple[float, float]:
+def snap_stage_um(
+    stage_xy_um: tuple[float, float], pixel_size_um: float, limit_um: float = STAGE_LIMIT_UM,
+) -> tuple[float, float]:
     """Clamp the stage to its travel range and round to whole camera pixels at the sample.
 
     Rounding keeps the specimen on the same pixel grid, so revisiting a stage
     position reuses the cached images; a shift below one pixel is invisible.
     """
     def snap(v_um):
-        clamped_um = min(max(v_um, -STAGE_LIMIT_UM), STAGE_LIMIT_UM)
+        clamped_um = min(max(v_um, -limit_um), limit_um)
         return round(clamped_um / pixel_size_um) * pixel_size_um
     return snap(stage_xy_um[0]), snap(stage_xy_um[1])
 
@@ -165,6 +178,11 @@ class VirtualMicroscope:
         if name not in self._specimens:
             self._specimens[name] = SPECIMEN_FACTORIES[name]()
         return self._specimens[name]
+
+    @staticmethod
+    def stage_limit_um(name: str) -> float:
+        """Stage travel (+/- um in X and Y) for this specimen."""
+        return stage_limit_um(name)
 
     def focus_range_um(self, name: str) -> tuple[float, float]:
         """Focal planes simulated in detail: FOCUS_RANGE_UM (cell layers, slides), or for a
@@ -242,7 +260,8 @@ class VirtualMicroscope:
             camera_pixel_size_um=self.camera.pixel_size_um,
             lens_medium=self.lens_medium(settings),
         )
-        return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
+        return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
+                                    stage_limit_um(settings.specimen_name))
 
     def _optics_key(self, settings: AcquisitionSettings, label: str) -> tuple:
         """(setup, dye specimen, focus range): what the OTFs of one dye depend on."""
@@ -409,7 +428,8 @@ class VirtualMicroscope:
         setup = preview_setup(self._imager_key(settings, label)[0])
         specimen = self.dye_specimen(settings.specimen_name, label)
         focus_range_um = self.focus_range_um(settings.specimen_name)
-        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
+        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
+                                 stage_limit_um(settings.specimen_name))
         key = (setup, specimen, stage_um)
         if key not in self._previews:
             donor = next((im for k, im in self._previews.items() if k[:2] == key[:2]), None)
@@ -624,14 +644,14 @@ class VirtualMicroscope:
 
     # --- Photobleaching (bleaching.py) -----------------------------------
 
-    def _beam_map_half_extent_um(self) -> float:
+    def _beam_map_half_extent_um(self, specimen_name: str) -> float:
         """Half width of maps that record light: the stage range plus the widest beam's reach."""
         widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
-        return STAGE_LIMIT_UM + BEAM_REACH * beam_radius_um(widest_fov_um) + 5.0
+        return stage_limit_um(specimen_name) + BEAM_REACH * beam_radius_um(widest_fov_um) + 5.0
 
     def _bleach_map(self, specimen_name: str, label: str) -> BleachMap:
         if (specimen_name, label) not in self._bleach_maps:
-            self._bleach_maps[(specimen_name, label)] = BleachMap(self._beam_map_half_extent_um())
+            self._bleach_maps[(specimen_name, label)] = BleachMap(self._beam_map_half_extent_um(specimen_name))
         return self._bleach_maps[(specimen_name, label)]
 
     def _fov_um(self, magnification: float) -> float:
@@ -641,7 +661,8 @@ class VirtualMicroscope:
         """(center of pixel (N/2, N/2) in specimen coordinates, camera pixel at the sample, field width), in um."""
         magnification = OBJECTIVES[settings.objective_name].magnification
         pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, magnification) / 1000.0
-        return snap_stage_um(settings.stage_xy_um, pixel_um), pixel_um, IMAGE_SIZE_PX * pixel_um
+        stage_um = snap_stage_um(settings.stage_xy_um, pixel_um, stage_limit_um(settings.specimen_name))
+        return stage_um, pixel_um, IMAGE_SIZE_PX * pixel_um
 
     def illumination(self, settings: AcquisitionSettings) -> np.ndarray:
         """Relative excitation irradiance at each camera pixel (Gaussian beam, mean 1 over the field)."""
@@ -711,7 +732,7 @@ class VirtualMicroscope:
             if not cells:
                 return None
             centers_um = [c.center_um for c in cells]
-            self._phototoxicity[specimen_name] = PhototoxicityTracker(centers_um, self._beam_map_half_extent_um())
+            self._phototoxicity[specimen_name] = PhototoxicityTracker(centers_um, self._beam_map_half_extent_um(specimen_name))
         return self._phototoxicity[specimen_name]
 
     def phototoxic_dose_rate(self, settings: AcquisitionSettings) -> float:
