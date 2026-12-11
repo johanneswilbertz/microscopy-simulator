@@ -331,7 +331,24 @@ ALEXA647 = Fluorophore(
     photostability_half_life_s=200.0,  # estimate
 )
 
-FLUOROPHORES: dict[str, Fluorophore] = {f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647)}
+# Autofluorescence of C. elegans gut granules (lysosome-related organelles): a mix of
+# blue-emitting anthranilic-acid glucosyl esters (excited in the UV-violet, emission
+# ~430 nm) and broader lipofuscin-like pigments (excited up to ~500 nm, emission into
+# the yellow-red). Modelled as one broad "dye": excitation ~0.87 at 405 nm, ~0.26 at
+# 488 nm, ~0.03 at 561 nm and ~0.001 at 640 nm; emission peak 450 nm with a long red
+# tail, so the granules appear strongly in the DAPI channel, clearly in the GFP channel
+# and faintly in the mCherry channel. "Molecules" are emitter equivalents (epsilon and
+# quantum yield are effective values, not measured). Bleaches under violet light.
+GUT_AUTOFLUORESCENCE = Fluorophore(
+    "Gut autofluorescence", 365.0, 450.0, extinction_coefficient_per_m_cm=20_000.0, quantum_yield=0.2,
+    excitation_sigma_blue_nm=30.0, excitation_sigma_red_nm=75.0,
+    emission_sigma_blue_nm=25.0, emission_sigma_red_nm=70.0,
+    photostability_half_life_s=30.0,  # estimate
+)
+
+FLUOROPHORES: dict[str, Fluorophore] = {
+    f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647, GUT_AUTOFLUORESCENCE)
+}
 
 
 @dataclass(frozen=True)
@@ -471,6 +488,8 @@ FINE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (0.05, 0.25)
 
 # The stage can move the field center up to this far from the slide center (X and Y).
 STAGE_LIMIT_UM: float = 200.0
+# Larger specimens get a longer stage travel (a real stage moves many mm): a 1 mm worm.
+WORM_STAGE_LIMIT_UM: float = 450.0
 
 # Widefield laser illumination: a round Gaussian beam centered on the optical
 # axis, 1/e^2 radius = this x the camera field width. Overfilling the camera

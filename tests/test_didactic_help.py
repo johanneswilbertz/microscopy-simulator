@@ -106,3 +106,12 @@ def test_panel_notes_fill_in_with_the_real_camera():
     assert "65,535" in facts and "80 %" in facts
     assert "2 x 2" in HIDDEN_SETTING_NOTE.format(label=HELP["binning"].label, value="2 x 2")
     assert "Show all" in CAMERA_SHOW_ALL_NOTE
+
+
+def test_specimen_notes_belong_to_specimens_and_stay_short():
+    from microscope_sim.didactic_help import SPECIMEN_NOTES
+    from microscope_sim.microscope import SPECIMEN_FACTORIES
+
+    for name, note in SPECIMEN_NOTES.items():
+        assert name in SPECIMEN_FACTORIES
+        assert 0 < len(note) < 700

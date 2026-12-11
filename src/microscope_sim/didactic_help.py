@@ -21,9 +21,10 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm, a few mitoses. Live cells: Hoechst, EGFP, "
-        "mCherry mitochondria. Cytoskeleton: DAPI, phalloidin-Alexa 488 actin, anti-tubulin-Alexa 647 (Cy5 cube). "
-        "Bead slide: beads carry all dyes. Bead block: one-color beads through 100 µm of gel. Microspheres: unstained.",
+        physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm. Live cells: Hoechst, EGFP, mCherry "
+        "mitochondria. Cytoskeleton: DAPI, Alexa 488 actin, Alexa 647 tubulin (Cy5 cube). Beads carry all dyes; "
+        "the bead block has one-color beads in 100 µm of gel. C. elegans: a live worm (see its note). "
+        "Microspheres: unstained.",
         image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
         "from every depth (depth aberrations are not simulated); a mountant hides silica spheres.",
         trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels. "
@@ -480,6 +481,20 @@ MEMORY_HEAVY_NOTE = (
     "**Large setup:** this view needs a lot of memory. On a computer with little RAM, the browser tab "
     "may crash. Show fewer colors at once to use less."
 )
+
+
+# Notes on single specimens, shown under the specimen menu while didactic hints are on.
+# Keys are specimen names (microscope.SPECIMEN_FACTORIES).
+SPECIMEN_NOTES: dict[str, str] = {
+    "C. elegans, live adult (muscle GFP, nuclear mCherry)": (
+        "**Live worm, ~60 µm thick.** Levamisole paralyses it (its muscles contract), so it lies still on an "
+        "agarose pad without fixation. **GFP** (*myo-3* promoter) fills four muscle bands just under the "
+        "cuticle: sharp near the top and bottom surface, while the bands of the far side add haze. "
+        "**mCherry** marks all 959 somatic nuclei. **Gut granules autofluoresce** in several channels: "
+        "brightest with 405 nm, clear with 488 nm, faint in red. Everything in the DAPI channel is "
+        "autofluorescence (this worm carries no blue dye), so a spot in several channels is not co-localization."
+    ),
+}
 
 
 SHUTTER_CLOSED_NOTE = (

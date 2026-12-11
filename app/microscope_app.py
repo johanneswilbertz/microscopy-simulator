@@ -59,7 +59,7 @@ def _():
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
-        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
+        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, SPECIMEN_NOTES,
     )
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -86,7 +86,7 @@ def _():
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
-        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
+        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, SPECIMEN_NOTES,
         max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
@@ -466,11 +466,18 @@ def _(
     def _on_display_range(choice):
         if choice == manual_range_label:  # start Manual from what the student was looking at
             set_manual_levels(levels_from_image())
+    def _on_specimen(name):
+        set_bleaching_default(bool(microscope.specimen(name).living_cells))
+        # Each specimen has its own stage travel (a 1 mm worm needs more than a cell culture).
+        limit_um = microscope.stage_limit_um(name)
+        stage_view.widget.stage_limit_um = limit_um
+        stage_view.widget.stage_um = [max(-limit_um, min(limit_um, float(v))) for v in stage_view.widget.stage_um]
+
     controls = mo.ui.dictionary({
         "specimen": mo.ui.dropdown(
             options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
             label=HELP["specimen"].label,
-            on_change=lambda name: set_bleaching_default(bool(microscope.specimen(name).living_cells)),
+            on_change=lambda name: _on_specimen(name),
         ),
         "objective": mo.ui.dropdown(
             options=list(presets.OBJECTIVES), value="40x / 0.75 Dry", label=HELP["objective"].label,
@@ -569,7 +576,7 @@ def _(
         "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
     })
     # The camera image doubles as the XY stage control (drag to move).
-    stage_view = mo.ui.anywidget(StageView(stage_limit_um=presets.STAGE_LIMIT_UM))
+    stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0])))
     # Coarse and fine knobs on one focus drive (a pair of sliders cannot share one value).
     focus_drive = mo.ui.anywidget(FocusDrive(
         position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
@@ -965,7 +972,7 @@ def _(
     _objective = presets.OBJECTIVES[settings.objective_name]
     _pixel_nm = pixel_size_at_sample_nm(_camera.pixel_size_um, _objective.magnification)
     _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, _camera.pixel_size_um, _objective.magnification)
-    _x_um, _y_um = snap_stage_um(settings.stage_xy_um, _pixel_nm / 1000.0)
+    _x_um, _y_um = snap_stage_um(settings.stage_xy_um, _pixel_nm / 1000.0, microscope.stage_limit_um(settings.specimen_name))
 
     def _photon_text(n):
         # Show small but real signals (e.g. DAPI at 10x, ~0.002) as numbers; only
@@ -1044,7 +1051,8 @@ def _(
 
 @app.cell
 def _(
-    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, GREYED_OUT_REASONS, HELP, HIDDEN_SETTING_NOTE, controls,
+    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, GREYED_OUT_REASONS, HELP, HIDDEN_SETTING_NOTE,
+    SPECIMEN_NOTES, controls,
     display_controls, focus_drive, get_z_bottom, get_z_top, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
@@ -1167,9 +1175,12 @@ def _(
         _shown(_transmitted_card(framed=_multi), _transmitted or _multi),
         _shown(_item("exposure_ms"), not _multi),
     ], gap=1.1)
+    # A specimen's own explanation (live worm, autofluorescence), shown with the hints.
+    _note = SPECIMEN_NOTES.get(controls["specimen"].value) if hints_on else None
+    _specimen_note = [mo.callout(mo.md(_note), kind="info")] if _note else []
     _tab_contents = {
         # Settings: what the sample is and how the simulator behaves (practice switches).
-        "Settings": mo.vstack([_item("specimen"), with_help("photobleaching", photobleaching, hints_on),
+        "Settings": mo.vstack([_item("specimen"), *_specimen_note, with_help("photobleaching", photobleaching, hints_on),
                                _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
         # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
         "Objective": mo.vstack([_item("objective"), _greyed(
