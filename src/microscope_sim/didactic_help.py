@@ -23,7 +23,7 @@ HELP: dict[str, HelpEntry] = {
         label="Specimen",
         physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm. Live cells: Hoechst, EGFP, mCherry "
         "mitochondria. Cytoskeleton: DAPI, Alexa 488 actin, Alexa 647 tubulin (Cy5 cube). Beads carry all dyes; "
-        "the bead block has one-color beads in 100 µm of gel. C. elegans: a live worm (see its note). "
+        "the bead block has one-color beads in 100 µm of gel. Worm and zebrafish: live animals (see notes). "
         "Microspheres: unstained.",
         image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
         "from every depth (depth aberrations are not simulated); a mountant hides silica spheres.",
@@ -493,6 +493,14 @@ SPECIMEN_NOTES: dict[str, str] = {
         "**mCherry** marks all 959 somatic nuclei. **Gut granules autofluoresce** in several channels: "
         "brightest with 405 nm, clear with 488 nm, faint in red. Everything in the DAPI channel is "
         "autofluorescence (this worm carries no blue dye), so a spot in several channels is not co-localization."
+    ),
+    "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)": (
+        "**Live embryo, ~3 mm long and ~160 µm thick,** in low-melt agarose with tricaine; PTU keeps it free "
+        "of pigment. At 10x one field shows a tenth of it: move the stage. **GFP** (*fli1a*) lines the vessels: "
+        "the left and right intersegmental vessels lie on top of each other, ~35 µm apart in depth. **mCherry** "
+        "fills the fast muscle of each chevron-shaped somite. The **yolk autofluoresces** strongly with "
+        "405 and 488 nm and still faintly with 561 nm: its haze covers whatever lies near it. The 63x oil "
+        "lens reaches only 140 µm deep (working distance)."
     ),
 }
 

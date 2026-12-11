@@ -42,7 +42,7 @@ from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
     THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
-    WATER, Camera, Fluorophore, ImmersionMedium,
+    WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
 from .brightfield import (
     PADDING_PX, CellLayers, background_photons_per_pixel, layer_step_um, relative_image, split_matter,
@@ -59,8 +59,10 @@ from .specimens import Specimen, bead_block, bead_slide, microsphere_slide
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
 from .worm import c_elegans
+from .zebrafish import zebrafish_embryo
 
 WORM = "C. elegans, live adult (muscle GFP, nuclear mCherry)"
+ZEBRAFISH = "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)"
 
 SPECIMEN_FACTORIES = {
     "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
@@ -73,9 +75,10 @@ SPECIMEN_FACTORIES = {
     "Microspheres 3 µm (in water)": lambda: microsphere_slide(seed=1, medium=WATER),
     "Microspheres 3 µm (in mountant)": lambda: microsphere_slide(seed=1, medium=MOUNTANT),
     WORM: lambda: c_elegans(seed=1),
+    ZEBRAFISH: lambda: zebrafish_embryo(seed=1),
 }
 # Stage travel (+/- um from the slide center) for specimens larger than the usual field.
-STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM}
+STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM, ZEBRAFISH: ZEBRAFISH_STAGE_LIMIT_UM}
 
 
 def stage_limit_um(specimen_name: str) -> float:
