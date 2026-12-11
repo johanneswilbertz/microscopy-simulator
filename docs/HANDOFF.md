@@ -14,7 +14,7 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 
 | Branch | State |
 |---|---|
-| `main` (c5e114b) | Everything up to PR #54 merged. Tests: **549 passed, 4 skipped**. |
+| `main` (a977b67) | Everything up to PR #54 merged, plus the corrected copyright name in LICENSE files. Tests: **549 passed, 4 skipped**. |
 | `fix/bleed-through-wavelength` (afe3c27) | **P3**, pushed, **PR not opened yet**. Tests: 551 passed, 4 skipped. See §3, item 1. |
 | `docs/handoff` | This file. Merge it so `main` carries the notes. |
 | `docs/audit-backlog` (local only, computer A) and `origin/docs/audit-zstack-done` | Old versions of the audit list, superseded by `docs/AUDIT_2026-12.md` on main. Do not merge; can be deleted. |
@@ -29,7 +29,7 @@ with a ready-to-paste title and description. After "merged", check with `git fet
 
 - **R1 licence** (PR #54): BSD-3-Clause for code (`LICENSE`), CC BY 4.0 for help texts, docs and
   figures (`LICENSE-docs.md`). Copyright line chosen by the user:
-  "Copyright (c) 2026 Johannes H. Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)"
+  "Copyright (c) 2026 Johannes Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)"
   (IGBMC is not a legal entity, so all parent institutions are named).
 - **P1b focal shift** (PR #53): focus inside the sample moves n_sample / n_lens per objective travel
   (paraxial; dry into water 1.33, oil into water 0.88); knob readout and Z-stacks report travel;
