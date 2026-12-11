@@ -1,6 +1,6 @@
 # Licence for text and figures
 
-Copyright (c) 2026 Johannes H. Wilbertz, IGBMC
+Copyright (c) 2026 Johannes Wilbertz, IGBMC
 (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)
 
 The educational text and documentation of this project are licensed under the
