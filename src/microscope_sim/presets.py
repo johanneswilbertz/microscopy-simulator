@@ -359,8 +359,35 @@ YOLK_AUTOFLUORESCENCE = Fluorophore(
     photostability_half_life_s=60.0,  # estimate
 )
 
+# Chlorophyll in the chloroplasts of a leaf (chlorophyll a and b with their antenna
+# carotenoids). Real absorption has two bands, the Soret band (~430-470 nm) and the
+# Qy band (~670 nm), with a dip in the green; one peak cannot show both, so it is
+# modelled as one broad band (excitation ~0.75 at 405 nm, ~0.95 at 488 nm, ~0.7 at
+# 561 nm and ~0.4 at 640 nm): chloroplasts glow under every laser. Emission peaks at
+# 682 nm with a steep blue edge and a far-red shoulder: bright in the Cy5 channel,
+# a faint edge in the mCherry channel, nothing in the GFP or DAPI channels.
+# Quantum yield ~0.05 in vivo (most absorbed light drives photosynthesis).
+CHLOROPHYLL = Fluorophore(
+    "Chlorophyll", 435.0, 682.0, extinction_coefficient_per_m_cm=80_000.0, quantum_yield=0.05,
+    excitation_sigma_blue_nm=40.0, excitation_sigma_red_nm=150.0,
+    emission_sigma_blue_nm=18.0, emission_sigma_red_nm=40.0,
+    photostability_half_life_s=60.0,  # estimate
+)
+
+# Blue autofluorescence of the leaf's upper (adaxial) epidermis: phenylpropanoids,
+# above all sinapate esters (a UV screen) and wall-bound ferulate, emission ~440-470 nm.
+# Effective "dye": excitation ~0.9 at 405 nm and ~0.1 at 488 nm; emission peak 460 nm
+# with a tail into the green, so the walls glow in the DAPI channel and faintly in GFP.
+WALL_AUTOFLUORESCENCE = Fluorophore(
+    "Cell wall autofluorescence", 380.0, 460.0, extinction_coefficient_per_m_cm=20_000.0, quantum_yield=0.2,
+    excitation_sigma_blue_nm=30.0, excitation_sigma_red_nm=50.0,
+    emission_sigma_blue_nm=25.0, emission_sigma_red_nm=60.0,
+    photostability_half_life_s=60.0,  # estimate
+)
+
 FLUOROPHORES: dict[str, Fluorophore] = {
-    f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647, GUT_AUTOFLUORESCENCE, YOLK_AUTOFLUORESCENCE)
+    f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647, GUT_AUTOFLUORESCENCE, YOLK_AUTOFLUORESCENCE,
+                        CHLOROPHYLL, WALL_AUTOFLUORESCENCE)
 }
 
 

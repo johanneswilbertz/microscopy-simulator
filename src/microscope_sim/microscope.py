@@ -60,9 +60,11 @@ from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
 from .worm import c_elegans
 from .zebrafish import zebrafish_embryo
+from .arabidopsis import arabidopsis_cotyledon
 
 WORM = "C. elegans, live adult (muscle GFP, nuclear mCherry)"
 ZEBRAFISH = "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)"
+ARABIDOPSIS = "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)"
 
 SPECIMEN_FACTORIES = {
     "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
@@ -76,6 +78,7 @@ SPECIMEN_FACTORIES = {
     "Microspheres 3 µm (in mountant)": lambda: microsphere_slide(seed=1, medium=MOUNTANT),
     WORM: lambda: c_elegans(seed=1),
     ZEBRAFISH: lambda: zebrafish_embryo(seed=1),
+    ARABIDOPSIS: lambda: arabidopsis_cotyledon(seed=1),
 }
 # Stage travel (+/- um from the slide center) for specimens larger than the usual field.
 STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM, ZEBRAFISH: ZEBRAFISH_STAGE_LIMIT_UM}

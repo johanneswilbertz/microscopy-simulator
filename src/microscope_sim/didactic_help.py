@@ -23,7 +23,7 @@ HELP: dict[str, HelpEntry] = {
         label="Specimen",
         physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm. Live cells: Hoechst, EGFP, mCherry "
         "mitochondria. Cytoskeleton: DAPI, Alexa 488 actin, Alexa 647 tubulin (Cy5 cube). Beads carry all dyes; "
-        "the bead block has one-color beads in 100 µm of gel. Worm and zebrafish: live animals (see notes). "
+        "the bead block has one-color beads in 100 µm of gel. Worm, zebrafish, leaf: live (see notes). "
         "Microspheres: unstained.",
         image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
         "from every depth (depth aberrations are not simulated); a mountant hides silica spheres.",
@@ -501,6 +501,14 @@ SPECIMEN_NOTES: dict[str, str] = {
         "fills the fast muscle of each chevron-shaped somite. The **yolk autofluoresces** strongly with "
         "405 and 488 nm and still faintly with 561 nm: its haze covers whatever lies near it. The 63x oil "
         "lens reaches only 140 µm deep (working distance)."
+    ),
+    "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)": (
+        "**Live seedling leaf, ~110 µm thick,** in water under a coverslip, top side down. Jigsaw-shaped "
+        "**epidermis** cells with **stomata**, then columnar palisade and round spongy cells. **GFP** marks the "
+        "plasma membranes, **mCherry** the nuclei. **Chlorophyll** in lens-shaped chloroplasts glows deep red "
+        "with every laser (it bleeds into the mCherry channel) and blurs deep layers into haze. **Cell walls** "
+        "autofluoresce blue with 405 nm. The epidermis holds few chloroplasts (guard cells only): the "
+        "chloroplasts start in the palisade below."
     ),
 }
 

@@ -432,3 +432,21 @@ def test_tube_layer_draws_exact_capsules():
     bent = TubeLayer((np.array([[-20.0, 0.0], [0.0, 0.0], [0.0, 20.0]]),), np.array([10.0]), np.array([r_um]), rho, "EGFP")
     bent_volume = rasterize(Specimen("bent", layers=(bent,)), 250.0, 256, planes_um)
     assert bent_volume.max() <= volume.max() * 1.0001  # the joint is one tube, not two overlapping ones
+
+
+def test_lens_set_draws_oblate_spheroids_of_the_right_thickness():
+    """A lens (equatorial radius a, half-thickness t*a along its axis) holds density x 4/3 pi a^3 t;
+    lying flat it spans 2ta in depth and 2a across, standing on edge 2a in depth."""
+    from microscope_sim.specimens import LensSet
+    lenses = LensSet(np.array([[-5.0, 0.0, 5.0], [5.0, 0.0, 5.0]]), np.array([2.5, 2.5]), np.array([100.0, 100.0]),
+                     "x", np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]), 0.4)
+    assert lenses.volumes_um3 == pytest.approx(4 / 3 * np.pi * 2.5**3 * 0.4)
+    assert lenses.half_depths_um == pytest.approx([1.0, 2.5])
+    planes_um = np.arange(0.0, 10.05, 0.1)
+    volume = rasterize(Specimen("l", spheres=(lenses,)), 100.0, 160, planes_um)
+    assert volume.sum() == pytest.approx(lenses.total_fluorophores, rel=1e-3)
+    flat, edge = volume[:, 80, 30], volume[:, 80, 130]  # columns through the two centers
+    assert np.ptp(planes_um[flat > 0]) == pytest.approx(2.0, abs=0.25)
+    assert np.ptp(planes_um[edge > 0]) == pytest.approx(5.0, abs=0.25)
+    flat_width = np.count_nonzero(volume[50, 80, :80]) * 0.1  # the flat lens, seen through its middle plane
+    assert flat_width == pytest.approx(5.0, abs=0.3)
