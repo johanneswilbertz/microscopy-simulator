@@ -21,6 +21,10 @@ dev = [
     "pytest",
     "uv",  # required by marimo to export the browser (WebAssembly) version
 ]
+# Paper figures only (validation/make_figures.py); never shipped to the browser.
+validation = [
+    "matplotlib",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

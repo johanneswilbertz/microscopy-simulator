@@ -12,7 +12,7 @@ A virtual widefield microscope (fluorescence and transmitted light) that runs in
 
 In microscopic imaging every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture. It requires time, practice, and a solid theoretical understanding to design optimal microscopy experiments.
 
-Doing this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Also, many student are afraid "to break something" when starting microscopy. Existing free online resources help only partly:
+Doing this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Also, many students are afraid "to break something" when starting microscopy. Existing free online resources help only partly:
 
 - **Tutorial applets** usually explain one topic at a time (a filter cube, a single 2D image) with fixed, disconnected examples.
 - **Virtual slide viewers** let you browse scanned slides, mostly 2D brightfield or histology, but you can't change how the image was taken.
@@ -251,6 +251,15 @@ Build and preview the browser (WebAssembly) version that students use:
 ```
 
 Then open http://127.0.0.1:8000. GitHub Actions runs the tests and this build for every pull request; publishing to GitHub Pages is switched on with the repository variable `DEPLOY_PAGES = true`.
+
+Check the physics against closed-form theory and redraw the paper's validation figures (needs matplotlib, development only; the same checks run in pytest via `tests/test_validation.py`):
+
+```
+.venv\Scripts\python -m pip install -e ".[validation]"
+.venv\Scripts\python validation\make_figures.py
+```
+
+The figures go to `validation/figures/` (not tracked by git); give another folder as an argument to write them elsewhere.
 
 ---
 
