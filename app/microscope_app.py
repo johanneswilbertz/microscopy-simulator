@@ -1043,6 +1043,7 @@ def _(
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
 | Spherical aberration | {microscope.rms_aberration_waves(settings):.1f} waves rms |
 | Lens-coverslip gap | {microscope.lens_gap_um(settings):,.1f} µm (working distance {_objective.working_distance_mm:g} mm) |
+| Focal plane in the sample | {microscope.focal_plane_um(settings):+.1f} µm above the coverslip ({microscope.axial_scale(settings):.2f} µm per µm of lens travel) |
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """
     )

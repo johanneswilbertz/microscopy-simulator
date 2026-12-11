@@ -56,9 +56,10 @@ HELP: dict[str, HelpEntry] = {
         label="Focus",
         physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
         "(drag up/down or scroll; anywhere on the page, Left/Right arrow = fine, Shift + arrow = coarse). "
-        "Turning up brings the lens closer to the sample.",
-        image="The focal plane is sharp; planes above and below add blurred haze. Far from focus "
-        "there is only a faint, even glow - the light is spread out, not gone.",
+        "Turning up moves the lens closer to the sample. In watery samples the focus moves 1.33 µm "
+        "per µm of lens travel with a dry lens, 0.88 µm with oil.",
+        image="The focal plane is sharp; other planes add haze. Far from focus only an even glow "
+        "remains (the light is spread out, not lost).",
         trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
         "fine focus after switching objectives. With a short working distance (63x: 0.14 mm) the "
         "coarse knob can hit the coverslip - watch the 'Lens-coverslip gap' readout.",
@@ -381,7 +382,7 @@ HELP: dict[str, HelpEntry] = {
         label="View",
         physics="Single plane: one recorded focus position. Max intensity projection: every pixel "
         "takes its brightest value over all planes. XZ side view: the stack cut along one image row, "
-        "Z upwards, in true proportions.",
+        "Z upwards as focus travel: a dry lens in water shows depths 25 % too short (oil: 14 % too long).",
         image="The projection shows all in-focus structures at once, but its background is brighter "
         "and grainier and out-of-focus haze adds up. The side view shows that haze directly.",
         trade_offs="A projection hides depth: two objects above each other look like one. Never "
@@ -500,7 +501,7 @@ SPECIMEN_NOTES: dict[str, str] = {
         "the left and right intersegmental vessels lie on top of each other, ~35 µm apart in depth. **mCherry** "
         "fills the fast muscle of each chevron-shaped somite. The **yolk autofluoresces** strongly with "
         "405 and 488 nm and still faintly with 561 nm: its haze covers whatever lies near it. The 63x oil "
-        "lens reaches only 140 µm deep (working distance)."
+        "lens reaches only ~120 µm deep (0.14 mm working distance; in water the focus moves 0.88 µm per µm)."
     ),
     "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)": (
         "**Live seedling leaf, ~110 µm thick,** in water under a coverslip, top side down. Jigsaw-shaped "

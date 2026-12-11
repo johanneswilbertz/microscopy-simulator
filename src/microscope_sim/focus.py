@@ -7,17 +7,27 @@ position f = coarse + fine is 0 when the coverslip surface is in focus;
 positive values move the objective toward the sample (inverted microscope).
 
 1. Parfocality: objectives of one set are built so that the same plane stays
-   in focus after switching, up to a small error e (a few um). The plane in
-   focus is z = f + e. At 10x (depth of field ~8 um) e is invisible; at 63x
-   (~0.5 um) a quick touch of the fine focus is needed.
-2. Working distance: with the coverslip surface in focus, the gap between
-   the front lens and the coverslip equals the working distance WD. Focusing
-   deeper by dz closes the gap by dz (index-matched sample): gap = WD - z.
+   in focus after switching, up to a small error e (a few um): the objective
+   travels t = f + e from where it has the coverslip surface in focus. At 10x
+   (depth of field ~8 um) e is invisible; at 63x (~0.5 um) a quick touch of
+   the fine focus is needed.
+2. Focal shift: moving the objective by t moves the focus inside the sample
+   by z = (n_sample / n_lens) t (paraxial refraction at the coverslip, whose
+   fixed thickness the lens is corrected for): a dry lens focusing into water
+   travels 1 um for every 1.33 um of depth, an oil lens 1 um for 0.88 um.
+   n_lens is the medium actually between lens and coverslip. At high NA the
+   marginal rays shift more (dry) or less (oil) than the paraxial ones, so
+   the real factor differs by some percent (not modelled). The knob readout
+   and Z-stacks report t, as a real stand does: axial distances measured
+   from knob positions are scaled by n_lens / n_sample.
+3. Working distance: with the coverslip surface in focus, the gap between
+   the front lens and the coverslip equals the working distance WD. Moving
+   the objective by t closes the gap by t: gap = WD - t.
    At gap = 0 the lens touches the coverslip and cannot move further
    (in reality: a cracked coverslip or a scratched front lens). With
    WD = 140 um at 63x, overshooting with the coarse knob is easy; with
    16 mm at 10x it is impossible.
-3. Far defocus: images are simulated in full detail only for focal planes
+4. Far defocus: images are simulated in full detail only for focal planes
    inside the specimen's focus range (`FOCUS_RANGE_UM` for thin specimens). Further out, the sample is many depths of field
    away and geometric optics suffices: every point spreads into a disk of
    radius r = |dz| tan(theta_max), tan(theta_max) = NA / sqrt(n^2 - NA^2),
@@ -34,14 +44,24 @@ import scipy.fft as sfft
 from .presets import FOCUS_RANGE_UM, Objective
 
 
-def focal_plane_um(objective: Objective, focus_position_um: float) -> float:
-    """Height above the coverslip surface that is in focus: z = f + parfocal error."""
+def objective_travel_um(objective: Objective, focus_position_um: float) -> float:
+    """Objective movement from where the coverslip surface is in focus: t = f + parfocal error."""
     return focus_position_um + objective.parfocal_error_um
 
 
+def axial_scale(sample_index: float, lens_index: float) -> float:
+    """Focal shift per objective travel, n_sample / n_lens (paraxial; see the module docstring)."""
+    return sample_index / lens_index
+
+
+def focal_plane_um(objective: Objective, focus_position_um: float, scale: float = 1.0) -> float:
+    """Height above the coverslip surface that is in focus: z = scale x (f + parfocal error)."""
+    return scale * objective_travel_um(objective, focus_position_um)
+
+
 def lens_gap_um(objective: Objective, focus_position_um: float) -> float:
-    """Free distance between front lens and coverslip: gap = WD - z (0 = touching)."""
-    return objective.working_distance_mm * 1000.0 - focal_plane_um(objective, focus_position_um)
+    """Free distance between front lens and coverslip: gap = WD - t (0 = touching)."""
+    return objective.working_distance_mm * 1000.0 - objective_travel_um(objective, focus_position_um)
 
 
 def contact_focus_position_um(objective: Objective) -> float:

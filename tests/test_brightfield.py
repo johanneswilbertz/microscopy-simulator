@@ -159,8 +159,8 @@ def test_brightfield_background_matches_the_lamp_model_and_fluorescence_is_off()
 
 def test_beads_in_mountant_lose_contrast_as_the_index_mismatch_shrinks():
     microscope = VirtualMicroscope(seed=0)
-    def spread(name):
-        image = microscope.mean_photon_image(_settings(name, focus_um=2.0))
+    def spread(name):  # focused 2 um deep in both samples (the knob travel differs: focal shift)
+        image = microscope.mean_photon_image(_settings(name, focus_um=2.0 / microscope.axial_scale(_settings(name))))
         return np.std(image / np.median(image))
     assert spread(WATER_SPHERES) > 1.5 * spread(MOUNTANT_SPHERES) > 0.0
 

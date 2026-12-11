@@ -1,10 +1,12 @@
 """Focus drive: parfocality, working distance / collision and far-defocus blur."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from microscope_sim.focus import (
-    blur_far_defocus, contact_focus_position_um, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
+    axial_scale, blur_far_defocus, contact_focus_position_um, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
 )
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
@@ -97,7 +99,8 @@ def test_far_out_of_focus_image_keeps_its_light_but_loses_contrast(microscope):
     of the camera field, as on a real microscope.)"""
     objective = OBJECTIVES["63x / 1.40 Oil"]
     sharp = microscope.mean_photon_image(_settings(1.5))
-    edge = microscope.mean_photon_image(_settings(FOCUS_RANGE_UM[1] - objective.parfocal_error_um))
+    edge_position_um = FOCUS_RANGE_UM[1] / microscope.axial_scale(_settings(0.0)) - objective.parfocal_error_um
+    edge = microscope.mean_photon_image(_settings(edge_position_um))
     far = microscope.mean_photon_image(_settings(100.0))
     assert far.sum() == pytest.approx(edge.sum(), rel=1e-3)
     assert far.sum() == pytest.approx(sharp.sum(), rel=0.1)
@@ -106,7 +109,7 @@ def test_far_out_of_focus_image_keeps_its_light_but_loses_contrast(microscope):
 
 def test_image_is_continuous_at_the_edge_of_the_detailed_range(microscope):
     objective = OBJECTIVES["63x / 1.40 Oil"]
-    edge_position_um = FOCUS_RANGE_UM[1] - objective.parfocal_error_um
+    edge_position_um = FOCUS_RANGE_UM[1] / microscope.axial_scale(_settings(0.0)) - objective.parfocal_error_um
     inside = microscope.mean_photon_image(_settings(edge_position_um - 0.01))
     outside = microscope.mean_photon_image(_settings(edge_position_um + 0.01))
     assert np.abs(outside - inside).max() < 0.02 * inside.max()
@@ -131,3 +134,27 @@ def test_collision_warning_text_fills_in():
     from microscope_sim.didactic_help import FOCUS_WARNINGS
     text = FOCUS_WARNINGS["lens_touching"].format(objective="63x / 1.40 Oil", working_distance_mm=0.14)
     assert "63x" in text and "0.14 mm" in text and "{" not in text
+
+
+def test_focal_plane_moves_by_n_sample_over_n_lens_per_objective_travel():
+    """Paraxial focal shift: a dry lens focusing into water moves the focus 1.33 um per um of
+    travel, an oil lens 0.88 um; an index-matched sample keeps 1:1."""
+    assert axial_scale(1.333, 1.0) == pytest.approx(1.333)
+    assert axial_scale(1.333, 1.518) == pytest.approx(0.878, abs=1e-3)
+    assert focal_plane_um(OBJ_63X, 10.0, 0.878) == pytest.approx(0.878 * (10.0 + OBJ_63X.parfocal_error_um))
+    microscope = VirtualMicroscope(seed=0)
+    dry = AcquisitionSettings("Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)", "40x / 0.75 Dry", 10.0, 1.0, 100.0)
+    oil = AcquisitionSettings(dry.specimen_name, "63x / 1.40 Oil", 10.0, 1.0, 100.0)
+    assert microscope.focal_plane_um(dry) == pytest.approx(13.33, abs=0.01)  # water sample, air under the lens
+    assert microscope.focal_plane_um(oil) == pytest.approx(0.878 * (10.0 - 0.8), abs=0.01)
+    # Water instead of oil under the oil lens: the sample is index-matched to the lens medium.
+    assert microscope.axial_scale(replace(oil, immersion_name="Water")) == pytest.approx(1.0)
+
+
+def test_working_distance_limits_objective_travel_not_depth():
+    """The lens touches the coverslip after WD of travel; in water an oil lens then focuses
+    only 0.88 x WD deep (63x / 1.40 oil: ~123 um instead of 140 um)."""
+    microscope = VirtualMicroscope(seed=0)
+    oil = AcquisitionSettings("Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)", "63x / 1.40 Oil", 500.0, 1.0, 100.0)
+    assert microscope.lens_touching(oil) and microscope.lens_gap_um(oil) == pytest.approx(0.0)
+    assert microscope.focal_plane_um(oil) == pytest.approx(140.0 * 1.333 / 1.518, abs=0.1)
