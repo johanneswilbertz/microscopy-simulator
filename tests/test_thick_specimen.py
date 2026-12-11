@@ -24,12 +24,15 @@ def _settings(**changes):
 
 
 def _prepare(microscope, settings, max_slices=200):
-    """Run the app's background preparation in 400 ms slices; returns the slice times (s)."""
+    """Run the app's background preparation in 400 ms slices; returns the slice times (s).
+
+    Times are the CPU time of this thread (the engine runs on one thread), so other programs
+    busy at the same time (e.g. tests running in parallel) do not make the test fail."""
     times = []
     while len(times) < max_slices:
-        start = time.perf_counter()
+        start = time.thread_time()
         done = microscope.build_optics([settings], time_budget_ms=400.0)
-        times.append(time.perf_counter() - start)
+        times.append(time.thread_time() - start)
         if done:
             return times
     raise AssertionError("preparation did not finish")

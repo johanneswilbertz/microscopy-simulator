@@ -33,7 +33,7 @@ Labels
   cuticle, the anticlinal walls and the guard cell walls.
 
 Drawing: epidermis and mesophyll are layers of exact Z intervals per pixel, from
-maps of which cell each pixel belongs to (computed once per grid and kept);
+maps of which cell each pixel belongs to (kept in tiles fixed to the leaf, see MapTiles);
 nuclei are spheres and chloroplasts oblate spheroids (specimens.LensSet). The
 jigsaw shape comes from a Voronoi pattern of cell centers in a gently warped
 plane; each wall then gets its own sine-wave lobes (wavelength and phase set by
@@ -45,6 +45,8 @@ cylinders and spheres; the abaxial epidermis has no autofluorescence; the
 chlorophyll excitation spectrum is one broad band (real: two).
 """
 
+from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -83,8 +85,8 @@ LOBE_TAPER_UM = 12.0
 STOMA_SEMI_AXES_UM = (10.0, 7.5)
 PORE_SEMI_AXES_UM = (5.0, 0.9)
 MAP_STEP_UM = 0.15  # cell maps are computed at least this finely (finer only at low magnification)
-MAP_CACHE_SIZE = 2  # grids remembered per cell pattern (near planes and coarse haze)
-MAP_BLOCK_POINTS = 131072  # map pixels computed at once
+MAP_TILE = 128  # cell maps are kept in square tiles of this many map pixels, fixed to the leaf
+MAP_CACHE_MB = 24.0  # tiles kept per cell layer (~1.5 views at 10x): a stage move reuses what it still sees
 # Membranes and walls.
 MEMBRANE_HALF_UM = 0.35  # two plasma membranes and the wall between them, seen as one band
 SHEET_UM = 0.6  # the flat membranes above and below a cell (one membrane each, but blurred to one band)
@@ -114,19 +116,6 @@ def _hex_lattice(rng, spacing_um: float, jitter_um: float, keep: float = 1.0) ->
     return points[rng.uniform(size=len(points)) < keep]
 
 
-def _grid_key(x_um: np.ndarray, y_um: np.ndarray) -> tuple:
-    return float(x_um[0]), float(y_um[0]), float(x_um[-1]), len(x_um), len(y_um)
-
-
-def _remember(cache: dict, key, compute):
-    """A small first-in, first-out cache of per-grid maps."""
-    if key not in cache:
-        cache[key] = compute()
-        while len(cache) > MAP_CACHE_SIZE:
-            cache.pop(next(iter(cache)))
-    return cache[key]
-
-
 def _coarse_axes(x_um: np.ndarray, y_um: np.ndarray) -> tuple[int, np.ndarray, np.ndarray]:
     """Map step (in pixels) and the coordinates the map is computed at."""
     step = max(1, int(MAP_STEP_UM / max(float(x_um[1] - x_um[0]), 1e-9))) if len(x_um) > 1 else 1
@@ -137,6 +126,52 @@ def _upsample(values: np.ndarray, step: int, shape: tuple[int, int]) -> np.ndarr
     return np.repeat(np.repeat(values, step, axis=0), step, axis=1)[:shape[0], :shape[1]] if step > 1 else values
 
 
+@dataclass(eq=False)
+class MapTiles:
+    """Per-pixel cell maps, computed in MAP_TILE x MAP_TILE tiles on the lattice of the grid's
+    pixel centers (pixels sit at k x pixel size, and the stage moves in whole pixels), and
+    kept (least recently used dropped beyond MAP_CACHE_MB). A stage move computes only the
+    tiles that come into view. `compute(xs, ys)` returns 2D maps (rows y, columns x)."""
+
+    compute: Callable
+    _tiles: OrderedDict = field(default_factory=OrderedDict)
+    _nbytes: int = 0
+
+    def maps(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[np.ndarray, ...]:
+        step, xs, ys = _coarse_axes(x_um, y_um)
+        shape = (len(y_um), len(x_um))
+        if len(xs) < 2:
+            return tuple(_upsample(m, step, shape) for m in self.compute(xs, ys))
+        h_um = float(xs[1] - xs[0])  # square pixels: the same spacing in y
+        ix, iy = round(xs[0] / h_um), round(ys[0] / h_um)
+        lattice = (round(h_um, 9), round(xs[0] - ix * h_um, 6), round(ys[0] - iy * h_um, 6))
+        out = None
+        for ty in range(iy // MAP_TILE, (iy + len(ys) - 1) // MAP_TILE + 1):
+            r0, r1 = max(ty * MAP_TILE, iy), min((ty + 1) * MAP_TILE, iy + len(ys))
+            for tx in range(ix // MAP_TILE, (ix + len(xs) - 1) // MAP_TILE + 1):
+                c0, c1 = max(tx * MAP_TILE, ix), min((tx + 1) * MAP_TILE, ix + len(xs))
+                tile = self._tile(lattice, tx, ty)
+                out = out or [np.empty((len(ys), len(xs)), m.dtype) for m in tile]
+                for o, m in zip(out, tile):
+                    o[r0 - iy:r1 - iy, c0 - ix:c1 - ix] = m[r0 - ty * MAP_TILE:r1 - ty * MAP_TILE,
+                                                            c0 - tx * MAP_TILE:c1 - tx * MAP_TILE]
+        return tuple(_upsample(o, step, shape) for o in out)
+
+    def _tile(self, lattice: tuple, tx: int, ty: int) -> tuple[np.ndarray, ...]:
+        key = (lattice, tx, ty)
+        if key in self._tiles:
+            self._tiles.move_to_end(key)
+            return self._tiles[key]
+        h_um, x0_um, y0_um = lattice
+        k = np.arange(MAP_TILE)
+        tile = self.compute(x0_um + h_um * (tx * MAP_TILE + k), y0_um + h_um * (ty * MAP_TILE + k))
+        self._tiles[key] = tile
+        self._nbytes += sum(m.nbytes for m in tile)
+        while self._nbytes > MAP_CACHE_MB * 1e6 and len(self._tiles) > 1:
+            self._nbytes -= sum(m.nbytes for m in self._tiles.popitem(last=False)[1])
+        return tile
+
+
 @dataclass(frozen=True, eq=False)
 class Epidermis:
     """One epidermis: jigsaw pavement cells (a warped Voronoi pattern) and stomata."""
@@ -145,11 +180,14 @@ class Epidermis:
     waves: np.ndarray  # (m, 5): wave vector (2), phase, amplitude in X, amplitude in Y
     stomata_um: np.ndarray  # (s, 3): x, y, angle (rad) of each stoma
     z_um: tuple[float, float]
-    _maps: dict = field(default_factory=dict, compare=False, repr=False)
 
     @cached_property
     def _tree(self) -> cKDTree:
         return cKDTree(self.seeds_um)
+
+    @cached_property
+    def _tiles(self) -> MapTiles:
+        return MapTiles(self._compute_maps)
 
     def warp(self, x_um, y_um) -> tuple[np.ndarray, np.ndarray]:
         """The plane seen through smooth random waves: straight Voronoi walls become wavy."""
@@ -162,24 +200,22 @@ class Epidermis:
 
     def maps(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Per pixel (rows y, columns x): distance to the nearest wall (um) and what is there
-        (0 pavement cell, 1 guard cell, 2 stomatal pore). Remembered per grid."""
-        return _remember(self._maps, _grid_key(x_um, y_um), lambda: self._compute_maps(x_um, y_um))
+        (0 pavement cell, 1 guard cell, 2 stomatal pore). Kept in tiles (MapTiles)."""
+        return self._tiles.maps(x_um, y_um)
 
-    def _compute_maps(self, x_um, y_um):
-        step, xs, ys = _coarse_axes(x_um, y_um)
+    def _compute_maps(self, xs, ys) -> tuple[np.ndarray, np.ndarray]:
         gx, gy = np.meshgrid(xs, ys)
-        wall = np.empty(gx.shape, dtype=np.float32)
-        rows = max(1, MAP_BLOCK_POINTS // len(xs))  # in blocks of rows: small temporaries (browser memory)
-        for r in range(0, len(ys), rows):
-            wx, wy = self.warp(gx[r:r + rows], gy[r:r + rows])
-            points = np.column_stack((wx.ravel(), wy.ravel()))
-            dist, index = self._tree.query(points, k=3)
-            wall[r:r + rows] = _lobed_wall_distance(self.seeds_um, points, dist, index).reshape(wx.shape)
+        wx, wy = self.warp(gx, gy)
+        points = np.column_stack((wx.ravel(), wy.ravel()))
+        dist, index = self._tree.query(points, k=3)
+        wall = _lobed_wall_distance(self.seeds_um, points, dist, index).reshape(gx.shape)
         code = np.zeros(gx.shape, dtype=np.int8)
-        for sx, sy, angle in self.stomata_um:
-            _add_stoma(wall, code, gx, gy, sx, sy, angle, xs, ys)
-        shape = (len(y_um), len(x_um))
-        return _upsample(wall.astype(np.float32), step, shape), _upsample(code, step, shape)
+        reach_um = STOMA_SEMI_AXES_UM[0] + 2.0
+        sx, sy = self.stomata_um[:, 0], self.stomata_um[:, 1]
+        near = (sx > xs[0] - reach_um) & (sx < xs[-1] + reach_um) & (sy > ys[0] - reach_um) & (sy < ys[-1] + reach_um)
+        for x_um, y_um, angle in self.stomata_um[near]:
+            _add_stoma(wall, code, gx, gy, x_um, y_um, angle, xs, ys)
+        return wall, code
 
 
 def _lobed_wall_distance(seeds_um, points, dist, index) -> np.ndarray:
@@ -236,24 +272,26 @@ class MesophyllCells:
     radii_um: np.ndarray
     z_um: np.ndarray  # (n, 2)
     cylinder: bool
-    _maps: dict = field(default_factory=dict, compare=False, repr=False)
 
     @cached_property
     def _tree(self) -> cKDTree:
         return cKDTree(self.centers_um)
 
+    @cached_property
+    def _tiles(self) -> MapTiles:
+        return MapTiles(self._compute_maps)
+
     def maps(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Per pixel: the nearest cell and the distance from its axis (um). Remembered per grid."""
-        def compute():
-            step, xs, ys = _coarse_axes(x_um, y_um)
-            gx, gy = np.meshgrid(xs, ys)
-            reach_um = float(self.radii_um.max())
-            dist, index = self._tree.query(np.column_stack((gx.ravel(), gy.ravel())), distance_upper_bound=reach_um)
-            far = index >= len(self.radii_um)
-            shape = (len(y_um), len(x_um))
-            return (_upsample(np.where(far, np.inf, dist).astype(np.float32).reshape(gx.shape), step, shape),
-                    _upsample(np.where(far, 0, index).astype(np.int32).reshape(gx.shape), step, shape))
-        return _remember(self._maps, _grid_key(x_um, y_um), compute)
+        """Per pixel: the distance from the nearest cell's axis (um) and that cell. Kept in tiles."""
+        return self._tiles.maps(x_um, y_um)
+
+    def _compute_maps(self, xs, ys) -> tuple[np.ndarray, np.ndarray]:
+        gx, gy = np.meshgrid(xs, ys)
+        reach_um = float(self.radii_um.max())
+        dist, index = self._tree.query(np.column_stack((gx.ravel(), gy.ravel())), distance_upper_bound=reach_um)
+        far = index >= len(self.radii_um)
+        return (np.where(far, np.inf, dist).astype(np.float32).reshape(gx.shape),
+                np.where(far, 0, index).astype(np.int16).reshape(gx.shape))  # < 32768 cells per layer
 
 
 @dataclass(frozen=True, eq=False)

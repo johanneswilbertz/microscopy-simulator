@@ -64,6 +64,7 @@ AUTOFLUORESCENCE = GUT_AUTOFLUORESCENCE.name
 
 LENGTH_UM = 1000.0
 STEP_UM = 0.5  # centerline sampling
+MAP_BLOCK = 8  # body maps first test every MAP_BLOCK-th pixel (see WormBody._near_body)
 TOTAL_TURN_DEG = 120.0  # gentle C: the heading turns this much from nose to tail
 # Body radius along the worm, (s, r) in um: blunt nose, widest mid-body, whip-like tail.
 RADIUS_PROFILE_UM = ((0, 3), (20, 9), (60, 17), (140, 25), (250, 30), (780, 30), (870, 20), (920, 10),
@@ -165,7 +166,10 @@ class WormBody:
         gx, gy = np.meshgrid(x_um[cols], y_um[rows])
         points = np.column_stack((gx.ravel(), gy.ravel()))
         n = len(self.radius_um)
-        nearest = self._tree.query(points, distance_upper_bound=reach_um)[1] if len(points) else np.zeros(0, int)
+        nearest = np.full(len(points), n)
+        near = self._near_body(gx, gy, reach_um).ravel()
+        if near.any():
+            nearest[near] = self._tree.query(points[near], distance_upper_bound=reach_um)[1]
         found = nearest < n
         i = np.where(found, nearest, 0)
         offset = points - self.centerline_um[i]
@@ -174,6 +178,18 @@ class WormBody:
         past_end = ((i == 0) & (along_um < -STEP_UM / 2)) | ((i == n - 1) & (along_um > STEP_UM / 2))
         inside = found & ~past_end & (np.abs(d_um) < self.radius_um[i])
         return rows, cols, np.where(inside, i, -1).reshape(gx.shape), d_um.reshape(gx.shape)
+
+
+    def _near_body(self, gx: np.ndarray, gy: np.ndarray, reach_um: float) -> np.ndarray:
+        """Pixels that may lie within reach of the centerline: tested on every MAP_BLOCK-th
+        pixel with the reach widened by a block's diagonal (exact, but ~5x fewer queries)."""
+        if gx.size == 0 or gx.shape[1] < 2:
+            return np.ones(gx.shape, dtype=bool)
+        block_um = MAP_BLOCK * float(gx[0, 1] - gx[0, 0]) * np.sqrt(2.0)
+        corners = np.column_stack((gx[::MAP_BLOCK, ::MAP_BLOCK].ravel(), gy[::MAP_BLOCK, ::MAP_BLOCK].ravel()))
+        dist = self._tree.query(corners, distance_upper_bound=reach_um + block_um)[0]
+        hit = np.isfinite(dist).reshape(gx[::MAP_BLOCK, ::MAP_BLOCK].shape)
+        return np.repeat(np.repeat(hit, MAP_BLOCK, axis=0), MAP_BLOCK, axis=1)[:gx.shape[0], :gx.shape[1]]
 
 
 @dataclass(frozen=True, eq=False)
