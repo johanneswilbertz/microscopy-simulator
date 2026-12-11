@@ -402,6 +402,7 @@ class VirtualMicroscope:
         outside the current view are dropped to free memory.
         """
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        worked = False  # any step done in this call
         jobs = [(settings, label) for settings in frames for label in self.visible_dyes(settings)]
         self._imagers.keep_builders({
             self._optics_key(s, label) for s in frames + self._view_frames for label in self.visible_dyes(s)
@@ -417,13 +418,19 @@ class VirtualMicroscope:
                     return False
                 window = otf_window(setup, specimen, focus_range_um, edge_um)
                 self._builder(settings, label).advance(remaining_ms, wanted=window, only_wanted=True)
+                worked = True
             if not self._imagers.has(setup, specimen, focus_range_um, stage_um):  # 2. specimen
+                thick = focus_range_um[1] - focus_range_um[0] > THICK_SPECIMEN_UM
+                if thick and worked:
+                    return False  # drawing all depths for the haze takes ~1 s: start it in a fresh slice
                 self.imager(settings, label)
+                worked = True
                 if time.perf_counter() >= deadline_s:
                     return False
             imager = self.imager(settings, label)
             while not imager.ready_at(edge_um):  # 3. images at the current focus
                 imager.prefetch(edge_um, max_planes=1)
+                worked = True
                 if time.perf_counter() >= deadline_s:
                     return False
         return True

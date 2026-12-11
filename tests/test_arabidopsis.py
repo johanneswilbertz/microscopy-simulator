@@ -142,3 +142,23 @@ def test_a_thin_dye_inside_the_thick_leaf_gets_the_depth_engine():
     assert set(microscope.visible_dyes(settings)) == {"EGFP", WALL_LABEL}
     assert all(isinstance(microscope.imager(settings, dye), SlabImager) for dye in microscope.visible_dyes(settings))
     assert microscope.view_memory_mb([settings]) < 400.0
+
+
+def test_cell_maps_are_kept_in_tiles_reused_after_a_stage_move():
+    """Tiled maps equal a direct computation; moving the stage by whole pixels computes only the
+    tiles that come into view (pixel centers stay on the same lattice in leaf coordinates)."""
+    leaf = arabidopsis_cotyledon(seed=1)
+    pixel_um = 0.325
+    grid_um = (np.arange(600) - 300) * pixel_um
+    for cells in (_epidermis(leaf), _mesophyll(leaf)[0]):
+        assert len(getattr(cells, "radii_um", ())) < 2**15  # mesophyll cell numbers fit the int16 map
+        calls = []
+        tiles = cells._tiles
+        compute = tiles.compute
+        tiles.compute = lambda xs, ys: calls.append(1) or compute(xs, ys)
+        x_um = grid_um + 7 * pixel_um
+        for tiled, direct in zip(cells.maps(x_um, grid_um), compute(x_um, grid_um)):
+            assert np.array_equal(tiled, direct)
+        first = len(calls)
+        cells.maps(x_um + 100 * pixel_um, grid_um)  # the stage moved ~33 um: one new column of tiles
+        assert 0 < len(calls) - first <= first // 3
