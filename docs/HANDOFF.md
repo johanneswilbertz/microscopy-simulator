@@ -15,7 +15,7 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 | Branch | State |
 |---|---|
 | `main` (a977b67) | Everything up to PR #54 merged, plus the corrected copyright name in LICENSE files. Tests: **549 passed, 4 skipped**. |
-| `fix/bleed-through-wavelength` (afe3c27) | **P3**, pushed, **PR not opened yet**. Tests: 551 passed, 4 skipped. See §3, item 1. |
+| `fix/bleed-through-wavelength` (afe3c27) | **P3**, pushed, **not ready: do not open/merge the PR yet** (see §3, item 1). Tests: 551 passed, 4 skipped. |
 | `docs/handoff` | This file. Merge it so `main` carries the notes. |
 | `docs/audit-backlog` (local only, computer A) and `origin/docs/audit-zstack-done` | Old versions of the audit list, superseded by `docs/AUDIT_2026-12.md` on main. Do not merge; can be deleted. |
 | Other remote branches (`feat/...`, `fix/...`) | Already merged; can be deleted on GitHub. |
@@ -45,13 +45,20 @@ with a ready-to-paste title and description. After "merged", check with `git fet
 
 ## 3. Open tasks (in agreed order)
 
-1. **P3 PR** (`fix/bleed-through-wavelength`): open the PR. Before that, one check was still
-   running when computer A was left: bleed-through dyes no longer share optics with their own
-   channel, so three-channel views compute a few extra OTF sets. Measure time and memory of a
-   three-channel view (fixed cells at 63x and 10x; the worm at 10x) with and without the change
-   (old behaviour: patch `microscope.detected_wavelength_nm` to return the emission peak) and
-   report it in the PR. If it is costly, a fallback is to round the detected wavelength more
-   coarsely so close wavelengths share optics.
+1. **P3 (`fix/bleed-through-wavelength`, afe3c27): DO NOT MERGE YET.** All tests pass, but a cost
+   check on computer A found a real problem. Imaging each dye at its detected wavelength gives
+   bleed-through its own optics (fixed cells, three channels at 63x: DAPI 452 nm, EGFP-through-DAPI
+   462 nm, EGFP 522 nm, mCherry 612 nm = 4 optics builders, ~527 MB). That exceeds the 400 MB
+   budget, and `build_optics` then **never finishes** (old code: 2.8 s, 174 MB). At 10x it finishes
+   but needs 372 MB instead of 256 MB. To do: find why the builders do not share the diffraction
+   integral (`_optics_group` / `psf.ScaledProfiles`) or why they cost so much at 63x; options are
+   sharing one profile set across wavelengths, snapping detected wavelengths to a few shared values
+   (e.g. 10 nm steps, or reusing the dye's own-channel optics when the PSF width differs by < ~5 %),
+   and making sure preparation can never loop forever when a view exceeds the budget (that guard is
+   worth adding in any case). Add a test: three-channel fixed cells at 63x prepare within the budget.
+   Measurement recipe: build `frames` for the DAPI, GFP and mCherry cubes, loop
+   `microscope.build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`;
+   old behaviour = patch `microscope.detected_wavelength_nm` to return the emission peak.
 2. **P4 `fix/visible-dyes-threshold`**: `visible_dyes` drops dyes by per-molecule ratio
    (`MIN_RELATIVE_SIGNAL = 1e-3`), ignoring how much dye there is; threshold on expected peak
    photons per pixel vs read noise instead.
