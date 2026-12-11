@@ -18,7 +18,7 @@ positive values move the objective toward the sample (inverted microscope).
    WD = 140 um at 63x, overshooting with the coarse knob is easy; with
    16 mm at 10x it is impossible.
 3. Far defocus: images are simulated in full detail only for focal planes
-   inside `FOCUS_RANGE_UM`. Further out, the sample is many depths of field
+   inside the specimen's focus range (`FOCUS_RANGE_UM` for thin specimens). Further out, the sample is many depths of field
    away and geometric optics suffices: every point spreads into a disk of
    radius r = |dz| tan(theta_max), tan(theta_max) = NA / sqrt(n^2 - NA^2),
    for the extra defocus dz beyond the range. The edge image is blurred by a
@@ -82,8 +82,8 @@ def blur_far_defocus(image: np.ndarray, sigma_px: float) -> np.ndarray:
     return sfft.irfft2(sfft.rfft2(image) * transfer, s=image.shape).astype(np.float32)
 
 
-def split_defocus_um(z_focal_um: float) -> tuple[float, float]:
-    """(nearest focal plane inside FOCUS_RANGE_UM, remaining extra defocus beyond it)."""
-    low_um, high_um = FOCUS_RANGE_UM
+def split_defocus_um(z_focal_um: float, focus_range_um: tuple[float, float] = FOCUS_RANGE_UM) -> tuple[float, float]:
+    """(nearest focal plane inside the focus range simulated in detail, remaining extra defocus beyond it)."""
+    low_um, high_um = focus_range_um
     edge_um = min(max(z_focal_um, low_um), high_um)
     return edge_um, z_focal_um - edge_um

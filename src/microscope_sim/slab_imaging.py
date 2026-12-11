@@ -43,14 +43,27 @@ HAZE_NODE_SPACING apart (relative) and interpolated linearly in between.
 The far blur can be wider than the field: it wraps around the padded grid,
 i.e. the tissue around the field is assumed to look like the tissue in it.
 
+Memory (what is stored, all without visible loss)
+-------------------------------------------------
+- OTFs are radially symmetric, so only rows of non-negative frequency are
+  stored (OTF(-f) = OTF(f)); near OTFs also once for +dz and -dz when they
+  are equal (no immersion aberration).
+- Fine plane spectra and near OTFs keep only frequencies up to the optical
+  cutoff 2 NA / lambda (plus CUTOFF_MARGIN_BINS): beyond it the OTF is zero,
+  so the image cannot contain them (saves most at 10x and 100x).
+- Plane spectra are stored as float16 pairs, scaled per plane: a relative
+  error of <= 5e-4 per frequency, ~0.03 % of the image, far below shot noise.
+
 Simplifications: the haze ignores the aberration of a wrong immersion
 medium (it uses only the usable NA); depth effects inside tissue
 (scattering, aberration growing with depth) are not modeled here.
 """
 
 import math
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 import scipy.fft as sfft
@@ -58,7 +71,7 @@ from scipy.special import j0
 
 from .aberrations import effective_numerical_aperture
 from .imaging import (
-    EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, _lattices, _subpixel_alignment_ramp,
+    EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
 )
 from .psf import PSF_TAIL_RADII, radial_psf
 from .sampling import cubic_weights
@@ -75,7 +88,11 @@ HAZE_NODE_SPACING = 0.03  # relative spacing of the defocus nodes of the haze OT
 HAZE_FREQUENCY_NODES = 256
 CHUNK_PLANES = 8  # near planes drawn and transformed at once
 EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imaging.py)
-IMAGE_CACHE_SIZE = 48  # focus images kept (thick specimens have hundreds of focus positions)
+IMAGE_CACHE_SIZE = 16  # focus images kept (1 MB each; recomputing one takes ~0.1 s)
+QUICK_HAZE_NODE_SPACING = 0.15  # previews: coarser haze defocus nodes, all geometric
+PREFETCH_REACH = IMAGE_CACHE_SIZE // 2 - 2  # focus positions prefetched on each side (they must stay cached)
+CUTOFF_MARGIN_BINS = 2  # frequency bins kept beyond the optical cutoff (numerical OTF tails < 2e-4)
+HALF_FLOAT_PEAK = 2.0**14  # stored float16 plane spectra are scaled to this largest value
 
 
 @dataclass(frozen=True)
@@ -102,26 +119,49 @@ def tan_max(setup: ImagingSetup) -> float:
     return na / math.sqrt(n**2 - na**2)
 
 
-def _near_chunks(near_planes: int) -> int:
-    """Plane chunks kept: enough to cover the near window wherever it starts."""
-    return math.ceil(near_planes / CHUNK_PLANES) + 1
+def _near_chunks(reach: int) -> int:
+    """Plane chunks kept: the near window (reach planes on each side of focus) of every focus
+    position prefetched around the current one, wherever the chunk boundaries fall."""
+    return math.ceil((2 * (reach + PREFETCH_REACH) + 1) / CHUNK_PLANES) + 1
+
+
+def band_rows(setup: ImagingSetup) -> int:
+    """Rows of non-negative frequency (and rfft columns) kept of the fine spectra: every
+    frequency up to the optical cutoff 2 NA / lambda plus a margin (size // 2 + 1 = all)."""
+    na, _ = _usable_na_and_index(setup)
+    size, pixel_um = setup.internal_padded_size_px, setup.internal_pixel_size_nm / 1000.0
+    bins = math.ceil(2 * na / (setup.emission_wavelength_nm / 1000.0) * size * pixel_um) + CUTOFF_MARGIN_BINS
+    return min(bins + 1, size // 2 + 1)
+
+
+def band_row_index(size: int, top: int) -> np.ndarray:
+    """Spectrum rows (rfft2 order) of the band: `top` non-negative frequencies, then the negative ones."""
+    bottom = top - 1 if top < size // 2 + 1 else size // 2 - 1
+    return np.r_[0:top, size - bottom:size]
 
 
 def _memory_mb(setup: ImagingSetup, n_planes: int, plan: SlabPlan | None) -> float:
-    """Memory of one dye's imager (MB): plane spectra (complex64) and OTFs (float32).
+    """Memory of one dye's imager (MB).
 
-    Exact: every plane, and OTFs for every plane-focus offset (~2 per plane).
-    Slab: the near OTFs, the near plane chunks, and coarse spectra and OTFs.
+    Exact (imaging.py): every plane spectrum (complex64) and OTFs (float32) for
+    every plane-focus offset (~2 per plane). Slab: near OTFs (float32, half rows,
+    band, +dz only: no immersion aberration assumed), near plane chunks and coarse
+    spectra (float16 pairs), coarse haze OTFs (half rows) and the image cache.
     """
     size = setup.internal_padded_size_px
-    plane = size * (size // 2 + 1)
     if plan is None:
-        return n_planes * plane * (8 + 2 * 4) / 1e6
-    near = 2 * math.ceil(plan.reach_um / setup.z_step_um) + 1
+        return n_planes * size * (size // 2 + 1) * (8 + 2 * 4) / 1e6
     coarse = size // plan.coarse_factor
-    coarse_plane = coarse * (coarse // 2 + 1)
-    fine_mb = (near * 4 + _near_chunks(near) * CHUNK_PLANES * 8) * plane / 1e6
-    return fine_mb + n_planes * coarse_plane * (8 + 2 * 4) / 1e6
+    haze_b = n_planes * coarse * (coarse // 2 + 1) * 4 + 2 * n_planes * (coarse // 2 + 1) ** 2 * 4
+    return _near_memory_mb(setup, plan.reach_um) + (haze_b + IMAGE_CACHE_SIZE * setup.image_size_px**2 * 4) / 1e6
+
+
+def _near_memory_mb(setup: ImagingSetup, reach_um: float) -> float:
+    """Memory of the near slab (MB): its OTFs and plane chunks (see `_memory_mb`)."""
+    reach = math.ceil(reach_um / setup.z_step_um)
+    top = band_rows(setup)
+    band = band_row_index(setup.internal_padded_size_px, top).size * top
+    return ((reach + 1) * top * top * 4 + _near_chunks(reach) * CHUNK_PLANES * band * 4) / 1e6
 
 
 def _coarse_factors(size: int) -> list[int]:
@@ -130,22 +170,26 @@ def _coarse_factors(size: int) -> list[int]:
             if size % q == 0 and (size // q) % 2 == 0]
 
 
-def slab_half_widths(setup: ImagingSetup, max_um: float) -> dict[int, float]:
-    """Smallest W (um, up to max_um) for each coarse factor q at which the exact OTF keeps less
-    than OUT_OF_BAND_CONTRAST beyond the coarse grid's Nyquist frequency 1 / (2 q pixel)."""
+def _half_width_search(setup: ImagingSetup, max_um: float):
+    """Yields (d, coarse factors q whose W is d) for growing defocus d up to max_um: W is the
+    smallest defocus at which the exact OTF keeps less than OUT_OF_BAND_CONTRAST beyond the
+    coarse grid's Nyquist frequency 1 / (2 q pixel)."""
     pixel_um = setup.internal_pixel_size_nm / 1000.0
     f = np.linspace(0.0, math.sqrt(2) * 0.5 / pixel_um, 512)
-    pending, found = _coarse_factors(setup.internal_padded_size_px), {}
+    pending = _coarse_factors(setup.internal_padded_size_px)
     d_um = setup.z_step_um
     while pending and d_um <= max_um:
         contrast = np.abs(_diffraction_transfer(setup, f, d_um) * np.sinc(f * pixel_um))
         beyond = np.maximum.accumulate(contrast[::-1])[::-1]  # max contrast at frequencies >= f
-        for q in list(pending):
-            if beyond[np.searchsorted(f, 0.5 / (q * pixel_um))] < OUT_OF_BAND_CONTRAST:
-                found[q] = d_um
-                pending.remove(q)
+        found = [q for q in pending if beyond[np.searchsorted(f, 0.5 / (q * pixel_um))] < OUT_OF_BAND_CONTRAST]
+        pending = [q for q in pending if q not in found]
+        yield d_um, found
         d_um *= 1 + HALF_WIDTH_SEARCH_STEP
-    return found
+
+
+def slab_half_widths(setup: ImagingSetup, max_um: float) -> dict[int, float]:
+    """Smallest W (um, up to max_um) for each coarse factor q (see `_half_width_search`)."""
+    return {q: d_um for d_um, found in _half_width_search(setup, max_um) for q in found}
 
 
 def plan_slab(setup: ImagingSetup, thickness_um: float,
@@ -156,18 +200,59 @@ def plan_slab(setup: ImagingSetup, thickness_um: float,
     monolayers, bead slides). Otherwise, of the coarse factors whose slab fits
     well inside the specimen, returns the cheapest if it needs less memory.
     """
-    n_planes = int(math.ceil(thickness_um / setup.z_step_um)) + 5
-    best_mb = _memory_mb(setup, n_planes, None)
-    best = None
-    if best_mb <= exact_limit_mb:
+    if exact_fits(setup, thickness_um, exact_limit_mb):
         return None
+    n_planes = int(math.ceil(thickness_um / setup.z_step_um)) + 5
+    best_mb, best = _memory_mb(setup, n_planes, None), None
     max_um = min(MAX_HALF_WIDTH_UM, thickness_um / (2 * (1 + SLAB_RAMP_FRACTION)))
-    for q, half_width_um in slab_half_widths(setup, max_um).items():
-        plan = SlabPlan(q, half_width_um, SLAB_RAMP_FRACTION * half_width_um)
-        mb = _memory_mb(setup, n_planes, plan)
-        if mb < best_mb:
-            best, best_mb = plan, mb
+    for half_width_um, factors in _half_width_search(setup, max_um):
+        if _near_memory_mb(setup, (1 + SLAB_RAMP_FRACTION) * half_width_um) >= best_mb:
+            break  # wider slabs only cost more: the near slab alone exceeds the best plan
+        for q in factors:
+            plan = SlabPlan(q, half_width_um, SLAB_RAMP_FRACTION * half_width_um)
+            mb = _memory_mb(setup, n_planes, plan)
+            if mb < best_mb:
+                best, best_mb = plan, mb
     return best
+
+
+def exact_fits(setup: ImagingSetup, thickness_um: float, exact_limit_mb: float = EXACT_MEMORY_LIMIT_MB) -> bool:
+    """True if the exact imager for a specimen this thick needs at most `exact_limit_mb`
+    (then `plan_slab` returns None at once, without its search)."""
+    n_planes = int(math.ceil(thickness_um / setup.z_step_um)) + 5
+    return _memory_mb(setup, n_planes, None) <= exact_limit_mb
+
+
+@lru_cache(maxsize=64)
+def cached_plan(setup: ImagingSetup, thickness_um: float) -> SlabPlan | None:
+    """`plan_slab` remembered per setup and thickness (it takes ~0.5 s)."""
+    return plan_slab(setup, thickness_um)
+
+
+def specimen_thickness_um(specimen: Specimen) -> float:
+    """Depth spanned by the specimen's stained parts."""
+    low_um, high_um = specimen.z_range_um
+    return high_um - low_um
+
+
+def quick_plan(setup: ImagingSetup, thickness_um: float) -> SlabPlan | None:
+    """A cheap split for previews (no search): None while the exact preview imager needs
+    little memory; else the largest coarse factor whose pixel, q times the fine one, is
+    blurred over ~2 coarse pixels at W (geometric blur radius W tan(theta))."""
+    n_planes = int(math.ceil(thickness_um / setup.z_step_um)) + 5
+    if _memory_mb(setup, n_planes, None) <= EXACT_MEMORY_LIMIT_MB / 4:
+        return None
+    pixel_um = setup.internal_pixel_size_nm / 1000.0
+    max_um = min(MAX_HALF_WIDTH_UM, thickness_um / (2 * (1 + SLAB_RAMP_FRACTION)))
+    plans = [SlabPlan(q, w_um, SLAB_RAMP_FRACTION * w_um) for q in _coarse_factors(setup.internal_padded_size_px)
+             if (w_um := 2 * q * pixel_um / tan_max(setup)) <= max_um]
+    return min(plans, key=lambda p: _memory_mb(setup, n_planes, p), default=None)
+
+
+def haze_max_offset(setup: ImagingSetup, specimen: Specimen, focus_range_um: tuple[float, float] | None) -> int:
+    """Largest plane-focus offset (in z steps) any image of this specimen and focus range needs."""
+    _, planes, focus = _lattices(setup, specimen, focus_range_um)
+    return int(planes[-1] - planes[0]) + int(focus[-1] - focus[0])
 
 
 def near_weight(defocus_um: np.ndarray, plan: SlabPlan) -> np.ndarray:
@@ -210,26 +295,33 @@ def haze_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: float) 
     return _diffraction_transfer(setup, f_per_um, defocus_um)
 
 
-def haze_otf_table(setup: ImagingSetup, plan: SlabPlan, max_offset: int) -> tuple[int, np.ndarray]:
-    """(first offset, OTFs): coarse-grid haze OTFs for plane offsets first..max_offset (|dz| = offset * dz).
+def _haze_grid(setup: ImagingSetup, plan: SlabPlan) -> tuple[np.ndarray, np.ndarray]:
+    """(radial frequency of each coarse-grid OTF value, fine pixel integration there), for the
+    rows of non-negative frequency only (OTF(-f) = OTF(f), see `_add_times_half_otf`)."""
+    size, pixel_um = setup.internal_padded_size_px, setup.internal_pixel_size_nm / 1000.0
+    non_negative = sfft.rfftfreq(size, pixel_um)[:size // plan.coarse_factor // 2 + 1]
+    fy, fx = np.meshgrid(non_negative, non_negative, indexing="ij")
+    return np.hypot(fx, fy), (np.sinc(fx * pixel_um) * np.sinc(fy * pixel_um)).astype(np.float32)
 
-    Computed at defocus nodes HAZE_NODE_SPACING apart and interpolated linearly
-    (both neighbours pass 100 % of the light, so the result does too); then
-    spread over the coarse frequency grid and multiplied by the fine pixel's
-    integration (sinc), as the exact OTFs include it.
-    """
+
+def _haze_nodes(setup: ImagingSetup, plan: SlabPlan, max_offset: int, spacing: float) -> np.ndarray:
+    """Defocus nodes (um), `spacing` apart (relative), covering offsets W / dz .. max_offset."""
     dz_um = setup.z_step_um
     first = int(plan.half_width_um / dz_um)
-    size, pixel_um = setup.internal_padded_size_px, setup.internal_pixel_size_nm / 1000.0
-    coarse = size // plan.coarse_factor
-    fy, fx = np.meshgrid(sfft.fftfreq(size, pixel_um)[_coarse_rows(size, coarse)],
-                         sfft.rfftfreq(size, pixel_um)[:coarse // 2 + 1], indexing="ij")
-    f_grid = np.hypot(fx, fy)
-    f_nodes = np.linspace(0.0, f_grid.max(), HAZE_FREQUENCY_NODES)
     low_um, high_um = max(first, 1) * dz_um, max(max_offset, first + 1) * dz_um
-    d_nodes = low_um * (1 + HAZE_NODE_SPACING) ** np.arange(int(np.log(high_um / low_um) / np.log1p(HAZE_NODE_SPACING)) + 2)
-    radial = np.array([haze_transfer(setup, f_nodes, d) for d in d_nodes])
-    pixel = (np.sinc(fx * pixel_um) * np.sinc(fy * pixel_um)).astype(np.float32)
+    return low_um * (1 + spacing) ** np.arange(int(np.log(high_um / low_um) / np.log1p(spacing)) + 2)
+
+
+def _assemble_haze_table(setup: ImagingSetup, plan: SlabPlan, max_offset: int, d_nodes: np.ndarray,
+                         radial: np.ndarray) -> tuple[int, np.ndarray]:
+    """(first offset, OTFs) for plane offsets first..max_offset (|dz| = offset * dz), interpolated
+    linearly between the radial OTFs at the defocus nodes (both neighbours pass 100 % of the
+    light, so the result does too), spread over the coarse grid, times the fine pixel's sinc
+    (the exact OTFs include it)."""
+    dz_um = setup.z_step_um
+    first = int(plan.half_width_um / dz_um)
+    f_grid, pixel = _haze_grid(setup, plan)
+    f_nodes = np.linspace(0.0, f_grid.max(), HAZE_FREQUENCY_NODES)
     offsets = np.arange(first, max_offset + 1)
     table = np.empty((offsets.size, *f_grid.shape), dtype=np.float32)
     for i, d_um in enumerate(offsets * dz_um):
@@ -237,6 +329,97 @@ def haze_otf_table(setup: ImagingSetup, plan: SlabPlan, max_offset: int) -> tupl
         t = float(np.clip((d_um - d_nodes[k]) / (d_nodes[k + 1] - d_nodes[k]), 0.0, 1.0))
         table[i] = np.interp(f_grid, f_nodes, (1 - t) * radial[k] + t * radial[k + 1]) * pixel
     return first, table
+
+
+def haze_otf_table(setup: ImagingSetup, plan: SlabPlan, max_offset: int) -> tuple[int, np.ndarray]:
+    """(first offset, haze OTFs) in one go (see SlabOptics for the step-by-step version)."""
+    optics = SlabOptics(setup, plan, max_offset)
+    optics.advance()
+    return optics.haze_first, optics.haze_otfs
+
+
+class SlabOptics:
+    """Everything a SlabImager needs that does not depend on the stage position, computed in
+    short steps (`advance`) so the app stays responsive: the exact near OTFs (an
+    imaging.OtfBuilder, which may share one diffraction integral between dyes via
+    `profiles`), then the haze OTFs, one defocus node per step, then their table.
+
+    `quick` (previews): Gaussian near OTFs (imaging.gaussian_otfs) and only geometric
+    haze nodes, QUICK_HAZE_NODE_SPACING apart: ready at once, roughly right.
+    """
+
+    def __init__(self, setup: ImagingSetup, plan: SlabPlan, max_offset: int,
+                 profiles: ProfileBuilder | None = None, quick: bool = False) -> None:
+        self.setup, self.plan, self.max_offset, self.quick = setup, plan, max_offset, quick
+        self._top = band_rows(setup)
+        self._f_nodes = np.linspace(0.0, _haze_grid(setup, plan)[0].max(), HAZE_FREQUENCY_NODES)
+        self._d_nodes = _haze_nodes(setup, plan, max_offset, QUICK_HAZE_NODE_SPACING if quick else HAZE_NODE_SPACING)
+        self._radial: list[np.ndarray] = []
+        self.near_otfs: np.ndarray | None = None
+        self.haze_first, self.haze_otfs = 0, None
+        self._builder = None
+        defocus_um = SlabImager.near_defocus_um(setup, plan)
+        if quick:
+            self.near_otfs = SlabImager.compact_otfs(gaussian_otfs(setup, defocus_um), self._top)
+            self._radial = [_geometric_transfer(setup, self._f_nodes, d) for d in self._d_nodes]
+            self.haze_first, self.haze_otfs = _assemble_haze_table(setup, plan, max_offset, self._d_nodes,
+                                                                   np.array(self._radial))
+        else:
+            self._builder = OtfBuilder(setup, defocus_um, profiles)
+
+    @property
+    def done(self) -> bool:
+        return self.haze_otfs is not None
+
+    @property
+    def nbytes(self) -> int:
+        """Memory held (bytes), like ndarray.nbytes (the image cache counts shared optics once)."""
+        near = self._builder.otfs if self._builder is not None else self.near_otfs
+        return sum(a.nbytes for a in (near, self.haze_otfs) if a is not None)
+
+    def advance(self, time_budget_ms: float = math.inf, wanted=None, only_wanted: bool = False) -> bool:
+        """Compute for up to `time_budget_ms` (at least one step); True when done.
+        (`wanted` and `only_wanted` are accepted for imaging.OtfBuilder's interface:
+        every image needs all near OTFs, so there is no partial window.)"""
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        if self._builder is not None:
+            if not self._builder.advance(time_budget_ms):
+                return False
+            self.near_otfs = SlabImager.compact_otfs(self._builder.otfs, self._top)
+            self._builder = None
+        while len(self._radial) < self._d_nodes.size:
+            if self._radial and time.perf_counter() >= deadline_s:
+                return False
+            self._radial.append(haze_transfer(self.setup, self._f_nodes, self._d_nodes[len(self._radial)]))
+        if self.haze_otfs is None:
+            self.haze_first, self.haze_otfs = _assemble_haze_table(
+                self.setup, self.plan, self.max_offset, self._d_nodes, np.array(self._radial))
+        return True
+
+
+def _pack(spectra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """complex64 plane spectra (planes, rows, cols) -> (float16 pairs scaled per plane, scales)."""
+    pairs = np.ascontiguousarray(spectra, dtype=np.complex64).view(np.float32)
+    scales = (np.maximum(np.abs(pairs).max(axis=(1, 2)), 1e-30) / HALF_FLOAT_PEAK).astype(np.float32)
+    return (pairs / scales[:, None, None]).astype(np.float16), scales
+
+
+def _unpack(packed: np.ndarray, factors: np.ndarray | float) -> np.ndarray:
+    """Inverse of `_pack` for one plane (2D) or several (3D), times extra factors (e.g. weights)."""
+    values = packed.astype(np.float32)
+    values *= np.reshape(np.asarray(factors, dtype=np.float32), (-1, 1, 1) if packed.ndim == 3 else ())
+    return values.view(np.complex64)
+
+
+def _add_times_half_otf(total: np.ndarray, spectrum: np.ndarray, half_otf: np.ndarray, top: int,
+                        scratch: np.ndarray) -> None:
+    """total += spectrum x OTF, for spectra whose rows are `top` non-negative frequencies, then
+    negative ones, and a radially symmetric OTF stored for the non-negative rows only (row -k
+    uses row k). `scratch` (like `total`) avoids new arrays in this inner loop."""
+    bottom = spectrum.shape[0] - top
+    np.multiply(spectrum[:top], half_otf[:top], out=scratch[:top])
+    np.multiply(spectrum[top:], half_otf[bottom:0:-1], out=scratch[top:])
+    total += scratch
 
 
 def _coarse_rows(size: int, coarse: int) -> np.ndarray:
@@ -249,26 +432,43 @@ class SlabImager:
 
     def __init__(self, setup: ImagingSetup, specimen: Specimen, plan: SlabPlan,
                  focus_range_um: tuple[float, float] | None = None,
-                 stage_xy_um: tuple[float, float] = (0.0, 0.0), near_otfs: np.ndarray | None = None) -> None:
-        """`near_otfs` (offsets -M..M, see `near_defocus_um`) may be shared between stage positions."""
+                 stage_xy_um: tuple[float, float] = (0.0, 0.0), optics: "SlabOptics | None" = None) -> None:
+        """`optics`: finished SlabOptics for this setup, plan and `haze_max_offset` (shared
+        between stage positions); computed here if not given."""
         self.setup, self.plan, self.stage_xy_um = setup, plan, stage_xy_um
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
         half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
         self._specimen = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=half_um + 1.0)
         self._exact_beads = self._beads_on_grid(half_um)
         self._near_reach = int(math.ceil(plan.reach_um / setup.z_step_um))
-        if near_otfs is None:
-            builder = OtfBuilder(setup, self.near_defocus_um(setup, plan))
-            builder.advance()
-            near_otfs = builder.otfs
-        self.near_otfs = near_otfs
+        size = setup.internal_padded_size_px
+        self._top = band_rows(setup)
+        self._band_rows = band_row_index(size, self._top)
+        if optics is None:
+            optics = SlabOptics(setup, plan, haze_max_offset(setup, specimen, focus_range_um))
+            optics.advance()
+        self.otfs = optics  # shared with other stage positions (the image cache counts it once)
+        self.near_otfs = optics.near_otfs
         self._near_w = near_weight(np.arange(-self._near_reach, self._near_reach + 1) * setup.z_step_um, plan)
         self._chunks: OrderedDict[int, np.ndarray] = OrderedDict()
-        self._max_chunks = _near_chunks(2 * self._near_reach + 1)
+        self._max_chunks = _near_chunks(self._near_reach)
         self._haze_spectra = self._coarse_spectra()
-        span = int(self._plane_lattice[-1] - self._plane_lattice[0]) + int(self._focus_lattice[-1] - self._focus_lattice[0])
-        self._haze_first, self._haze_otfs = haze_otf_table(setup, plan, span + 1)
+        self._haze_first, self._haze_otfs = optics.haze_first, optics.haze_otfs
         self._image_cache: OrderedDict[int, np.ndarray] = OrderedDict()
+
+    @staticmethod
+    def compact_otfs(otfs: np.ndarray, top: int) -> np.ndarray:
+        """Near OTFs (offsets -M..M, full rfft2 grid) -> the stored part: non-negative rows of
+        the band, and offsets 0..M only if -dz and +dz are equal (no immersion aberration)."""
+        if np.array_equal(otfs, otfs[::-1]):
+            otfs = otfs[otfs.shape[0] // 2:]
+        return np.ascontiguousarray(otfs[:, :top, :top])
+
+    def _near_otf(self, m: int) -> np.ndarray:
+        """Stored near OTF for plane offset m (-reach..reach)."""
+        if self.near_otfs.shape[0] == self._near_reach + 1:
+            return self.near_otfs[abs(m)]
+        return self.near_otfs[m + self._near_reach]
 
     @staticmethod
     def near_defocus_um(setup: ImagingSetup, plan: SlabPlan) -> np.ndarray:
@@ -281,10 +481,22 @@ class SlabImager:
         return self._plane_lattice * self.setup.z_step_um
 
     @property
-    def memory_mb(self) -> float:
-        arrays = [self.near_otfs, self._haze_spectra, self._haze_otfs, *self._chunks.values(),
+    def own_memory_mb(self) -> float:
+        """Memory of the specimen data and cached images (the optics excluded: they may be shared)."""
+        arrays = [*self._haze_spectra, *(a for chunk in self._chunks.values() for a in chunk),
                   *self._image_cache.values()]
         return sum(a.nbytes for a in arrays) / 1e6
+
+    @property
+    def memory_mb(self) -> float:
+        return self.own_memory_mb + self.otfs.nbytes / 1e6
+
+    cache_memory_mb = memory_mb
+
+    def set_changes(self, changes) -> None:
+        """Only living specimens change (imaging.WidefieldImager.set_changes); they are thin."""
+        if changes is not None:
+            raise NotImplementedError("Thick specimens do not change (no living cells)")
 
     def _beads_on_grid(self, half_um: float) -> list:
         """Beads placed exactly in Fourier space (few beads), as in imaging.py; [] if drawn on the grid."""
@@ -309,10 +521,10 @@ class SlabImager:
         spectra = spectra.astype(np.complex64)  # rows already in the order of _coarse_rows
         spectra[:, coarse // 2, :] = 0.0  # coarse Nyquist row and column: ambiguous, and dark at this blur
         spectra[:, :, coarse // 2] = 0.0
-        return spectra
+        return _pack(spectra)
 
-    def _chunk(self, index: int) -> np.ndarray:
-        """Fine spectra of planes index*CHUNK_PLANES ... (+CHUNK_PLANES), drawn on first use."""
+    def _chunk(self, index: int) -> tuple[np.ndarray, np.ndarray]:
+        """Fine spectra (packed, band only) of planes index*CHUNK_PLANES ... (+CHUNK_PLANES), drawn on first use."""
         if index in self._chunks:
             self._chunks.move_to_end(index)
             return self._chunks[index]
@@ -324,10 +536,10 @@ class SlabImager:
         spectra = sfft.rfft2(volume)
         if self._exact_beads:
             self._add_exact_beads(spectra, index * CHUNK_PLANES)
-        self._chunks[index] = spectra
+        self._chunks[index] = _pack(spectra[:, self._band_rows, :self._top])
         while len(self._chunks) > self._max_chunks:
             self._chunks.popitem(last=False)
-        return spectra
+        return self._chunks[index]
 
     def _add_exact_beads(self, spectra: np.ndarray, first_plane: int) -> None:
         """Beads at exact sub-pixel positions, shared between planes with cubic weights."""
@@ -339,28 +551,41 @@ class SlabImager:
                     weights[i, plane - first_plane] = value
         add_bead_spectra(spectra, self._exact_beads, weights, self.setup.internal_pixel_size_nm)
 
-    def _plane_spectrum(self, plane: int) -> np.ndarray:
-        return self._chunk(plane // CHUNK_PLANES)[plane % CHUNK_PLANES]
+    def _plane_spectrum(self, plane: int, factor: float = 1.0) -> np.ndarray:
+        """Fine spectrum of one plane times `factor`, band only (rows `_band_rows`, columns up to `_top`)."""
+        packed, scales = self._chunk(plane // CHUNK_PLANES)
+        return _unpack(packed[plane % CHUNK_PLANES], scales[plane % CHUNK_PLANES] * factor)
 
     def _near_part(self, k: int) -> np.ndarray:
-        """Sum over the near planes of plane spectrum x weight x exact OTF, for focus lattice position k."""
-        size = self.setup.internal_padded_size_px
-        spectrum = np.zeros((size, size // 2 + 1), dtype=np.complex64)
+        """Sum over the near planes of plane spectrum x weight x exact OTF, for focus lattice
+        position k (band only: rows `_band_rows`, columns up to `_top`)."""
+        spectrum = np.zeros((self._band_rows.size, self._top), dtype=np.complex64)
+        scratch = np.empty_like(spectrum)
         first_plane = int(self._plane_lattice[0])
         for m in range(-self._near_reach, self._near_reach + 1):
             plane = k + m - first_plane
             if 0 <= plane < self._plane_lattice.size:
-                otf = self.near_otfs[m + self._near_reach]
-                spectrum += np.float32(self._near_w[m + self._near_reach]) * self._plane_spectrum(plane) * otf
+                weighted = self._plane_spectrum(plane, self._near_w[m + self._near_reach])
+                _add_times_half_otf(spectrum, weighted, self._near_otf(m), self._top, scratch)
         return spectrum
 
     def _haze_part(self, k: int) -> np.ndarray:
-        """Coarse sum over all planes of plane spectrum x (1 - near weight) x haze OTF."""
+        """Coarse sum over all planes of plane spectrum x (1 - near weight) x haze OTF
+        (in blocks of planes, so only a block is unpacked at a time)."""
         offsets = self._plane_lattice - k
         weights = 1.0 - near_weight(offsets * self.setup.z_step_um, self.plan)
         use = np.flatnonzero(weights > 0)
-        otfs = self._haze_otfs[np.abs(offsets[use]) - self._haze_first]
-        return np.einsum("j,jab,jab->ab", weights[use].astype(np.float32), self._haze_spectra[use], otfs)
+        packed, scales = self._haze_spectra
+        coarse = packed.shape[1]
+        top = coarse // 2  # coarse rows in _coarse_rows order: 0..c/2-1, then -c/2..-1
+        total = np.zeros((coarse, coarse // 2 + 1), dtype=np.complex64)
+        for start in range(0, use.size, 64):
+            block = use[start:start + 64]
+            spectra = _unpack(packed[block], scales[block] * weights[block])
+            otfs = self._haze_otfs[np.abs(offsets[block]) - self._haze_first]
+            total[:top] += np.einsum("jab,jab->ab", spectra[:, :top], otfs[:, :top])
+            total[top:] += np.einsum("jab,jab->ab", spectra[:, top:], otfs[:, top:0:-1])
+        return total
 
     def _image_at_lattice(self, k: int) -> np.ndarray:
         """Image with focus exactly on lattice position k (memoized, least recently used dropped)."""
@@ -369,7 +594,8 @@ class SlabImager:
             return self._image_cache[k]
         s = self.setup
         size, coarse = s.internal_padded_size_px, s.internal_padded_size_px // self.plan.coarse_factor
-        spectrum = self._near_part(k)
+        spectrum = np.zeros((size, size // 2 + 1), dtype=np.complex64)
+        spectrum[self._band_rows, :self._top] = self._near_part(k)
         spectrum[_coarse_rows(size, coarse), :coarse // 2 + 1] += self._haze_part(k)
         if s.subpixels_per_axis > 1:
             spectrum *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
@@ -387,14 +613,28 @@ class SlabImager:
         return all(first + i in self._image_cache for i in range(len(weights)))
 
     def prefetch(self, near_um: float, max_planes: int = 1) -> int:
-        """Compute up to `max_planes` uncached focus positions within the near slab of
-        `near_um`, nearest first. Returns how many were computed."""
+        """Short steps of work toward the focus images within PREFETCH_REACH positions of
+        `near_um`, nearest first: each step draws one missing plane chunk or computes one
+        image (~0.1 s). Returns the steps done (0 = nothing left near this focus)."""
         center = near_um / self.setup.z_step_um
-        lattice = [int(k) for k in self._focus_lattice if abs(k - center) <= self._near_reach]
+        lattice = [int(k) for k in self._focus_lattice if abs(k - center) <= PREFETCH_REACH]
         missing = sorted((k for k in lattice if k not in self._image_cache), key=lambda k: abs(k - center))
-        for k in missing[:max_planes]:
-            self._image_at_lattice(k)
-        return min(len(missing), max_planes)
+        steps = 0
+        while missing and steps < max_planes:
+            chunk = self._missing_chunk(missing[0])
+            if chunk is None:
+                self._image_at_lattice(missing.pop(0))
+            else:
+                self._chunk(chunk)
+            steps += 1
+        return steps
+
+    def _missing_chunk(self, k: int) -> int | None:
+        """A plane chunk the image at focus lattice position k needs that is not drawn yet."""
+        first_plane, last = int(self._plane_lattice[0]), self._plane_lattice.size - 1
+        low = min(max(k - self._near_reach - first_plane, 0), last)
+        high = min(max(k + self._near_reach - first_plane, 0), last)
+        return next((c for c in range(low // CHUNK_PLANES, high // CHUNK_PLANES + 1) if c not in self._chunks), None)
 
     def image_at(self, z_focus_um: float) -> np.ndarray:
         """Widefield image (image_size_px x image_size_px) with focus at z_focus_um

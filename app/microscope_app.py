@@ -57,7 +57,7 @@ def _():
     )
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
-        DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE,
+        DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE,
     )
@@ -79,7 +79,7 @@ def _():
         AcquisitionSettings, ChannelHistogram, ChannelSetting, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES,
         EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
         IMMERSION_WARNINGS, Image,
-        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
+        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
@@ -813,7 +813,7 @@ def _(
     # preview; a background cell computes the optics in short slices.
     preview_reasons = {
         name: microscope.pending_preparation(s) or "objective"
-        for name, s in acquisitions.items() if not microscope.optics_ready(s)
+        for name, s in acquisitions.items() if microscope.needs_preview(s)
     }
 
     # While the stage is dragged, quick preview frames keep the image moving
@@ -1219,9 +1219,10 @@ def _(
 
 @app.cell
 def _(
-    DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S,
+    DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
+    PHOTOTOXICITY_WARNING_LEAD_S,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, display_clipping,
-    display_controls, display_limits, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
+    acquisitions, display_controls, display_limits, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
     shutter_open, with_help,
 ):
@@ -1257,6 +1258,8 @@ def _(
           and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
         _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage)),
                                kind="warn").text
+    if microscope.memory_heavy(list(acquisitions.values())):  # always shown: the browser tab may crash
+        _warning += mo.callout(mo.md(MEMORY_HEAVY_NOTE), kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif display_controls["display_range"].value == manual_range_label:  # always shown: explains a flat image

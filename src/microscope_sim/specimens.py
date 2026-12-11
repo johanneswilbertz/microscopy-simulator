@@ -324,6 +324,29 @@ def bead_slide(
 
 
 
+def bead_block(
+    seed: int, thickness_um: float, field_um: float, beads_per_um3: float = 1 / 400,
+    labels: tuple[str, ...] = ("DAPI", "EGFP", "mCherry"), fluorophores: float = 2000.0,
+) -> Specimen:
+    """Sub-resolution beads of one color each, spread at random through a gel block that
+    rests on the coverslip (agarose: refractive index ~ water).
+
+    The standard sample for seeing widefield haze: every bead out of focus still sends all
+    its light to the camera, spread over a blur that grows with its distance from focus,
+    so a thick block adds a background from every depth. `beads_per_um3` is per color;
+    the block should be wider than the stage travel plus the largest field. Beads are
+    stored as point clouds (hundreds of thousands of them).
+    """
+    rng = np.random.default_rng(seed)
+    clouds = []
+    for label in labels:
+        n = int(rng.poisson(beads_per_um3 * field_um**2 * thickness_um))
+        positions_um = np.column_stack((rng.uniform(-field_um / 2, field_um / 2, (n, 2)),
+                                        rng.uniform(0.0, thickness_um, n)))
+        clouds.append(PointCloud(positions_um, np.full(n, fluorophores), label))
+    return Specimen(name="Thick bead block", clouds=tuple(clouds), medium=WATER)
+
+
 def microsphere_slide(
     seed: int, medium: ImmersionMedium = WATER, n_per_material: int = 250, field_um: float = 450.0,
     diameter_um: float = 3.0, materials: tuple[str, ...] = ("polystyrene", "silica"),
