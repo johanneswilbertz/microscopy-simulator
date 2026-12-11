@@ -92,7 +92,7 @@ def test_pending_preparation_explains_slow_steps():
     assert fresh.pending_preparation(_settings(
         objective_name="10x / 0.30 Dry", filter_cube_name="DAPI (405 / 450-50)", lasers_on_nm=(405.0,),
     )) == "color"
-    for reason in ("startup", "specimen", "objective", "color", "stage"):
+    for reason in ("startup", "specimen", "objective", "color", "stage", "depth"):
         title, explanation = WAIT_MESSAGES[reason]
         assert title.format(objective="x", specimen="y") and explanation
 

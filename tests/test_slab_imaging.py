@@ -8,7 +8,8 @@ import pytest
 from microscope_sim.imaging import ImagingSetup, WidefieldImager
 from microscope_sim.presets import OBJECTIVES
 from microscope_sim.slab_imaging import (
-    GEOMETRIC_WAVES, SlabImager, _diffraction_transfer, _geometric_transfer, defocus_waves, haze_transfer, plan_slab,
+    GEOMETRIC_WAVES, SlabImager, _diffraction_transfer, _geometric_transfer, _pack, _unpack, defocus_waves,
+    haze_transfer, plan_slab,
 )
 from microscope_sim.specimens import Bead, Ellipsoid, PointCloud, Specimen, rasterize
 
@@ -114,7 +115,7 @@ def test_geometric_haze_otf_agrees_with_diffraction_where_it_takes_over(name):
 
 
 def test_thick_block_is_fast_and_small():
-    """150 um of tissue at 63x: setup in seconds, a focus step in < 0.3 s, ~250 MB per dye
+    """150 um of tissue at 63x: setup in seconds, a focus step in < 0.3 s, ~125 MB per dye
     (an exact imager would need ~3.5 GB)."""
     setup = ImagingSetup(OBJECTIVES["63x / 1.40 Oil"], 520.0)
     specimen = _phantom(setup, 150.0, n_points=100_000, n_ellipsoids=0)
@@ -126,4 +127,16 @@ def test_thick_block_is_fast_and_small():
     imager.image_at(75.0 + setup.z_step_um)
     assert time.perf_counter() - start < 0.3
     assert setup_s < 8.0
-    assert imager.memory_mb < 300.0
+    assert imager.memory_mb < 150.0
+
+
+def test_stored_plane_spectra_keep_every_frequency_to_half_float_precision():
+    """Plane spectra are stored as float16 scaled per plane: every frequency, large or small,
+    keeps its value to < 1e-3 (relative), across a dynamic range of 1e8."""
+    rng = np.random.default_rng(3)
+    magnitude = 10.0 ** rng.uniform(-4, 4, (3, 64, 33))
+    spectra = (magnitude * np.exp(2j * np.pi * rng.random((3, 64, 33)))).astype(np.complex64)
+    packed, scales = _pack(spectra * np.array([1.0, 1e6, 1e-6], dtype=np.float32)[:, None, None])
+    restored = _unpack(packed, scales / np.array([1.0, 1e6, 1e-6]))
+    assert np.abs(restored - spectra).max(axis=(1, 2)).max() < 1e-3 * 1e4
+    assert np.all(np.abs(restored - spectra) <= 1e-3 * np.abs(spectra) + 1e-12 * 1e4)

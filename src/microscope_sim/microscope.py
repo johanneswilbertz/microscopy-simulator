@@ -8,7 +8,7 @@ Pipeline per frame (each step documented in its own module):
     -> sum of the dye images, weighted by their photons -> noisy 16-bit frame (camera.py)
 
 Slow work (specimen rasterization, OTFs) happens once per specimen, dye and
-objective and is cached (imaging.ImagerCache). Dyes that contribute nothing
+objective and is cached (imager_cache.ImagerCache). Dyes that contribute nothing
 visible to the current view are skipped. Everything after the cached focus
 images is recomputed on every slider move and takes ~20-40 ms.
 """
@@ -30,9 +30,9 @@ from .focus import (
 )
 from collections import OrderedDict
 
-from .imaging import (
-    ImagerCache, ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_window, preview_setup,
-)
+from .imager_cache import ImagerCache
+from .imaging import ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_window, preview_setup
+from .slab_imaging import SlabImager, SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
     excitation_rate_through_cube_per_s, fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2,
@@ -40,6 +40,7 @@ from .photon_budget import (
 )
 from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
+    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM,
     WATER, Camera, Fluorophore, ImmersionMedium,
 )
@@ -54,7 +55,7 @@ from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
 from .spectra import usable_laser_lines_nm
-from .specimens import Specimen, bead_slide, microsphere_slide
+from .specimens import Specimen, bead_block, bead_slide, microsphere_slide
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
 
@@ -65,6 +66,7 @@ SPECIMEN_FACTORIES = {
     "Multi-color beads (sub-resolution)": lambda: bead_slide(
         250, field_um=340.0, seed=1, labels=("DAPI", "EGFP", "mCherry"),
     ),
+    "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)": lambda: bead_block(seed=1, thickness_um=100.0, field_um=840.0),
     "Microspheres 3 µm (in water)": lambda: microsphere_slide(seed=1, medium=WATER),
     "Microspheres 3 µm (in mountant)": lambda: microsphere_slide(seed=1, medium=MOUNTANT),
 }
@@ -156,12 +158,25 @@ class VirtualMicroscope:
         # living specimen -> (shown stress levels, sample time they were set, {dye: changes to the image})
         self._stress: dict[str, tuple[np.ndarray, float, dict]] = {}
         self._cell_layers: dict[tuple, CellLayers] = {}  # (specimen, stage, pixel) -> transmitted-light slabs
+        self._focus_ranges: dict[str, tuple[float, float]] = {}  # specimen -> focal planes simulated in detail
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
         if name not in self._specimens:
             self._specimens[name] = SPECIMEN_FACTORIES[name]()
         return self._specimens[name]
+
+    def focus_range_um(self, name: str) -> tuple[float, float]:
+        """Focal planes simulated in detail: FOCUS_RANGE_UM (cell layers, slides), or for a
+        specimen taller than THICK_SPECIMEN_UM, from the same depth below the coverslip
+        to FOCUS_MARGIN_ABOVE_UM above its top. Beyond, focus.blur_far_defocus applies."""
+        if name not in self._focus_ranges:
+            specimen = self.specimen(name)
+            top_um = specimen.z_range_um[1] if specimen.labels else 0.0  # unstained: transmitted light only
+            low_um, high_um = FOCUS_RANGE_UM
+            thick = top_um > THICK_SPECIMEN_UM
+            self._focus_ranges[name] = (low_um, top_um + FOCUS_MARGIN_ABOVE_UM) if thick else FOCUS_RANGE_UM
+        return self._focus_ranges[name]
 
     def dye_specimen(self, name: str, label: str) -> Specimen:
         """The part of the specimen stained with one dye (cached: it is part of cache keys)."""
@@ -231,7 +246,8 @@ class VirtualMicroscope:
 
     def _optics_key(self, settings: AcquisitionSettings, label: str) -> tuple:
         """(setup, dye specimen, focus range): what the OTFs of one dye depend on."""
-        return self._imager_key(settings, label)[0], self.dye_specimen(settings.specimen_name, label), FOCUS_RANGE_UM
+        name = settings.specimen_name
+        return self._imager_key(settings, label)[0], self.dye_specimen(name, label), self.focus_range_um(name)
 
     def _optics_group(self, settings: AcquisitionSettings) -> tuple[tuple, ...]:
         """Optics keys of every dye in the specimen: they share one diffraction
@@ -251,10 +267,28 @@ class VirtualMicroscope:
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
         keep = max(1, self._view_imagers, len(self.visible_dyes(settings)))
-        imager = self._imagers.get(setup, specimen, FOCUS_RANGE_UM, stage_um, keep_recent=keep,
-                                   group=self._optics_group(settings))
+        imager = self._imagers.get(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um,
+                                   keep_recent=keep, group=self._optics_group(settings))
         imager.set_changes(self.stress_cloud(settings.specimen_name, label))
         return imager
+
+    def view_memory_mb(self, frames: list[AcquisitionSettings]) -> float:
+        """Memory held by the engines of these frames (e.g. all channels on screen; one engine
+        per visible dye), shared optics counted once."""
+        keys = []
+        for settings in frames:
+            focus_range_um = self.focus_range_um(settings.specimen_name)
+            for label in self.visible_dyes(settings):
+                setup, stage_um = self._imager_key(settings, label)
+                key = (setup, self.dye_specimen(settings.specimen_name, label), focus_range_um, stage_um)
+                if key not in keys:
+                    keys.append(key)
+        return self._imagers.memory_mb_of(keys)
+
+    def memory_heavy(self, frames: list[AcquisitionSettings]) -> bool:
+        """True if the frames on screen alone exceed the memory budget (kept anyway: they are
+        shown). In the browser this can crash the tab on computers with little RAM."""
+        return self.view_memory_mb(frames) > self._imagers.memory_budget_mb
 
     def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
         """Which slow preparation the next frame needs, so the UI can explain the wait.
@@ -263,7 +297,8 @@ class VirtualMicroscope:
         'objective' (optics of this objective computed: first use only),
         'immersion' (optics recomputed for a different medium under the lens),
         'color' (optics computed for another dye's emission wavelength),
-        'stage' (specimen re-rendered at a new stage position), or None (fast).
+        'stage' (specimen re-rendered at a new stage position), 'depth' (a thick
+        specimen's planes near a new focus drawn in detail), or None (fast).
         """
         if settings.transmitted:
             return None if settings.specimen_name in self._specimens else "specimen"
@@ -272,17 +307,31 @@ class VirtualMicroscope:
         if settings.specimen_name not in self._specimens:
             return "specimen"
         edge_um = self._focus_edge_um(settings)[0]
+        focus_range_um = self.focus_range_um(settings.specimen_name)
         for label in self.visible_dyes(settings):
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
-            if not self._imagers.has_otfs_at(setup, specimen, FOCUS_RANGE_UM, edge_um):
+            if not self._imagers.has_otfs_at(setup, specimen, focus_range_um, edge_um):
                 others = [s for s in self._imagers.setups() if s.objective == setup.objective]
                 if any(s.lens_medium == setup.lens_medium for s in others):
                     return "color"
                 return "immersion" if others else "objective"
-            if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):
+            if not self._imagers.has(setup, specimen, focus_range_um, stage_um):
                 return "stage"
+            imager = self.imager(settings, label)
+            if isinstance(imager, SlabImager) and not imager.ready_at(edge_um):
+                return "depth"
         return None
+
+    def needs_preview(self, settings: AcquisitionSettings) -> bool:
+        """True if the exact frame needs slow work that the app should do in the background
+        (build_optics) while a quick preview is shown: the optics, or for a thick specimen
+        also a new stage position or depth (a second or more of drawing). Thin specimens
+        draw a new stage position at once."""
+        if not self.optics_ready(settings):
+            return True
+        thick = self.focus_range_um(settings.specimen_name) != FOCUS_RANGE_UM
+        return thick and not settings.transmitted and self.pending_preparation(settings) in ("stage", "depth")
 
     def set_view(self, frames: list[AcquisitionSettings]) -> None:
         """Declare all frames shown together (e.g. the channels of a multi-channel
@@ -309,7 +358,7 @@ class VirtualMicroscope:
         for label in self.visible_dyes(settings):
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
-            if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):
+            if not self._imagers.has(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um):
                 return False
             if not self.imager(settings, label).ready_at(edge_um):
                 return False
@@ -335,14 +384,15 @@ class VirtualMicroscope:
         for settings, label in jobs:
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
+            focus_range_um = self.focus_range_um(settings.specimen_name)
             edge_um = self._focus_edge_um(settings)[0]
-            while not self._imagers.has_otfs_at(setup, specimen, FOCUS_RANGE_UM, edge_um):  # 1. optics
+            while not self._imagers.has_otfs_at(setup, specimen, focus_range_um, edge_um):  # 1. optics
                 remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
                 if remaining_ms <= 0:
                     return False
-                window = otf_window(setup, specimen, FOCUS_RANGE_UM, edge_um)
+                window = otf_window(setup, specimen, focus_range_um, edge_um)
                 self._builder(settings, label).advance(remaining_ms, wanted=window, only_wanted=True)
-            if not self._imagers.has(setup, specimen, FOCUS_RANGE_UM, stage_um):  # 2. specimen
+            if not self._imagers.has(setup, specimen, focus_range_um, stage_um):  # 2. specimen
                 self.imager(settings, label)
                 if time.perf_counter() >= deadline_s:
                     return False
@@ -353,16 +403,24 @@ class VirtualMicroscope:
                     return False
         return True
 
-    def _preview_imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager:
-        """Cheap imager for previews: half resolution, Gaussian PSF model (imaging.gaussian_otfs)."""
+    def _preview_imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager | SlabImager:
+        """Cheap imager for previews: half resolution, Gaussian PSF model (imaging.gaussian_otfs);
+        for a thick specimen a slab imager with quick optics (slab_imaging.SlabOptics)."""
         setup = preview_setup(self._imager_key(settings, label)[0])
         specimen = self.dye_specimen(settings.specimen_name, label)
+        focus_range_um = self.focus_range_um(settings.specimen_name)
         stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0)
         key = (setup, specimen, stage_um)
         if key not in self._previews:
             donor = next((im for k, im in self._previews.items() if k[:2] == key[:2]), None)
-            otfs = donor.otfs if donor else gaussian_otfs(setup, otf_defocus_um(setup, specimen, FOCUS_RANGE_UM))
-            self._previews[key] = WidefieldImager(setup, specimen, FOCUS_RANGE_UM, stage_um, otfs)
+            plan = donor.plan if isinstance(donor, SlabImager) else quick_plan(setup, specimen_thickness_um(specimen))
+            if plan is not None:
+                optics = donor.otfs if donor else SlabOptics(
+                    setup, plan, haze_max_offset(setup, specimen, focus_range_um), quick=True)
+                self._previews[key] = SlabImager(setup, specimen, plan, focus_range_um, stage_um, optics)
+            else:
+                otfs = donor.otfs if donor else gaussian_otfs(setup, otf_defocus_um(setup, specimen, focus_range_um))
+                self._previews[key] = WidefieldImager(setup, specimen, focus_range_um, stage_um, otfs)
             while len(self._previews) > PREVIEW_CACHE_SIZE:
                 self._previews.popitem(last=False)
         self._previews.move_to_end(key)
@@ -384,12 +442,13 @@ class VirtualMicroscope:
     def _focus_edge_um(self, settings: AcquisitionSettings) -> tuple[float, float]:
         """(nearest focal plane simulated in detail, extra defocus beyond it)."""
         objective = OBJECTIVES[settings.objective_name]
-        return split_defocus_um(focal_plane_um(objective, self.focus_position_um(settings)))
+        return split_defocus_um(focal_plane_um(objective, self.focus_position_um(settings)),
+                                self.focus_range_um(settings.specimen_name))
 
     def mean_photon_image(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
         """Expected photons per camera pixel: sum over dyes of image x photons per molecule.
 
-        Inside FOCUS_RANGE_UM the dye images come from the detailed imagers;
+        Inside the specimen's focus range (`focus_range_um`) the dye images come from the detailed imagers;
         beyond, the sum gets the extra geometric defocus blur (focus.py).
         With `preview`, a quick approximation (half resolution, Gaussian PSF)
         is used instead, each preview pixel shared out over 2 x 2 camera pixels.
@@ -491,7 +550,7 @@ class VirtualMicroscope:
         """Expected photons per camera pixel in transmitted light (brightfield, phase contrast, DIC):
         clear background x relative image.
 
-        Beyond FOCUS_RANGE_UM the image at the range edge gets the extra
+        Beyond the specimen's focus range the image at the range edge gets the extra
         geometric defocus blur, as in fluorescence.
         """
         objective = OBJECTIVES[settings.objective_name]
@@ -538,11 +597,11 @@ class VirtualMicroscope:
                 if remaining_ms <= 0 or not self._builder(settings, label).advance(remaining_ms, wanted=window):
                     return False
             imager = self.imager(settings, label)
-            while not imager.fully_prefetched:
+            while True:  # prefetch returns 0 when nothing is left near this focus
                 if time.perf_counter() >= deadline_s:
                     return False
                 if imager.prefetch(near_um, max_planes=1) == 0:
-                    return False
+                    break
         return True
 
     def prepare_textures(self, specimen_name: str, time_budget_ms: float = 100.0) -> bool:

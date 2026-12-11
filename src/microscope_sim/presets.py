@@ -455,6 +455,10 @@ IMAGE_SIZE_PX: int = 512
 # surface to 3.5 um above the tallest cells). Further out, the image is the
 # edge image with extra geometric defocus blur (focus.blur_far_defocus).
 FOCUS_RANGE_UM: tuple[float, float] = (-3.0, 8.0)
+# Specimens taller than this (tissue, gel blocks) are simulated in detail through their
+# whole depth: focal planes from FOCUS_RANGE_UM[0] to this margin above their top.
+THICK_SPECIMEN_UM: float = 20.0
+FOCUS_MARGIN_ABOVE_UM: float = 3.5
 
 # Focus drive: like on a real stand, the coarse and fine knobs turn the same
 # drive, so the fine knob works over the whole travel. Focus position 0 = the

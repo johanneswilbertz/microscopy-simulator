@@ -21,12 +21,12 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm (some cells dark), a few mitoses. "
-        "Live cells: Hoechst (DAPI needs fixation), EGFP, mCherry mitochondria. Cytoskeleton: DAPI, actin (phalloidin-Alexa 488) "
-        "and microtubules (anti-tubulin-Alexa 647, Cy5 cube). Beads carry all dyes; microspheres are unstained.",
-        image="Beads and filaments are far thinner than the resolution: a 25 nm microtubule looks as wide "
-        "as the PSF, ~0.2 µm at NA 1.4 but ~1 µm at NA 0.3. Thick cells add haze; a mountant hides silica spheres.",
-        trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels (Nyquist). "
+        physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm, a few mitoses. Live cells: Hoechst, EGFP, "
+        "mCherry mitochondria. Cytoskeleton: DAPI, phalloidin-Alexa 488 actin, anti-tubulin-Alexa 647 (Cy5 cube). "
+        "Bead slide: beads carry all dyes. Bead block: one-color beads through 100 µm of gel. Microspheres: unstained.",
+        image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
+        "from every depth (depth aberrations are not simulated); a mountant hides silica spheres.",
+        trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels. "
         "Live cells are harmed by light: use as little as the image allows.",
     ),
     "objective": HelpEntry(
@@ -447,6 +447,11 @@ WAIT_MESSAGES: dict[str, tuple[str, str]] = {
         "Moving the stage...",
         "Bringing a new region of the slide into view.",
     ),
+    "depth": (
+        "Focusing into the thick sample...",
+        "Drawing the planes near the new focus in full detail. A widefield camera also collects "
+        "the light of every plane above and below as haze; that part is already included.",
+    ),
 }
 
 
@@ -469,6 +474,12 @@ IMMERSION_WARNINGS: dict[str, str] = {
     "of spherical aberration blur the image, and oil on a dry lens must be cleaned off. "
     "Remove the drop (choose 'None') when using dry objectives.",
 }
+
+
+MEMORY_HEAVY_NOTE = (
+    "**Large setup:** this view needs a lot of memory. On a computer with little RAM, the browser tab "
+    "may crash. Show fewer colors at once to use less."
+)
 
 
 SHUTTER_CLOSED_NOTE = (
