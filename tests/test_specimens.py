@@ -412,3 +412,23 @@ def test_sphere_set_moves_and_is_culled_by_depth():
     assert np.all(np.abs(moved.centers_um[:, :2]) - moved.radii_um[:, None] <= 4.0)
     deep = spheres.within_z(7.0, 9.0)
     assert np.all(deep.centers_um[:, 2] + deep.radii_um >= 7.0) and len(deep.radii_um) < len(spheres.radii_um)
+
+
+def test_tube_layer_draws_exact_capsules():
+    """A straight tube is a capsule (a cylinder with rounded ends): drawn, it holds density x its
+    volume, spans 2r in depth through its axis and is 2r wide; bends are not counted twice."""
+    from microscope_sim.specimens import TubeLayer
+
+    r_um, length_um, rho = 3.0, 40.0, 100.0
+    straight = TubeLayer((np.array([[-20.0, 0.0], [20.0, 0.0]]),), np.array([10.0]), np.array([r_um]), rho, "EGFP")
+    capsule_um3 = np.pi * r_um**2 * length_um + 4.0 / 3.0 * np.pi * r_um**3
+    planes_um = np.arange(5.0, 15.01, 0.25)
+    volume = rasterize(Specimen("tube", layers=(straight,)), 250.0, 256, planes_um)
+    assert volume.sum() == pytest.approx(rho * capsule_um3, rel=0.01)
+    assert straight.total_fluorophores == pytest.approx(rho * np.pi * r_um**2 * length_um)
+    depth_um = np.count_nonzero(volume[:, 128, 128]) * 0.25
+    width_um = np.count_nonzero(volume.sum(axis=0)[:, 128]) * 0.25
+    assert depth_um == pytest.approx(2 * r_um, abs=0.5) and width_um == pytest.approx(2 * r_um, abs=0.5)
+    bent = TubeLayer((np.array([[-20.0, 0.0], [0.0, 0.0], [0.0, 20.0]]),), np.array([10.0]), np.array([r_um]), rho, "EGFP")
+    bent_volume = rasterize(Specimen("bent", layers=(bent,)), 250.0, 256, planes_um)
+    assert bent_volume.max() <= volume.max() * 1.0001  # the joint is one tube, not two overlapping ones

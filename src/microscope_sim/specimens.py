@@ -224,6 +224,8 @@ class TissueLayer(Protocol):
     X and Y) and returns the rows and columns it covers plus, for each covered
     pixel, a few stained intervals along Z: [(z_low, z_high, density per um^3)],
     each a 2D array over the covered box (empty intervals have z_high <= z_low).
+    Tissues made of many separate parts (TubeLayer) give `column_boxes` instead:
+    the same per part, each over its own small box (rows, columns, [one interval]).
     """
 
     label: str
@@ -234,6 +236,70 @@ class TissueLayer(Protocol):
     def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "TissueLayer": ...
 
     def columns(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[slice, slice, list]: ...
+
+
+@dataclass(frozen=True, eq=False)
+class TubeLayer:
+    """Uniformly stained tubes lying flat, each at one depth (blood vessels): a sparse TissueLayer.
+
+    Tube i follows the polyline paths_um[i] (x, y vertices) at depth z_um[i]
+    with radius radii_um[i]. Through a pixel at distance rho from the polyline
+    the tube spans z +/- sqrt(r^2 - rho^2): exact for a horizontal cylinder,
+    with rounded ends and bends (rho is the distance to the nearest point of
+    the polyline, so joints are never counted twice).
+    """
+
+    paths_um: tuple[np.ndarray, ...]
+    z_um: np.ndarray
+    radii_um: np.ndarray
+    density_per_um3: float
+    label: str
+    offset_um: tuple[float, float] = (0.0, 0.0)
+
+    @property
+    def total_fluorophores(self) -> float:
+        """Density x pi r^2 x length, summed over the tubes (without the rounded ends)."""
+        lengths_um = np.array([np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p in self.paths_um])
+        return float(np.sum(self.density_per_um3 * np.pi * self.radii_um**2 * lengths_um))
+
+    @property
+    def z_extent_um(self) -> tuple[float, float]:
+        return float(np.min(self.z_um - self.radii_um)), float(np.max(self.z_um + self.radii_um))
+
+    def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "TubeLayer":
+        return replace(self, offset_um=(self.offset_um[0] + dx_um, self.offset_um[1] + dy_um))
+
+    def column_boxes(self, x_um: np.ndarray, y_um: np.ndarray):
+        """Per tube on the grid: its box (rows, columns) and [(z_low, z_high, density)] over it."""
+        x_um, y_um = x_um - self.offset_um[0], y_um - self.offset_um[1]
+        for path_um, z_um, r_um in zip(self.paths_um, self.z_um, self.radii_um):
+            found = _tube_columns(path_um, float(r_um), x_um, y_um)
+            if found is not None:
+                rows, cols, half_um = found
+                yield rows, cols, [(z_um - half_um, z_um + half_um, np.where(half_um > 0, self.density_per_um3, 0.0))]
+
+
+def _tube_columns(path_um: np.ndarray, r_um: float, x_um: np.ndarray, y_um: np.ndarray):
+    """The polyline's bounding box on the grid (rows, columns) and the tube's half-length over
+    it (0 farther than r from the polyline), or None. Each segment updates its own part."""
+    (c0, c1), (r0, r1) = (np.searchsorted(v, (path_um[:, i].min() - r_um, path_um[:, i].max() + r_um))
+                          for i, v in enumerate((x_um, y_um)))
+    if c1 <= c0 or r1 <= r0:
+        return None
+    xs, ys = x_um[c0:c1], y_um[r0:r1]
+    dist_um = np.full((r1 - r0, c1 - c0), np.inf)
+    for a, b in zip(path_um[:-1], path_um[1:]):
+        sc0, sc1 = np.searchsorted(xs, (min(a[0], b[0]) - r_um, max(a[0], b[0]) + r_um))
+        sr0, sr1 = np.searchsorted(ys, (min(a[1], b[1]) - r_um, max(a[1], b[1]) + r_um))
+        if sc1 <= sc0 or sr1 <= sr0:
+            continue
+        px, py = xs[None, sc0:sc1] - a[0], ys[sr0:sr1, None] - a[1]
+        ab = b - a
+        t = np.clip((px * ab[0] + py * ab[1]) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+        box = dist_um[sr0:sr1, sc0:sc1]
+        np.minimum(box, np.hypot(px - t * ab[0], py - t * ab[1]), out=box)
+    return slice(r0, r1), slice(c0, c1), np.sqrt(np.clip(r_um**2 - dist_um**2, 0.0, None))
+
 
 
 @dataclass(frozen=True)
@@ -644,8 +710,11 @@ def _deposit_columns(target, z_low_um, z_high_um, amount_per_um, grid: _Grid) ->
         if rows.size == 0 or cols.size == 0:
             break  # no column reaches this slab, so none reaches higher ones either
         box = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))  # tall part only
-        overlap_um = np.minimum(z_high_um[box], slab_low_um + grid.dz_um) - np.maximum(z_low_um[box], slab_low_um)
-        target[j][box] += amount_per_um[box] * np.clip(overlap_um, 0.0, None)
+        overlap_um = np.minimum(z_high_um[box], slab_low_um + grid.dz_um)
+        overlap_um -= np.maximum(z_low_um[box], slab_low_um)
+        np.clip(overlap_um, 0.0, None, out=overlap_um)
+        overlap_um *= amount_per_um[box]
+        target[j][box] += overlap_um
 
 
 SPHERE_BATCH_PAIRS = 400_000  # (sphere, pixel) pairs drawn at once (limits temporary memory)
@@ -708,19 +777,28 @@ def _deposit_column_list(volume, pixel, z_low_um, z_high_um, amount_per_um, grid
     j_low, j_high = j_low[keep], j_high[keep]
     flat = volume.reshape(-1)
     for k in range(int((j_high - j_low).max()) + 1 if j_low.size else 0):
-        on = np.flatnonzero(j_low + k <= j_high)
-        j = j_low[on] + k
+        # Every column at once (no subsetting: most columns of a thick tissue reach every plane of
+        # a chunk); columns that end before plane j_low + k get weight 0.
+        j = np.minimum(j_low + k, j_high)
         slab_low_um = grid.z0_um + (j - 0.5) * grid.dz_um
-        overlap_um = np.minimum(z_high_um[on], slab_low_um + grid.dz_um) - np.maximum(z_low_um[on], slab_low_um)
-        np.add.at(flat, j * grid.size_px**2 + pixel[on], amount_per_um[on] * np.clip(overlap_um, 0.0, None))
+        overlap_um = np.minimum(z_high_um, slab_low_um + grid.dz_um)
+        overlap_um -= np.maximum(z_low_um, slab_low_um)
+        np.clip(overlap_um, 0.0, None, out=overlap_um)
+        overlap_um *= amount_per_um
+        overlap_um[j_low + k > j_high] = 0.0
+        np.add.at(flat, j * grid.size_px**2 + pixel, overlap_um)
 
 
 def _deposit_layer(volume: np.ndarray, layer: TissueLayer, grid: _Grid) -> None:
     """A continuous tissue: its stained Z intervals through each pixel center (see TissueLayer)."""
     coords_um = (np.arange(grid.size_px) - grid.size_px // 2) * grid.pixel_um
-    rows, cols, intervals = layer.columns(coords_um, coords_um)
-    for z_low_um, z_high_um, density_per_um3 in intervals:
-        _deposit_columns(volume[:, rows, cols], z_low_um, z_high_um, density_per_um3 * grid.pixel_um**2, grid)
+    if hasattr(layer, "column_boxes"):  # made of separate parts, each over its own box
+        parts = layer.column_boxes(coords_um, coords_um)
+    else:
+        parts = [layer.columns(coords_um, coords_um)]
+    for rows, cols, intervals in parts:
+        for z_low_um, z_high_um, density_per_um3 in intervals:
+            _deposit_columns(volume[:, rows, cols], z_low_um, z_high_um, density_per_um3 * grid.pixel_um**2, grid)
 
 
 def _deposit_blob(volume: np.ndarray, blob: Blob, grid: _Grid) -> None:

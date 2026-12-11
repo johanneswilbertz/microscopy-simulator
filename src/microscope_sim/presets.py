@@ -346,8 +346,21 @@ GUT_AUTOFLUORESCENCE = Fluorophore(
     photostability_half_life_s=30.0,  # estimate
 )
 
+# Autofluorescence of the zebrafish embryo, above all of its yolk (lipoprotein
+# platelets; Shi et al. 2009 and ZFIN images show yolk in the GFP and RFP channels).
+# Modelled as one broad "dye": excitation ~1 at 405 nm, ~0.45 at 488 nm, ~0.07 at
+# 561 nm; emission peak 525 nm, wide on both sides (~0.25 at 450 nm, ~0.6 at
+# 610 nm). So the yolk is bright in the GFP channel, clear in the DAPI channel
+# and dimmer, but present, in the mCherry channel. Effective values, not measured.
+YOLK_AUTOFLUORESCENCE = Fluorophore(
+    "Yolk autofluorescence", 400.0, 525.0, extinction_coefficient_per_m_cm=20_000.0, quantum_yield=0.2,
+    excitation_sigma_blue_nm=40.0, excitation_sigma_red_nm=70.0,
+    emission_sigma_blue_nm=45.0, emission_sigma_red_nm=85.0,
+    photostability_half_life_s=60.0,  # estimate
+)
+
 FLUOROPHORES: dict[str, Fluorophore] = {
-    f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647, GUT_AUTOFLUORESCENCE)
+    f.name: f for f in (DAPI, HOECHST, EGFP, MCHERRY, ALEXA488, ALEXA647, GUT_AUTOFLUORESCENCE, YOLK_AUTOFLUORESCENCE)
 }
 
 
@@ -490,6 +503,8 @@ FINE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (0.05, 0.25)
 STAGE_LIMIT_UM: float = 200.0
 # Larger specimens get a longer stage travel (a real stage moves many mm): a 1 mm worm.
 WORM_STAGE_LIMIT_UM: float = 450.0
+# A 3 mm zebrafish embryo (48 hpf): head and tail tip are ~1.4-1.7 mm from the slide center.
+ZEBRAFISH_STAGE_LIMIT_UM: float = 1650.0
 
 # Widefield laser illumination: a round Gaussian beam centered on the optical
 # axis, 1/e^2 radius = this x the camera field width. Overfilling the camera

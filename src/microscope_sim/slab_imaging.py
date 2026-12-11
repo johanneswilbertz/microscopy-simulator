@@ -88,6 +88,7 @@ GEOMETRIC_WAVES = 16.0  # from this many waves of defocus on, the haze OTF is ge
 HAZE_NODE_SPACING = 0.03  # relative spacing of the defocus nodes of the haze OTF table
 HAZE_FREQUENCY_NODES = 256
 CHUNK_PLANES = 8  # near planes drawn and transformed at once
+COARSE_BLOCK_PLANES = 32  # coarse haze planes drawn and transformed at once (limits temporary memory)
 EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imaging.py)
 # Thick specimens keep the exact imager only while it is this cheap; above, the cheaper of the
 # two (several dyes, e.g. a dye and autofluorescence, may each need an imager in one view).
@@ -140,6 +141,13 @@ def band_rows(setup: ImagingSetup) -> int:
     return min(bins + 1, size // 2 + 1)
 
 
+def haze_band(setup: ImagingSetup, plan: "SlabPlan") -> int:
+    """Non-negative frequency rows (and rfft columns) kept of the coarse haze spectra and OTFs:
+    the band up to the optical cutoff (band_rows), within the coarse grid without its Nyquist
+    frequency (the true OTF is 0 beyond the cutoff, so nothing visible is lost)."""
+    return min(band_rows(setup), setup.internal_padded_size_px // plan.coarse_factor // 2)
+
+
 def band_row_index(size: int, top: int) -> np.ndarray:
     """Spectrum rows (rfft2 order) of the band: `top` non-negative frequencies, then the negative ones."""
     bottom = top - 1 if top < size // 2 + 1 else size // 2 - 1
@@ -157,8 +165,8 @@ def _memory_mb(setup: ImagingSetup, n_planes: int, plan: SlabPlan | None) -> flo
     size = setup.internal_padded_size_px
     if plan is None:
         return n_planes * size * (size // 2 + 1) * (8 + 2 * 4) / 1e6
-    coarse = size // plan.coarse_factor
-    haze_b = n_planes * coarse * (coarse // 2 + 1) * 4 + 2 * n_planes * (coarse // 2 + 1) ** 2 * 4
+    top = haze_band(setup, plan)
+    haze_b = n_planes * (2 * top - 1) * top * 4 + 2 * n_planes * top**2 * 4
     near_mb = _near_memory_mb(setup, plan.reach_um, n_planes)
     return near_mb + (haze_b + IMAGE_CACHE_SIZE * setup.image_size_px**2 * 4) / 1e6
 
@@ -311,7 +319,7 @@ def _haze_grid(setup: ImagingSetup, plan: SlabPlan) -> tuple[np.ndarray, np.ndar
     """(radial frequency of each coarse-grid OTF value, fine pixel integration there), for the
     rows of non-negative frequency only (OTF(-f) = OTF(f), see `_add_times_half_otf`)."""
     size, pixel_um = setup.internal_padded_size_px, setup.internal_pixel_size_nm / 1000.0
-    non_negative = sfft.rfftfreq(size, pixel_um)[:size // plan.coarse_factor // 2 + 1]
+    non_negative = sfft.rfftfreq(size, pixel_um)[:haze_band(setup, plan)]
     fy, fx = np.meshgrid(non_negative, non_negative, indexing="ij")
     return np.hypot(fx, fy), (np.sinc(fx * pixel_um) * np.sinc(fy * pixel_um)).astype(np.float32)
 
@@ -434,11 +442,6 @@ def _add_times_half_otf(total: np.ndarray, spectrum: np.ndarray, half_otf: np.nd
     total += scratch
 
 
-def _coarse_rows(size: int, coarse: int) -> np.ndarray:
-    """Rows of the fine rfft2 spectrum holding the coarse grid's frequencies (rfft2 row order)."""
-    return np.r_[0:coarse // 2, size - coarse // 2:size]
-
-
 class SlabImager:
     """Widefield images of a thick specimen (same use as imaging.WidefieldImager)."""
 
@@ -521,19 +524,27 @@ class SlabImager:
         A coarse pixel centered on every q-th fine pixel would cover a window shifted by
         (q - 1) / 2 fine pixels; so the specimen is drawn shifted by that much (the
         coarse pixels then cover exactly the fine grid's area) and shifted back in
-        Fourier space (shift theorem, exact).
+        Fourier space (shift theorem, exact). Drawn COARSE_BLOCK_PLANES planes at a time and
+        transformed in single precision, which keeps the temporary arrays small (a deep
+        specimen has ~60 planes at 10x).
         """
         s, q = self.setup, self.plan.coarse_factor
-        size, coarse, pixel_um = s.internal_padded_size_px, s.internal_padded_size_px // q, s.internal_pixel_size_nm / 1000.0
+        coarse, pixel_um, dz_um = s.internal_padded_size_px // q, s.internal_pixel_size_nm / 1000.0, s.z_step_um
         shift_um = (q - 1) / 2 * pixel_um
-        volume = rasterize(self._specimen.translated(-shift_um, -shift_um), s.internal_pixel_size_nm * q, coarse,
-                           self.z_planes_um)
+        shifted = self._specimen.translated(-shift_um, -shift_um)
         fy, fx = sfft.fftfreq(coarse, q * pixel_um), sfft.rfftfreq(coarse, q * pixel_um)
-        spectra = sfft.rfft2(volume) * np.outer(np.exp(-2j * np.pi * fy * shift_um), np.exp(-2j * np.pi * fx * shift_um))
-        spectra = spectra.astype(np.complex64)  # rows already in the order of _coarse_rows
-        spectra[:, coarse // 2, :] = 0.0  # coarse Nyquist row and column: ambiguous, and dark at this blur
-        spectra[:, :, coarse // 2] = 0.0
-        return _pack(spectra)
+        phase = np.outer(np.exp(-2j * np.pi * fy * shift_um), np.exp(-2j * np.pi * fx * shift_um))
+        top = haze_band(s, self.plan)  # keep the band only (Nyquist row and column dropped: ambiguous)
+        rows = band_row_index(coarse, top)
+        packed, scales = [], []
+        for start in range(0, len(self.z_planes_um), COARSE_BLOCK_PLANES):
+            planes_um = self.z_planes_um[start:start + COARSE_BLOCK_PLANES]
+            part = shifted.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um)
+            spectra = sfft.rfft2(rasterize(part, s.internal_pixel_size_nm * q, coarse, planes_um))
+            pairs, factors = _pack(spectra[:, rows, :top] * phase[rows, :top].astype(np.complex64))
+            packed.append(pairs)
+            scales.append(factors)
+        return np.concatenate(packed), np.concatenate(scales)
 
     def _chunk(self, index: int) -> tuple[np.ndarray, np.ndarray]:
         """Fine spectra (packed, band only) of planes index*CHUNK_PLANES ... (+CHUNK_PLANES), drawn on first use."""
@@ -588,15 +599,14 @@ class SlabImager:
         weights = 1.0 - near_weight(offsets * self.setup.z_step_um, self.plan)
         use = np.flatnonzero(weights > 0)
         packed, scales = self._haze_spectra
-        coarse = packed.shape[1]
-        top = coarse // 2  # coarse rows in _coarse_rows order: 0..c/2-1, then -c/2..-1
-        total = np.zeros((coarse, coarse // 2 + 1), dtype=np.complex64)
+        top = (packed.shape[1] + 1) // 2  # band rows: 0..top-1, then -(top-1)..-1 (see haze_band)
+        total = np.zeros((2 * top - 1, top), dtype=np.complex64)
         for start in range(0, use.size, 64):
             block = use[start:start + 64]
             spectra = _unpack(packed[block], scales[block] * weights[block])
             otfs = self._haze_otfs[np.abs(offsets[block]) - self._haze_first]
             total[:top] += np.einsum("jab,jab->ab", spectra[:, :top], otfs[:, :top])
-            total[top:] += np.einsum("jab,jab->ab", spectra[:, top:], otfs[:, top:0:-1])
+            total[top:] += np.einsum("jab,jab->ab", spectra[:, top:], otfs[:, top - 1:0:-1])
         return total
 
     def _image_at_lattice(self, k: int) -> np.ndarray:
@@ -608,7 +618,8 @@ class SlabImager:
         size, coarse = s.internal_padded_size_px, s.internal_padded_size_px // self.plan.coarse_factor
         spectrum = np.zeros((size, size // 2 + 1), dtype=np.complex64)
         spectrum[self._band_rows, :self._top] = self._near_part(k)
-        spectrum[_coarse_rows(size, coarse), :coarse // 2 + 1] += self._haze_part(k)
+        top = haze_band(s, self.plan)
+        spectrum[band_row_index(size, top), :top] += self._haze_part(k)
         if s.subpixels_per_axis > 1:
             spectrum *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
         padded = sfft.irfft2(spectrum, s=(size, size))
