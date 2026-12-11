@@ -279,3 +279,10 @@ The figures go to `validation/figures/` (not tracked by git); give another folde
 - Open a pull request for every change.
 - Add pytest tests for every new optical or detector feature.
 - See [CLAUDE.md](CLAUDE.md) for the full project rules.
+
+## Licence
+
+Copyright (c) 2026 Johannes H. Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg).
+
+- **Code:** BSD 3-Clause licence, see [LICENSE](LICENSE).
+- **Educational text, documentation and figures** (the help texts in `didactic_help.py`, this README, `docs/`, figures): CC BY 4.0, see [LICENSE-docs.md](LICENSE-docs.md). Teachers may reuse and adapt them with credit.
