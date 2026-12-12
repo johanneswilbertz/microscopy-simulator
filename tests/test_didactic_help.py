@@ -101,9 +101,13 @@ def test_panel_notes_fill_in_with_the_real_camera():
     from microscope_sim.didactic_help import CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, HIDDEN_SETTING_NOTE
     from microscope_sim.presets import SCMOS_CAMERA as cam
 
-    facts = CAMERA_FACTS.format(name="sCMOS", pixel_um=cam.pixel_size_um, bits=cam.bit_depth, max_adu=cam.max_adu,
-                                qe_percent=100 * cam.quantum_efficiency, read_noise_e=cam.read_noise_e)
-    assert "65,535" in facts and "80 %" in facts
+    from microscope_sim.presets import ORCA_FLASH4_LT_CAMERA as orca
+
+    for kind, camera in (("one_qe", cam), ("qe_curve", orca)):
+        facts = CAMERA_FACTS[kind].format(
+            name=camera.name, pixel_um=camera.pixel_size_um, bits=camera.bit_depth, max_adu=camera.max_adu,
+            qe_percent=100 * camera.quantum_efficiency, read_noise_e=camera.read_noise_e, gain=camera.gain_e_per_adu)
+        assert "65,535" in facts and f"{100 * camera.quantum_efficiency:.0f} %" in facts
     assert "2 x 2" in HIDDEN_SETTING_NOTE.format(label=HELP["binning"].label, value="2 x 2")
     assert "Show all" in CAMERA_SHOW_ALL_NOTE
 

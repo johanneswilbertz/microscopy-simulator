@@ -903,7 +903,7 @@ def _(
     pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um, set_manual_levels, settings,
     shown_frames, stage_view,
 ):
-    camera = microscope.camera
+    camera = microscope.camera_for(settings)  # each microscope has its own camera
     _hilo = display_controls["hilo_lut"].value
 
     # Manual (the default) starts each frame ("Camera" or a channel) from its own
@@ -922,7 +922,7 @@ def _(
     # Display limits of every frame (each channel is stretched on its own).
     display_limits = {name: _limits(name, adu) for name, adu in frames_adu.items()}
     shown_frames["adu"] = frames_adu
-    _rgb, _strip = compose_image(frames_adu, display_limits, multi_channel, _hilo)
+    _rgb, _strip = compose_image(frames_adu, display_limits, multi_channel, _hilo, camera)
     channel_strip = mo.Html(_strip)
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
@@ -944,9 +944,9 @@ def _(
 
 
 @app.cell
-def _(display_limits, frames_adu, histogram_html, mo, multi_channel):
+def _(display_limits, frames_adu, histogram_html, microscope, mo, multi_channel, settings):
     # Overlaid pixel-intensity histograms of all channels, with the key exposure numbers.
-    histogram_view = mo.Html(histogram_html(frames_adu, display_limits, multi_channel))
+    histogram_view = mo.Html(histogram_html(frames_adu, display_limits, multi_channel, microscope.camera_for(settings)))
     return (histogram_view,)
 
 
@@ -966,9 +966,9 @@ def _(
         image.save(buffer, format="PNG", compress_level=1)
         return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
-    def compose_image(frames_adu, limits, multi_channel, hilo):
-        """(RGB picture, HTML strip of channel thumbnails): one grey frame, or a false-color overlay."""
-        camera = microscope.camera
+    def compose_image(frames_adu, limits, multi_channel, hilo, camera):
+        """(RGB picture, HTML strip of channel thumbnails): one grey frame, or a false-color overlay
+        (`camera`: the one that recorded the frames, for its saturation level)."""
         if not multi_channel:
             return to_display_rgb(frames_adu["Camera"], *limits["Camera"], camera, hilo=hilo), ""
         if not frames_adu:  # no channel switched on: a dark field
@@ -988,11 +988,12 @@ def _(
             )
         return rgb, '<div style="display:flex;gap:8px;margin:8px 0 4px 0">' + "".join(tiles) + "</div>"
 
-    def histogram_html(frames_adu, limits, multi_channel):
-        """Overlaid histograms of all frames with brightest value and saturated fraction."""
+    def histogram_html(frames_adu, limits, multi_channel, camera):
+        """Overlaid histograms of all frames with brightest value and saturated fraction (`camera`: the one
+        that recorded them)."""
         if not frames_adu:
             return ""
-        camera, channels, summary = microscope.camera, [], []
+        channels, summary = [], []
         brightest = max(int(adu.max()) for adu in frames_adu.values())
         upper = axis_upper_adu(max([brightest] + [white for _, white in limits.values()]), camera.max_adu)
         for name, adu in frames_adu.items():
@@ -1017,7 +1018,7 @@ def _(
     frames_adu, illumination_time_s, is_saturated, light_schedule, microscope, mo, multi_channel, np,
     pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
 ):
-    _camera = microscope.camera
+    _camera = microscope.camera_for(settings)
     _objective = presets.OBJECTIVES[settings.objective_name]
     _pixel_nm = pixel_size_at_sample_nm(_camera.pixel_size_um, _objective.magnification)
     _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, _camera.pixel_size_um, _objective.magnification)
@@ -1205,8 +1206,8 @@ def _(
 
     _transmitted = controls["illumination"].value == "Transmitted light"
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
-    _led_model = presets.MICROSCOPES[controls["microscope"].value]
-    _led = _led_model.led_source is not None
+    _chosen_model = presets.MICROSCOPES[controls["microscope"].value]
+    _led = _chosen_model.led_source is not None
     _frame_names = ([n for n, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]]
                     + ([presets.TRANSMITTED_CHANNEL] if controls["transmitted_channel"].value["on"] else [])
                     if _multi else ["Camera"])
@@ -1223,7 +1224,7 @@ def _(
     # Laser and LED controls are both always rendered; only the chosen microscope's are shown.
     _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
     _leds_on = {f"{float(nm):.0f} nm" for nm in controls["leds"].value}
-    _fixed_cube = mo.md(FIXED_CUBE_NOTE.format(cube=_led_model.filter_cube_names[0]))
+    _fixed_cube = mo.md(FIXED_CUBE_NOTE.format(cube=_chosen_model.filter_cube_names[0]))
     _single_fluorescence = mo.vstack([
         _shown(_item("filter_cube"), not _led), _shown(_fixed_cube, _led),
         _shown(_item("laser_lines"), not _led), _shown(_item("leds"), _led)] + [
@@ -1257,10 +1258,10 @@ def _(
             GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
         "Light": _light_tab,
         "Camera": mo.vstack([
-            mo.md(CAMERA_FACTS.format(
-                name="sCMOS", pixel_um=microscope.camera.pixel_size_um, bits=microscope.camera.bit_depth,
-                max_adu=microscope.camera.max_adu, qe_percent=100 * microscope.camera.quantum_efficiency,
-                read_noise_e=microscope.camera.read_noise_e)),
+            mo.md(CAMERA_FACTS["qe_curve" if _chosen_model.camera.qe_curve else "one_qe"].format(
+                name=_chosen_model.camera.name, pixel_um=_chosen_model.camera.pixel_size_um, bits=_chosen_model.camera.bit_depth,
+                max_adu=_chosen_model.camera.max_adu, qe_percent=100 * _chosen_model.camera.quantum_efficiency,
+                read_noise_e=_chosen_model.camera.read_noise_e, gain=_chosen_model.camera.gain_e_per_adu)),
             _advanced("binning", 1, f'{controls["binning"].value} x {controls["binning"].value}'),
             _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
         ], gap=1.1),
@@ -1439,9 +1440,10 @@ def _(
         _limits = {n: tuple(float(v) for v in results_levels.value[n]) if _manual else auto_contrast_limits(a)
                    for n, a in _frames.items()}
         _hilo, _multi = results_display["hilo_lut"].value, selected_result["multi_channel"]
-        _strip = compose_image(_frames, _limits, _multi, _hilo)[1]  # thumbnails of every channel
+        _camera = microscope.camera_for(_first)  # the camera that recorded the stack
+        _strip = compose_image(_frames, _limits, _multi, _hilo, _camera)[1]  # thumbnails of every channel
         _visible = {n: f for n, f in _frames.items() if results_channels.value.get(n, True)}
-        _rgb = compose_image(_visible, _limits, _multi, _hilo)[0]  # merged picture: chosen channels only
+        _rgb = compose_image(_visible, _limits, _multi, _hilo, _camera)[0]  # merged picture: chosen channels only
         _objective = presets.OBJECTIVES[_first.objective_name]
         _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, microscope.camera.pixel_size_um, _objective.magnification)
         _bar_um = scale_bar_length_um(_fov_um)
@@ -1468,13 +1470,13 @@ def _(
             )
             _side = {n: xz_section(f, _row) for n, f in _stack.frames_adu.items()
                      if results_channels.value.get(n, True)}
-            _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um)
+            _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um, _camera)
         _note = mo.md(RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"])).text
         if _mip and any(s.transmitted for s in selected_result["acquisitions"].values()):
             _note = mo.md(TRANSMITTED_PROJECTION_NOTE).text + _note
         _meta = results_metadata(selected_result)
         live_results.widget.html = (
-            _picture + _caption_html + _strip + histogram_html(_frames, _limits, selected_result["multi_channel"])
+            _picture + _caption_html + _strip + histogram_html(_frames, _limits, selected_result["multi_channel"], _camera)
             + f'<div style="font-size:12px;color:#374151">{_note}</div>' + _meta
         )
     return
@@ -1482,7 +1484,7 @@ def _(
 
 @app.cell
 def _(compose_image, np, png_src, scale_bar_label, xz_aspect_ratio):
-    def side_view_html(sections_adu, limits, hilo, multi_channel, stack, plane_index, row_px, fov_um, bar_um):
+    def side_view_html(sections_adu, limits, hilo, multi_channel, stack, plane_index, row_px, fov_um, bar_um, camera):
         """XZ side view: Z upwards, true um proportions (stretched only if too flat or too tall to see).
 
         Every plane is drawn as one band as thick as the Z step (no interpolation),
@@ -1492,7 +1494,7 @@ def _(compose_image, np, png_src, scale_bar_label, xz_aspect_ratio):
         true_px = 512 * xz_aspect_ratio(n_planes, stack.z_step_um, width_px, stack.pixel_size_um)
         height_px = int(round(min(max(true_px, 32.0), 512.0)))
         if sections_adu:
-            rgb = compose_image({n: a[::-1] for n, a in sections_adu.items()}, limits, multi_channel, hilo)[0]
+            rgb = compose_image({n: a[::-1] for n, a in sections_adu.items()}, limits, multi_channel, hilo, camera)[0]
         else:  # no channel shown
             rgb = np.zeros((n_planes, width_px, 3), dtype=np.uint8)
         marker_px = height_px * (1 - (plane_index + 0.5) / n_planes)

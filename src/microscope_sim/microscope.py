@@ -173,12 +173,15 @@ class VirtualMicroscope:
 
     def __init__(
         self,
-        camera: Camera = SCMOS_CAMERA,
+        camera: Camera | None = None,
         seed: int = 0,
         memory_budget_mb: float = 800.0,
         fluorophores: dict[str, Fluorophore] = FLUOROPHORES,
     ) -> None:
-        self.camera = camera
+        # Each microscope has its own camera (`camera_for`); `camera` replaces them all (tests).
+        # All have 6.5 um pixels: self.camera serves pixel sizes and the digitizer range.
+        self._camera_override = camera
+        self.camera = camera or SCMOS_CAMERA
         self.fluorophores = fluorophores
         self._rng = np.random.default_rng(seed)  # new noise every frame, reproducible sequence
         self._imagers = ImagerCache(memory_budget_mb)
@@ -337,17 +340,31 @@ class VirtualMicroscope:
         """
         if settings.transmitted:
             return []
-        threshold_e = VISIBLE_MULTIPLE_OF_READ_NOISE * self.camera.read_noise_e * settings.binning  # binned: noise x b
+        threshold_e = VISIBLE_MULTIPLE_OF_READ_NOISE * self.camera_for(settings).read_noise_e * settings.binning  # binned: noise x b
         photons = self.dye_photons(settings)
         return [label for label, n in photons.items() if self.peak_signal_e(settings, label, n) >= threshold_e]
 
     def peak_signal_e(self, settings: AcquisitionSettings, label: str, photons_per_molecule: float) -> float:
         """Expected electrons per (binned) pixel from one dye in the densest spot of the slide:
-        photons per molecule x peak molecules per um^2 x pixel area at the sample x QE."""
+        photons per molecule x peak molecules per um^2 x pixel area at the sample x QE (at its color)."""
         pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, OBJECTIVES[settings.objective_name].magnification)
         area_um2 = (pixel_um / 1000.0 * settings.binning) ** 2
         density = self.dye_peak_density_per_um2(settings.specimen_name, label)
-        return photons_per_molecule * density * area_um2 * self.camera.quantum_efficiency
+        camera = self.camera_for(settings)
+        return photons_per_molecule * density * area_um2 * camera.quantum_efficiency * self.qe_weight(settings, label)
+
+    def camera_for(self, settings: AcquisitionSettings) -> Camera:
+        """The camera of the microscope carrying this objective (AUDIT H4)."""
+        return self._camera_override or microscope_of(settings.objective_name).camera
+
+    def qe_weight(self, settings: AcquisitionSettings, label: str) -> float:
+        """QE at the dye's mean detected wavelength / the camera's peak QE (1 without a QE curve):
+        weights its photons, so that camera.mean_electrons (x peak QE) gives the right electrons."""
+        camera = self.camera_for(settings)
+        if not camera.qe_curve:
+            return 1.0
+        wavelength_nm = detected_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
+        return camera.qe_at(wavelength_nm) / camera.quantum_efficiency
 
     def dye_peak_density_per_um2(self, name: str, label: str) -> float:
         """Peak molecules per um^2 of one dye, seen from above (specimens.peak_column_density_per_um2;
@@ -650,13 +667,15 @@ class VirtualMicroscope:
         beyond, the sum gets the extra geometric defocus blur (focus.py).
         With `preview`, a quick approximation (half resolution, Gaussian PSF)
         is used instead, each preview pixel shared out over 2 x 2 camera pixels.
-        Each dye image is weighted by the uneven laser illumination
+        Each dye image is weighted by the camera QE at its color (`qe_weight`), the uneven illumination
         (illumination.py) and dimmed by its surviving fraction (bleaching.py).
         Both are applied after the optical blur: they vary over tens of um,
         far more slowly than the blur.
         """
         if settings.transmitted:
-            return self.brightfield_image(settings)
+            camera = self.camera_for(settings)
+            return self.brightfield_image(settings) * np.float32(
+                camera.qe_at(TRANSMITTED_WAVELENGTH_NM) / camera.quantum_efficiency)
         edge_um, extra_um = self._focus_edge_um(settings)
         photons = self.dye_photons(settings)
         image = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
@@ -674,7 +693,7 @@ class VirtualMicroscope:
             survival = self.survival(settings, label)
             if survival is not None:  # bleached molecules emit nothing, at every depth
                 weight = weight * survival
-            image += np.float32(photons[label]) * dye_image * weight
+            image += np.float32(photons[label] * self.qe_weight(settings, label)) * dye_image * weight
         if extra_um == 0.0:
             return image
         objective = OBJECTIVES[settings.objective_name]
@@ -786,7 +805,8 @@ class VirtualMicroscope:
 
     def acquire(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
         """Record one noisy 16-bit camera frame (uint16 ADU); `preview`: quick approximate optics."""
-        return acquire_frame(self.mean_photon_image(settings, preview), self.camera, self._rng, settings.binning)
+        camera = self.camera_for(settings)
+        return acquire_frame(self.mean_photon_image(settings, preview), camera, self._rng, settings.binning)
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
         """Use idle time for up to `time_budget_ms`: finish the remaining OTFs
@@ -1050,4 +1070,4 @@ class VirtualMicroscope:
     def dark_frame(self, settings: AcquisitionSettings) -> np.ndarray:
         """Camera frame with the shutter closed: no light, only the camera's offset and read noise."""
         dark = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
-        return acquire_frame(dark, self.camera, self._rng, settings.binning)
+        return acquire_frame(dark, self.camera_for(settings), self._rng, settings.binning)
