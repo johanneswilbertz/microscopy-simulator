@@ -17,7 +17,9 @@ from collections import OrderedDict
 
 import numpy as np
 
-from .imaging import ImagingSetup, OtfBuilder, ProfileBuilder, WidefieldImager, otf_defocus_um, otf_window
+from .imaging import (
+    ImagingSetup, OtfBuilder, ProfileBuilder, WidefieldImager, otf_defocus_um, otf_table_defocus_um, otf_window,
+)
 from .slab_imaging import (
     SlabImager, SlabOptics, SlabPlan, cached_plan, exact_fits, haze_max_offset, specimen_thickness_um,
 )
@@ -122,7 +124,7 @@ class ImagerCache:
             return builder.otfs, builder.ready
         donor = next((im for k, im in self._imagers.items() if k[:3] == optics_key), None)
         if donor is not None:
-            return donor.otfs, np.ones(1 if isinstance(donor, SlabImager) else donor.otfs.shape[0], dtype=bool)
+            return donor.otfs, np.ones(1 if isinstance(donor, SlabImager) else otf_defocus_um(*optics_key).size, dtype=bool)
         return None
 
     def builder(self, setup, specimen, focus_range_um=None, group: tuple[tuple, ...] | None = None):
@@ -147,11 +149,18 @@ class ImagerCache:
 
     def _profile_builder(self, group: tuple[tuple, ...]) -> ProfileBuilder:
         if group not in self._profiles:
-            self._profiles[group] = ProfileBuilder([(k[0], otf_defocus_um(*k)) for k in group])
+            self._profiles[group] = ProfileBuilder([(k[0], self._table_defocus_um(k)) for k in group])
             while len(self._profiles) > self.PROFILE_CACHE_SIZE:
                 self._profiles.popitem(last=False)
         self._profiles.move_to_end(group)
         return self._profiles[group]
+
+    @staticmethod
+    def _table_defocus_um(optics_key: tuple) -> np.ndarray:
+        """Defocus values the profile table must hold for one dye: those of its OTF table
+        (a thick specimen's near OTFs: every signed defocus, see SlabOptics)."""
+        defocus_um = otf_defocus_um(*optics_key)
+        return defocus_um if slab_plan(*optics_key) is not None else otf_table_defocus_um(optics_key[0], defocus_um)
 
     def keep_builders(self, optics_keys: set[tuple]) -> None:
         """Drop unfinished optics computations not in `optics_keys` ((setup, specimen, focus range)),

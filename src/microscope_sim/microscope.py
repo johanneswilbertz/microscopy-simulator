@@ -31,7 +31,9 @@ from .focus import (
 from collections import OrderedDict
 
 from .imager_cache import ImagerCache
-from .imaging import ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_window, preview_setup
+from .imaging import (
+    ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_table_defocus_um, otf_window, preview_setup,
+)
 from .slab_imaging import SlabImager, SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
@@ -460,7 +462,8 @@ class VirtualMicroscope:
                     setup, plan, haze_max_offset(setup, specimen, focus_range_um), quick=True)
                 self._previews[key] = SlabImager(setup, specimen, plan, focus_range_um, stage_um, optics)
             else:
-                otfs = donor.otfs if donor else gaussian_otfs(setup, otf_defocus_um(setup, specimen, focus_range_um))
+                otfs = donor.otfs if donor else gaussian_otfs(
+                    setup, otf_table_defocus_um(setup, otf_defocus_um(setup, specimen, focus_range_um)))
                 self._previews[key] = WidefieldImager(setup, specimen, focus_range_um, stage_um, otfs)
             while len(self._previews) > PREVIEW_CACHE_SIZE:
                 self._previews.popitem(last=False)

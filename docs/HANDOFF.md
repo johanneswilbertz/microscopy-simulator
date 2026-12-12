@@ -6,7 +6,7 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-12 (computer B: P3 fixed, M1 memory reduction added).*
+*Last updated: 2026-12-12 (computer B: P3 merged, M1 OTF mirror symmetry).*
 
 ---
 
@@ -15,7 +15,7 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 | Branch | State |
 |---|---|
 | `main` (a977b67) | Everything up to PR #54 merged, plus the corrected copyright name in LICENSE files. Tests: **549 passed, 4 skipped**. |
-| `fix/bleed-through-wavelength` | **P3**, fixed (see §3, item 1); PR to open and merge. |
+| `fix/bleed-through-wavelength` | **P3**, merged (PR #56). |
 | `docs/handoff` | This file. Merge it so `main` carries the notes. |
 | `docs/audit-backlog` (local only, computer A) and `origin/docs/audit-zstack-done` | Old versions of the audit list, superseded by `docs/AUDIT_2026-12.md` on main. Do not merge; can be deleted. |
 | Other remote branches (`feat/...`, `fix/...`) | Already merged; can be deleted on GitHub. |
@@ -57,13 +57,15 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    passes >= half of what its best single-band cube passes); faint bleed-through borrows that best
    cube's wavelength and optics (`spectra.imaging_wavelength_nm`). Fixed cells, DAPI/GFP/mCherry
    channels at 63x: 3 optics sets, 562 MB (P3 before the fix: 4 sets, 771 MB; before P3: 565 MB).
-2. **M1 memory reduction** (new, 2026-12-12; position in the order still to be agreed): the
-   three-channel 63x view of fixed cells needs ~562 MB, above the 400 MB browser budget, so
-   "Large setup" shows (as it did before P3). Per dye at 63x: ~100-120 MB of OTFs (e.g. 141 planes
-   x 640 x 321 float32) plus ~80 MB for the rendered specimen. Ideas, none tried yet: store OTFs
-   as float16 (halves them; check that the image error is invisible), keep only OTF planes near the
-   current focus and recompute others on demand, or crop OTFs to the optical band (as the coarse
-   haze already does). Goal: a three-channel 63x view under 400 MB with no visible change.
+2. **M1 memory reduction (`feat/otf-mirror-symmetry`, 2026-12-12).** Done: with the right
+   immersion the PSF at -dz equals the one at +dz, so widefield OTFs are stored once per |dz|
+   (`imaging.psf_mirror_symmetric`, `otf_table_defocus_um`); with a mismatch every signed defocus is
+   kept. Exact (no approximation); image time unchanged, OTFs ~25 % faster to compute. Fixed cells,
+   three channels: 63x 562 -> 413 MB, 10x 256 -> 201 MB. 63x is still just above the 400 MB budget
+   ("Large setup" shows): the rest is the specimen spectra (~75 MB per dye). Rejected, measured:
+   float16 OTFs (each image 2x slower), cropping OTFs to the optical band (at 63x the band fills
+   the grid; even 8 um out of focus no plane is negligible). Open: the user decides whether ~413 MB
+   is acceptable or the warning threshold should change.
    Measurement: build `frames` for the DAPI, GFP and mCherry cubes, `set_view(frames)`, loop
    `build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`.
 3. **P4 `fix/visible-dyes-threshold`**: `visible_dyes` drops dyes by per-molecule ratio

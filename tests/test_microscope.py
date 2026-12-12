@@ -152,7 +152,9 @@ def test_multichannel_optics_are_ready_channel_by_channel_and_finish_in_the_back
     # shown while mCherry was still being computed
     assert first_ready is not None and first_ready < len(frames)
     assert all(microscope.frame_ready(f) for f in frames)
-    far = replace(frames[1], focus_um=7.5)
+    # focal plane at the top of the focus range: it needs larger |dz| than the focus near the
+    # coverslip (OTFs are stored once per |dz|, so a focus at mid depth is already covered)
+    far = replace(frames[1], focus_um=10.0)
     assert not microscope.optics_ready(far)  # far focus planes are not computed yet
     for _ in range(200):
         microscope.prefetch(frames[1], time_budget_ms=200.0)

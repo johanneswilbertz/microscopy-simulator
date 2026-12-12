@@ -385,7 +385,7 @@ class SlabOptics:
             self.haze_first, self.haze_otfs = _assemble_haze_table(setup, plan, max_offset, self._d_nodes,
                                                                    np.array(self._radial))
         else:
-            self._builder = OtfBuilder(setup, defocus_um, profiles)
+            self._builder = OtfBuilder(setup, defocus_um, profiles, mirrored=False)  # compact_otfs folds it
 
     @property
     def done(self) -> bool:

@@ -55,6 +55,10 @@ Sampling
   the rotationally symmetric spherical aberration of an immersion
   mismatch), so its Fourier transform has no imaginary part. Storing only the
   real part halves memory.
+- OTFs are stored once per defocus distance |dz| when the PSF is the same
+  above and below focus (no immersion mismatch: the defocus phase only flips
+  sign, the intensity does not change). This nearly halves OTF memory and
+  computing time; with a mismatch every signed defocus is stored.
 """
 
 import math
@@ -65,7 +69,7 @@ import numpy as np
 import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promotes to double)
 
 from microscope_sim import optics
-from microscope_sim.aberrations import effective_numerical_aperture
+from microscope_sim.aberrations import effective_numerical_aperture, is_matched
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import PixelIntegrator, ProfileRequest, scaled_profile_steps
 from microscope_sim.sampling import cubic_weights
@@ -156,6 +160,24 @@ def otf_defocus_um(
     return np.arange(planes[0] - focus[-1], planes[-1] - focus[0] + 1) * setup.z_step_um
 
 
+def psf_mirror_symmetric(setup: ImagingSetup) -> bool:
+    """True if every PSF plane at defocus -dz equals the one at +dz: in the scalar
+    model the defocus phase k dz n cos(theta) only changes sign, which leaves the
+    intensity unchanged unless an immersion-mismatch aberration is added."""
+    return is_matched(setup.objective, setup.lens_medium or setup.objective.immersion)
+
+
+def otf_table_defocus_um(setup: ImagingSetup, defocus_um: np.ndarray) -> np.ndarray:
+    """Defocus values stored in an OTF table for these needed defocus values (a
+    lattice of z steps): each distance |dz| once if the PSF is mirror-symmetric
+    in z (`psf_mirror_symmetric`), else every value."""
+    defocus_um = np.asarray(defocus_um, dtype=float)
+    if not psf_mirror_symmetric(setup):
+        return defocus_um
+    steps = np.rint(np.abs(defocus_um) / setup.z_step_um).astype(np.intp)
+    return np.arange(steps.max() + 1) * setup.z_step_um
+
+
 def otf_window(
     setup: ImagingSetup, specimen: Specimen, focus_range_um: tuple[float, float] | None, z_focus_um: float
 ) -> tuple[int, int]:
@@ -212,17 +234,32 @@ class OtfBuilder:
     transform (DCT-I) of one quadrant, which is ~4x less work than an FFT
     of the full plane and gives the same numbers (rfft2 layout: rows
     P/2+1 .. P-1 mirror rows P/2-1 .. 1).
+
+    With `mirrored`, `otfs` holds one plane per distance |dz|
+    (`otf_table_defocus_um`); `ready` still has one entry per needed defocus.
     """
 
-    def __init__(self, setup: ImagingSetup, defocus_um: np.ndarray, profiles: ProfileBuilder | None = None) -> None:
-        """`profiles` may be shared with the other dyes of the same objective (default: own table)."""
+    def __init__(
+        self, setup: ImagingSetup, defocus_um: np.ndarray, profiles: ProfileBuilder | None = None,
+        mirrored: bool | None = None,
+    ) -> None:
+        """`profiles` may be shared with the other dyes of the same objective (default: own table).
+        `mirrored`: store each |dz| once (needs a z-symmetric PSF); default: whenever the PSF
+        is symmetric (`psf_mirror_symmetric`), the layout WidefieldImager expects."""
         size = setup.internal_padded_size_px
         if size % 2:
             raise ValueError("the internal grid size must be even")
         self.setup, self.defocus_um = setup, np.asarray(defocus_um, dtype=float)
-        self.otfs = np.empty((self.defocus_um.size, size, size // 2 + 1), dtype=np.float32)
+        mirrored = psf_mirror_symmetric(setup) if mirrored is None else mirrored
+        if mirrored and not psf_mirror_symmetric(setup):
+            raise ValueError("a mirrored OTF table needs a PSF that is symmetric in z")
+        self.table_defocus_um = otf_table_defocus_um(setup, self.defocus_um) if mirrored else self.defocus_um
+        # table plane holding each needed defocus
+        self._table_index = (np.rint(np.abs(self.defocus_um) / setup.z_step_um).astype(np.intp) if mirrored
+                             else np.arange(self.defocus_um.size))
+        self.otfs = np.empty((self.table_defocus_um.size, size, size // 2 + 1), dtype=np.float32)
         self.ready = np.zeros(self.defocus_um.size, dtype=bool)
-        self.profiles = profiles or ProfileBuilder([(setup, self.defocus_um)])
+        self.profiles = profiles or ProfileBuilder([(setup, self.table_defocus_um)])
         self._integrator = None
 
     @property
@@ -233,13 +270,15 @@ class OtfBuilder:
         return bool(self.ready[window[0]:window[1]].all())
 
     def _next_planes(self, window: tuple[int, int] | None) -> np.ndarray:
-        """Indices of the next planes to compute: missing ones, nearest to `window` first."""
+        """Table planes to compute next: those of missing defocus values, nearest to `window` first."""
         missing = np.flatnonzero(~self.ready)
         if window is not None:
             low, high = window
             distance = np.maximum(low - missing, 0) + np.maximum(missing - (high - 1), 0)
             missing = missing[np.argsort(distance, kind="stable")]
-        return missing[:_OTF_CHUNK]
+        planes = self._table_index[missing]
+        _, first = np.unique(planes, return_index=True)  # each table plane once, in order of need
+        return planes[np.sort(first)][:_OTF_CHUNK]
 
     def advance(
         self, time_budget_ms: float = math.inf, wanted: tuple[int, int] | None = None, only_wanted: bool = False,
@@ -263,12 +302,13 @@ class OtfBuilder:
                 break
         return self.done
 
-    def _compute(self, indices: np.ndarray) -> None:
+    def _compute(self, planes: np.ndarray) -> None:
+        """Compute these table planes; mark every needed defocus they hold as ready."""
         half = self.setup.internal_padded_size_px // 2
         rows = np.r_[0:half + 1, half - 1:0:-1]
-        for index, quadrant in zip(indices, self._integrator.quadrants(self.defocus_um[indices])):
-            self.otfs[index] = sfft.dctn(quadrant, type=1)[rows]
-            self.ready[index] = True
+        for plane, quadrant in zip(planes, self._integrator.quadrants(self.table_defocus_um[planes])):
+            self.otfs[plane] = sfft.dctn(quadrant, type=1)[rows]
+            self.ready[self._table_index == plane] = True
 
 
 def preview_setup(setup: ImagingSetup) -> ImagingSetup:
@@ -328,7 +368,9 @@ class WidefieldImager:
         (moving the stage). `otfs` may be shared from an imager with the same
         setup, specimen and focus range: they do not depend on the stage.
         `otf_ready` (shared with an OtfBuilder still at work) marks the finished
-        planes; focus positions whose OTFs are missing cannot be imaged yet."""
+        planes; focus positions whose OTFs are missing cannot be imaged yet.
+        The OTF table holds `otf_table_defocus_um` (each |dz| once if the PSF
+        is mirror-symmetric in z)."""
         self.setup = setup
         self.stage_xy_um = stage_xy_um
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
@@ -339,11 +381,14 @@ class WidefieldImager:
         self._specimen_spectra = self._compute_specimen_spectra(in_view)
         self._changes: PointCloud | None = None
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
-        max_offset = self._plane_lattice[-1] - self._focus_lattice[0]
+        defocus_um = np.arange(self._min_offset, self._plane_lattice[-1] - self._focus_lattice[0] + 1) * setup.z_step_um
+        self._mirrored = psf_mirror_symmetric(setup)
         if otfs is None:
-            builder = OtfBuilder(setup, np.arange(self._min_offset, max_offset + 1) * setup.z_step_um)
+            builder = OtfBuilder(setup, defocus_um)
             builder.advance()
             otfs = builder.otfs
+        if otfs.shape[0] != otf_table_defocus_um(setup, defocus_um).size:
+            raise ValueError("OTF table does not match this setup (see otf_table_defocus_um)")
         self.otfs = otfs
         self._otf_ready = otf_ready
         self._image_cache: dict[int, np.ndarray] = {}
@@ -464,12 +509,27 @@ class WidefieldImager:
         if k not in self._image_cache:
             if not self._can_compute(k):
                 raise RuntimeError(f"OTFs for focus lattice position {k} are not computed yet")
-            start = self._otf_start(k)
-            otfs = self.otfs[start:start + self._plane_lattice.size]  # defocus z_j - z_f
-            spectrum = np.einsum("jab,jab->ab", self._specimen_spectra, otfs)
-            padded = sfft.irfft2(spectrum, s=(self.setup.internal_padded_size_px,) * 2)
+            padded = sfft.irfft2(self._spectrum_at_lattice(k), s=(self.setup.internal_padded_size_px,) * 2)
             self._image_cache[k] = self._to_camera_pixels(padded).astype(np.float32)
         return self._image_cache[k]
+
+    def _spectrum_at_lattice(self, k: int) -> np.ndarray:
+        """Image spectrum at focus lattice position k: sum over specimen planes j of
+        spectrum_j x OTF(z_j - z_f). A mirrored table holds OTF(|dz|): the planes
+        below the focus read it backwards (a view, no copy)."""
+        n = self._plane_lattice.size
+        if not self._mirrored:
+            start = self._otf_start(k)
+            return np.einsum("jab,jab->ab", self._specimen_spectra, self.otfs[start:start + n])
+        first = int(self._plane_lattice[0]) - k  # defocus of plane 0, in z steps
+        below = min(max(-first, 0), n)  # planes below the focus (negative defocus)
+        spectrum = np.zeros(self._specimen_spectra.shape[1:], dtype=np.complex64)
+        if below:
+            spectrum += np.einsum("jab,jab->ab", self._specimen_spectra[:below],
+                                  self.otfs[-first:-first - below:-1])  # |dz| = -first .. -first-below+1
+        if below < n:
+            spectrum += np.einsum("jab,jab->ab", self._specimen_spectra[below:], self.otfs[first + below:first + n])
+        return spectrum
 
     def ready_at(self, z_focus_um: float) -> bool:
         """True if the image at this focus needs no new computation."""
