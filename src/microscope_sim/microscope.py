@@ -446,7 +446,7 @@ class VirtualMicroscope:
         return True
 
     def _preview_imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager | SlabImager:
-        """Cheap imager for previews: half resolution, Gaussian PSF model (imaging.gaussian_otfs);
+        """Cheap imager for previews: half resolution, Gaussian PSF model (imaging.gaussian_otfs, sampled at the pixel centers);
         for a thick specimen a slab imager with quick optics (slab_imaging.SlabOptics)."""
         setup = preview_setup(self._imager_key(settings, label)[0])
         specimen = self.dye_specimen(settings.specimen_name, label)
@@ -463,7 +463,7 @@ class VirtualMicroscope:
                 self._previews[key] = SlabImager(setup, specimen, plan, focus_range_um, stage_um, optics)
             else:
                 otfs = donor.otfs if donor else gaussian_otfs(
-                    setup, otf_table_defocus_um(setup, otf_defocus_um(setup, specimen, focus_range_um)))
+                    setup, otf_table_defocus_um(setup, otf_defocus_um(setup, specimen, focus_range_um)), sampled=True)
                 self._previews[key] = WidefieldImager(setup, specimen, focus_range_um, stage_um, otfs)
             while len(self._previews) > PREVIEW_CACHE_SIZE:
                 self._previews.popitem(last=False)

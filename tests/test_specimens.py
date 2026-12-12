@@ -88,6 +88,18 @@ def test_bead_amount_and_subpixel_centroid_preserved():
     np.testing.assert_allclose((x_um, y_um, z_um), bead.position_um, atol=1e-6)
 
 
+def test_linear_z_beads_are_never_negative_and_keep_amount_and_centroid():
+    """Previews share beads between the two nearest planes: no negative cubic lobes."""
+    bead = Bead((0.0371, -0.0522, 0.33), fluorophores=1234.0)
+    z_planes_um = _planes(0.0, 0.8, 0.28)
+    cubic = rasterize(Specimen("b", beads=(bead,)), PIXEL_63X_NM, 16, z_planes_um).astype(float)
+    linear = rasterize(Specimen("b", beads=(bead,)), PIXEL_63X_NM, 16, z_planes_um, linear_z_beads=True).astype(float)
+    assert cubic.min() < 0.0 <= linear.min()
+    assert linear.sum() == pytest.approx(1234.0, rel=1e-6)
+    z_um = (linear.sum(axis=(1, 2)) * z_planes_um).sum() / linear.sum()
+    assert z_um == pytest.approx(bead.position_um[2], abs=1e-6)
+
+
 def test_material_outside_grid_is_dropped():
     far_bead = Bead((50.0, 0.0, 0.0), fluorophores=100.0)
     volume = rasterize(Specimen("b", beads=(far_bead,)), PIXEL_63X_NM, 16, _planes(0, 0, 0.14))

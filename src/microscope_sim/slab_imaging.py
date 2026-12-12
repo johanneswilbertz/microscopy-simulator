@@ -516,7 +516,7 @@ class SlabImager:
     def _beads_on_grid(self, half_um: float) -> list:
         """Beads placed exactly in Fourier space (few beads), as in imaging.py; [] if drawn on the grid."""
         beads = [b for b in self._specimen.beads if max(abs(b.position_um[0]), abs(b.position_um[1])) < half_um]
-        return beads if len(beads) <= EXACT_BEAD_LIMIT else []
+        return beads if self.setup.exact_beads and len(beads) <= EXACT_BEAD_LIMIT else []
 
     def _coarse_spectra(self) -> np.ndarray:
         """Coarse-grid spectra of every plane (the haze source), in the fine grid's frequency rows.
