@@ -480,9 +480,17 @@ def _(
             label=HELP["specimen"].label,
             on_change=lambda name: _on_specimen(name),
         ),
-        "objective": mo.ui.dropdown(
-            options=list(presets.OBJECTIVES), value="40x / 0.75 Dry", label=HELP["objective"].label,
+        "microscope": mo.ui.dropdown(
+            options=list(presets.MICROSCOPES), value=presets.TEACHING_MICROSCOPE, label=HELP["microscope"].label,
         ),
+        # One objective turret per microscope, all always rendered (only the chosen one shown):
+        # switching microscope then changes no control, and each keeps its own lens.
+        "objective": mo.ui.dictionary({
+            name: mo.ui.dropdown(
+                options=list(model.objective_names), value=model.default_objective, label=HELP["objective"].label,
+            )
+            for name, model in presets.MICROSCOPES.items()
+        }),
         "immersion": mo.ui.dropdown(
             options={"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"},
             value="None (air)", label=HELP["immersion"].label,
@@ -764,7 +772,7 @@ def _(
     _lasers_nm = tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
     settings = AcquisitionSettings(
         specimen_name=controls["specimen"].value,
-        objective_name=controls["objective"].value,
+        objective_name=controls["objective"].value[controls["microscope"].value],
         focus_um=float(focus_drive.widget.position_um),
         laser_power_mw=tuple(float(controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
         exposure_ms=float(controls["exposure_ms"].value),
@@ -1162,7 +1170,10 @@ def _(
     # The panel structure never changes: every control is always rendered and controls of the other
     # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
     # their neighbours (dragging one moves both) or render them blank.
-    _objective = presets.OBJECTIVES[controls["objective"].value]
+    _model = controls["microscope"].value
+    _objective = presets.OBJECTIVES[controls["objective"].value[_model]]
+    _turrets = mo.vstack([_shown(with_help("objective", controls["objective"][name], hints_on), name == _model)
+                          for name in presets.MICROSCOPES], gap=0)
     _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
     _single_fluorescence = mo.vstack([_item("filter_cube"), _item("laser_lines")] + [
         _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on)
@@ -1182,10 +1193,10 @@ def _(
     _specimen_note = [mo.callout(mo.md(_note), kind="info")] if _note else []
     _tab_contents = {
         # Settings: what the sample is and how the simulator behaves (practice switches).
-        "Settings": mo.vstack([_item("specimen"), *_specimen_note, with_help("photobleaching", photobleaching, hints_on),
+        "Settings": mo.vstack([_item("specimen"), *_specimen_note, _item("microscope"), with_help("photobleaching", photobleaching, hints_on),
                                _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
         # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
-        "Objective": mo.vstack([_item("objective"), _greyed(
+        "Objective": mo.vstack([_turrets, _greyed(
             _item("immersion"), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
             GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
         "Light": _light_tab,

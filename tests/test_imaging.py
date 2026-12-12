@@ -91,6 +91,10 @@ def test_subpixels_only_where_camera_undersamples():
     chosen = {name: ImagingSetup(o, WAVELENGTH_NM).subpixels_per_axis for name, o in OBJECTIVES.items()}
     expected = {"10x / 0.30 Dry": 2, "40x / 0.75 Dry": 1, "63x / 1.40 Oil": 1, "100x / 1.45 Oil": 1}
     expected |= {"10x / 0.30 Dry Ph1": 2, "40x / 0.75 Dry Ph2": 1, "63x / 1.40 Oil Ph3": 1}  # same optics + ring
+    # AxioObserver: the low-magnification lenses are all undersampled by 6.5 um camera pixels
+    expected |= {name: 2 for name in OBJECTIVES if "WD" in name and OBJECTIVES[name].magnification <= 20}
+    expected |= {"63x / 1.40 Oil, WD 0.19 mm": 1, "63x / 1.20 Water Corr, WD 0.28 mm": 1,
+                 "100x / 1.40 Oil, WD 0.17 mm": 1}
     assert chosen == expected
 
 

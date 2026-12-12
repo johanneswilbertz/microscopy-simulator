@@ -1,0 +1,86 @@
+"""Microscope choice (AUDIT H1): the teaching set and the Zeiss AxioObserver Z1 set of the lab comparison."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
+from microscope_sim.optics import lateral_resolution_nm, pixel_size_at_sample_nm
+from microscope_sim.presets import (
+    AIR, MICROSCOPES, OBJECTIVES, OIL, PHASE_RINGS, SCMOS_CAMERA, TEACHING_MICROSCOPE, WATER, MicroscopeModel,
+)
+
+AXIO = MICROSCOPES["Zeiss AxioObserver Z1"]
+CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
+LIVE_CELLS = "Live cells (Hoechst, EGFP, mito-mCherry)"
+# The lab's lenses (AUDIT H1): magnification, NA, immersion, working distance (mm), phase ring.
+AXIO_LENSES = {
+    (5.0, 0.16, AIR, 18.5, None), (10.0, 0.45, AIR, 1.4, None), (10.0, 0.45, AIR, 1.4, "Ph1"),
+    (20.0, 0.80, AIR, 0.55, None), (20.0, 0.80, AIR, 0.55, "Ph2"), (63.0, 1.40, OIL, 0.19, None),
+    (63.0, 1.20, WATER, 0.28, None), (100.0, 1.40, OIL, 0.17, None),
+}
+
+
+def _settings(objective_name, immersion_name, specimen=CELLS):
+    return AcquisitionSettings(specimen, objective_name, 1.5, 1.0, 100.0, immersion_name=immersion_name)
+
+
+def test_every_objective_sits_on_exactly_one_microscope():
+    turrets = [name for model in MICROSCOPES.values() for name in model.objective_names]
+    assert sorted(turrets) == sorted(OBJECTIVES)
+    assert all(model.default_objective in model.objective_names for model in MICROSCOPES.values())
+    assert MICROSCOPES[TEACHING_MICROSCOPE].default_objective == "40x / 0.75 Dry"  # the app's start view
+    assert AXIO.default_objective == "10x / 0.45 Dry, WD 1.4 mm"  # light and quick (20x/0.8: ~285 MB per color)
+    with pytest.raises(ValueError):
+        MicroscopeModel("Broken", ("10x / 0.30 Dry",), "40x / 0.75 Dry")
+
+
+def test_the_axioobserver_carries_the_lab_lenses():
+    lenses = {(o.magnification, o.numerical_aperture, o.immersion, o.working_distance_mm, o.phase_ring)
+              for o in (OBJECTIVES[name] for name in AXIO.objective_names)}
+    assert lenses == AXIO_LENSES
+    for name in AXIO.objective_names:  # a phase ring must sit inside the lens's aperture
+        ring = OBJECTIVES[name].phase_ring
+        assert ring is None or PHASE_RINGS[ring].ring_na[1] < OBJECTIVES[name].numerical_aperture
+
+
+def test_the_5x_lens_is_undersampled_by_the_camera():
+    """Nyquist: a pixel at the sample must be at most half the resolution. The 5x/0.16 lens
+    resolves ~2 um but its pixels are 1.3 um (the 20x/0.8 too: 0.40 um vs 0.33 um pixels);
+    with 6.5 um camera pixels only the 63x and 100x lenses are sampled finely enough."""
+    def pixels_per_resolution(name):
+        objective = OBJECTIVES[name]
+        pixel_nm = pixel_size_at_sample_nm(SCMOS_CAMERA.pixel_size_um, objective.magnification)
+        return lateral_resolution_nm(520.0, objective.numerical_aperture) / pixel_nm
+    assert pixels_per_resolution("5x / 0.16 Dry, WD 18.5 mm") < 2.0
+    assert pixels_per_resolution("20x / 0.80 Dry, WD 0.55 mm") < 2.0
+    assert pixels_per_resolution("63x / 1.40 Oil, WD 0.19 mm") > 2.0
+
+
+def test_the_water_lens_needs_water_and_moves_the_focus_one_to_one_in_watery_samples():
+    microscope = VirtualMicroscope(seed=0)
+    water_lens = "63x / 1.20 Water Corr, WD 0.28 mm"
+    assert microscope.immersion_status(_settings(water_lens, "Water")) == "ok"
+    assert microscope.immersion_status(_settings(water_lens, "Air")) != "ok"
+    in_water = microscope.axial_scale(_settings(water_lens, "Water", LIVE_CELLS))
+    with_oil = microscope.axial_scale(_settings("63x / 1.40 Oil, WD 0.19 mm", "Immersion oil", LIVE_CELLS))
+    assert in_water == pytest.approx(1.0, abs=0.01) and with_oil == pytest.approx(0.88, abs=0.01)
+
+
+@pytest.mark.parametrize("name", ["5x / 0.16 Dry, WD 18.5 mm", "20x / 0.80 Dry Ph2, WD 0.55 mm",
+                                  "63x / 1.20 Water Corr, WD 0.28 mm"])
+def test_axioobserver_lenses_record_an_image(name):
+    microscope = VirtualMicroscope(seed=0)
+    immersion = {AIR: "Air", WATER: "Water", OIL: "Immersion oil"}[OBJECTIVES[name].immersion]
+    frame = microscope.acquire(_settings(name, immersion)).astype(float)
+    assert np.isfinite(frame).all() and frame.max() > microscope.camera.offset_adu + 50
+
+
+def test_axioobserver_63x_and_100x_fit_the_browser_budget():
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    for name in ("63x / 1.40 Oil, WD 0.19 mm", "100x / 1.40 Oil, WD 0.17 mm"):
+        settings = _settings(name, "Immersion oil")
+        microscope.acquire(settings)
+        assert microscope.view_memory_mb([settings]) < 400.0
+        assert microscope.view_memory_mb([replace(settings, focus_um=4.0)]) < 400.0
