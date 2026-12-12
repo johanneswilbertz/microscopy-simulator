@@ -20,10 +20,13 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 | `docs/audit-backlog` (local only, computer A) and `origin/docs/audit-zstack-done` | Old versions of the audit list, superseded by `docs/AUDIT_2026-12.md` on main. Do not merge; can be deleted. |
 | Other remote branches (`feat/...`, `fix/...`) | Already merged; can be deleted on GitHub. |
 
-Pull requests: the user opens and merges them in the browser (no `gh` CLI). Claude pushes a branch,
-then gives the compare link
+Pull requests depend on the computer. **Computer B** has the `gh` CLI, logged in: once the user
+approves, Claude opens the PR itself (`gh pr create --body-file ...`) and merges it only when the user
+says so. **Computer A** has no `gh` CLI: Claude pushes a branch, then gives the compare link
 `https://github.com/johanneswilbertz/microscopy-simulator/compare/main...<branch>?expand=1`
-with a ready-to-paste title and description. After "merged", check with `git fetch` before building on it.
+with a ready-to-paste title and description, and the user opens and merges it in the browser.
+On both, every commit, push, PR and merge still needs the user's approval. After a merge, check with
+`git fetch` before building on it.
 
 ## 2. Done (most recent first)
 
