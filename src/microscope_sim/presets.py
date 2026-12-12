@@ -203,35 +203,6 @@ OBJECTIVES: dict[str, Objective] = {
 }
 
 
-@dataclass(frozen=True)
-class MicroscopeModel:
-    """One microscope the student can work at: the objectives on its nosepiece (keys of
-    OBJECTIVES, in turret order) and the lens in place when the student sits down.
-    Light source, filter cubes and camera are shared for now (AUDIT H2-H4 add them here)."""
-
-    name: str
-    objective_names: tuple[str, ...]
-    default_objective: str
-
-    def __post_init__(self) -> None:
-        if self.default_objective not in self.objective_names:
-            raise ValueError(f"{self.default_objective!r} is not on the nosepiece of {self.name!r}")
-
-
-TEACHING_MICROSCOPE = "Teaching microscope"
-MICROSCOPES: dict[str, MicroscopeModel] = {
-    model.name: model
-    for model in (
-        MicroscopeModel(TEACHING_MICROSCOPE, tuple(name for name in OBJECTIVES if "WD" not in name),
-                        "40x / 0.75 Dry"),
-        # Starts at 10x/0.45: light and quick. The 20x/0.80 needs ~285 MB per color (a 4x larger
-        # field than the 40x at the same resolution; three colors ~800 MB, "Large setup").
-        MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
-                        "10x / 0.45 Dry, WD 1.4 mm"),
-    )
-}
-
-
 # --- Camera ----------------------------------------------------------------
 
 # Physical pixel size of a typical scientific CMOS (sCMOS) camera sensor.
@@ -515,6 +486,100 @@ LIGHT_PATHS: dict[str, FilterCube] = {
     **{path.name: path for path in map(emission_wheel_path, CHANNELS.values())},
 }
 
+# --- LED light source and filter set of the AxioObserver (AUDIT H2, H3) ----------------
+# An LED has a fixed radiance (brightness per area and angle), not a fixed power: the
+# objective, which also condenses the excitation light, delivers an irradiance ~ L pi NA^2,
+# the same for every magnification (a laser's fixed power gets concentrated ~ M^2 instead).
+
+@dataclass(frozen=True)
+class Led:
+    """One LED module. Its band is a Gaussian of full width at half maximum `fwhm_nm` around
+    `center_nm` (incl. the light source's own clean-up filter). `irradiance_w_per_cm2` is the
+    whole band at the center of the field, at 100 % intensity, through an LED_REFERENCE_NA
+    objective, BEFORE the cube's excitation filter (spectra.led_transmitted_fraction gives the
+    part that passes; a power-meter reading taken through the cube is divided by it)."""
+
+    center_nm: float
+    fwhm_nm: float
+    irradiance_w_per_cm2: float
+
+
+@dataclass(frozen=True)
+class LedSource:
+    """An LED light source with Koehler illumination: the open field diaphragm lights an even
+    disc of diameter field_number_mm / M at the sample, `corner_falloff` dimmer at the camera
+    field's corners (vignetting)."""
+
+    name: str
+    leds: tuple[Led, ...]
+    field_number_mm: float = 23.0
+    corner_falloff: float = 0.10
+
+    def led(self, center_nm: float) -> Led:
+        return next(led for led in self.leds if led.center_nm == center_nm)
+
+    @property
+    def lines_nm(self) -> tuple[float, ...]:
+        return tuple(led.center_nm for led in self.leds)
+
+
+LED_REFERENCE_NA: float = 1.4
+# Zeiss Colibri 7 (7 LEDs). Placeholder irradiances (no power-meter values yet): widefield
+# LED systems give ~1-10 W/cm^2 at high NA (Laissue et al. 2017, Nat. Methods 14:657); green
+# and amber are weaker (the LED "green gap"). Replace with measurements at the sample.
+COLIBRI_7 = LedSource("Colibri 7", (
+    Led(385.0, 15.0, 3.0), Led(420.0, 20.0, 4.0), Led(470.0, 25.0, 5.0), Led(520.0, 35.0, 1.5),
+    Led(567.0, 30.0, 2.5), Led(590.0, 25.0, 1.5), Led(625.0, 20.0, 3.0),
+))
+LED_INTENSITY_STEPS_PERCENT: tuple[float, ...] = (1, 2, 5, 10, 20, 30, 50, 70, 100)
+DEFAULT_LED_INTENSITY_PERCENT: float = 50.0
+# Zeiss filter set 90 HE: one quad-band cube for DAPI/GFP/RFP/Cy5 (beamsplitter 405/493/575/653
+# assumed ideal); channels are switched by switching LEDs, not cubes.
+SET_90_HE = FilterCube(
+    "Set 90 HE (385/469/555/631)",
+    excitation_bands_nm=((385.0, 30.0), (469.0, 38.0), (555.0, 30.0), (631.0, 33.0)),
+    emission_bands_nm=((425.0, 30.0), (514.0, 30.0), (592.0, 25.0), (709.0, 100.0)),
+)
+LIGHT_PATHS[SET_90_HE.name] = SET_90_HE
+
+
+@dataclass(frozen=True)
+class MicroscopeModel:
+    """One microscope the student can work at: the objectives on its nosepiece (keys of
+    OBJECTIVES, in turret order), the lens in place when the student sits down, its
+    fluorescence light source (None: the teaching lasers, LASER_LINES_NM) and its filter
+    cubes (keys of LIGHT_PATHS). The camera is shared for now (AUDIT H4)."""
+
+    name: str
+    objective_names: tuple[str, ...]
+    default_objective: str
+    led_source: "LedSource | None" = None
+    filter_cube_names: tuple[str, ...] = tuple(FILTER_CUBES)
+
+    def __post_init__(self) -> None:
+        if self.default_objective not in self.objective_names:
+            raise ValueError(f"{self.default_objective!r} is not on the nosepiece of {self.name!r}")
+
+
+TEACHING_MICROSCOPE = "Teaching microscope"
+MICROSCOPES: dict[str, MicroscopeModel] = {
+    model.name: model
+    for model in (
+        MicroscopeModel(TEACHING_MICROSCOPE, tuple(name for name in OBJECTIVES if "WD" not in name),
+                        "40x / 0.75 Dry"),
+        # Starts at 10x/0.45: light and quick. The 20x/0.80 needs ~285 MB per color (a 4x larger
+        # field than the 40x at the same resolution; three colors ~800 MB, "Large setup").
+        MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
+                        "10x / 0.45 Dry, WD 1.4 mm", led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,)),
+    )
+}
+
+
+def microscope_of(objective_name: str) -> MicroscopeModel:
+    """The microscope whose nosepiece carries this objective (each lens sits on exactly one)."""
+    return next(model for model in MICROSCOPES.values() if objective_name in model.objective_names)
+
+
 # Time to change the light path between two channels: a motorized cube turret
 # is slow, a fast emission filter wheel is ~10x faster; lasers switch in us (AOTF).
 CUBE_TURRET_SWITCH_S: float = 0.5
@@ -594,7 +659,13 @@ DEFAULT_LASER_POWER_MW: float = 0.02
 # 488 nm, from U2OS survival after equal doses (Waeldchen et al. 2015, Sci Rep
 # 5:15348): 405 nm kills at ~1.2 kJ/cm^2, 488 nm at ~48 kJ/cm^2 (x40), 561 nm
 # needs ~30x and 640 nm ~100x the 488 nm dose for similar harm.
-PHOTOTOXIC_WEIGHT_PER_LINE: dict[float, float] = {405.0: 40.0, 488.0: 1.0, 561.0: 1.0 / 30.0, 640.0: 1.0 / 100.0}
+# 385 nm (UV-A, for the LED source) is assumed ~2x as harmful as 405 nm (no equal-dose data;
+# UV-A damage rises steeply toward shorter wavelengths). Between these points the weight is
+# interpolated log-linearly (phototoxicity.phototoxic_weight), beyond them it stays constant.
+PHOTOTOXIC_WEIGHT_PER_LINE: dict[float, float] = {
+    385.0: 80.0, 405.0: 40.0, 488.0: 1.0, 561.0: 1.0 / 30.0, 640.0: 1.0 / 100.0,
+}
+HOECHST_SENSITIZATION_BELOW_NM: float = 430.0  # Hoechst absorbs violet and UV light, not blue
 # DNA-bound Hoechst 33342 absorbs 405 nm light and makes it more damaging
 # (photosensitization): x1.5 for 405 nm when the cells are Hoechst-stained.
 HOECHST_405_SENSITIZATION: float = 1.5

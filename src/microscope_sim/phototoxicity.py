@@ -54,7 +54,7 @@ import numpy as np
 from .bleaching import BleachMap
 from .blobs import Blob
 from .presets import (
-    BLEBBING_DOSE_J_PER_CM2, HOECHST_405_SENSITIZATION, MITO_FRAGMENTATION_DOSE_J_PER_CM2,
+    BLEBBING_DOSE_J_PER_CM2, HOECHST_405_SENSITIZATION, HOECHST_SENSITIZATION_BELOW_NM, MITO_FRAGMENTATION_DOSE_J_PER_CM2,
     PHOTOTOXIC_ONSET_S, PHOTOTOXIC_WEIGHT_PER_LINE,
 )
 
@@ -65,12 +65,17 @@ SIGNS = ("mito_fragmentation", "blebbing")
 THRESHOLDS_J_PER_CM2 = np.array([MITO_FRAGMENTATION_DOSE_J_PER_CM2, BLEBBING_DOSE_J_PER_CM2])
 
 
-def phototoxic_weight(wavelength_nm: float, hoechst_stained: bool) -> float:
-    """Harm per J/cm^2 of this laser line, relative to 488 nm (x1.5 at 405 nm with Hoechst)."""
-    weight = PHOTOTOXIC_WEIGHT_PER_LINE[wavelength_nm]
-    if hoechst_stained and wavelength_nm == 405.0:
-        weight *= HOECHST_405_SENSITIZATION
-    return weight
+def phototoxic_weight(wavelength_nm, hoechst_stained: bool):
+    """Harm per J/cm^2 at this wavelength (a number or an array), relative to 488 nm: the measured
+    line weights (presets.PHOTOTOXIC_WEIGHT_PER_LINE), interpolated log-linearly in between and
+    constant beyond; x1.5 below 430 nm in Hoechst-stained cells (photosensitization)."""
+    anchors_nm = np.array(sorted(PHOTOTOXIC_WEIGHT_PER_LINE))
+    log_weights = np.log([PHOTOTOXIC_WEIGHT_PER_LINE[nm] for nm in anchors_nm])
+    weight = np.exp(np.interp(wavelength_nm, anchors_nm, log_weights))
+    if hoechst_stained:
+        weight = np.where(np.asarray(wavelength_nm) < HOECHST_SENSITIZATION_BELOW_NM,
+                          weight * HOECHST_405_SENSITIZATION, weight)
+    return float(weight) if np.ndim(weight) == 0 else weight
 
 
 def crossing_times_s(dose_before, dose_after, thresholds, start_s, seconds):

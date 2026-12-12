@@ -20,9 +20,18 @@ Normalization: the laser power and irradiance quoted elsewhere
 (photon_budget.py) are the mean over the camera field, so the profile here
 is scaled to a mean of 1 over the field. The beam's tails outside the field
 carry extra light on top of that.
+
+LED light (AUDIT H2, `FlatField`): Koehler illumination images the open field
+diaphragm onto the sample, an even disc of diameter field number / M, much
+larger than the camera field (it bleaches far beyond what the camera shows).
+Vignetting dims it gently toward the edge, I = 1 / (1 + a r^2), with a set so
+that the camera field's corners get 1 - f; it stays above zero out to the
+diaphragm's edge (at 63x ~ 0.3 there). Its mean over the camera field is
+computed numerically.
 """
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.special import erf
@@ -57,6 +66,37 @@ def irradiance_profile(size_px: int, pixel_um: float, radius_um: float) -> np.nd
     offsets_um = (np.arange(size_px) - size_px / 2 + 0.5) * pixel_um
     g = np.exp(-2.0 * offsets_um**2 / radius_um**2)
     return (np.outer(g, g) / field_mean(size_px * pixel_um, radius_um)).astype(np.float32)
+
+
+@dataclass(frozen=True)
+class FlatField:
+    """Even LED field: a disc of `radius_um`, dimmed by `corner_falloff` at the corners of a
+    square camera field `field_width_um` wide (peak 1 at the center)."""
+
+    field_width_um: float
+    radius_um: float
+    corner_falloff: float
+
+    def relative(self, r2_um2: np.ndarray) -> np.ndarray:
+        """Irradiance relative to the center at squared distances r^2 from it: 1 / (1 + a r^2)
+        inside the disc (1 - corner_falloff at the camera corners), 0 outside."""
+        r2_um2 = np.asarray(r2_um2)
+        corner2_um2 = self.field_width_um**2 / 2.0
+        a_per_um2 = self.corner_falloff / ((1.0 - self.corner_falloff) * corner2_um2)
+        return np.where(r2_um2 <= self.radius_um**2, 1.0 / (1.0 + a_per_um2 * r2_um2), 0.0)
+
+    @property
+    def peak_per_mean(self) -> float:
+        """Center irradiance / mean over the camera field (midpoint rule, 128 x 128 points)."""
+        return float(1.0 / self._relative_on_grid(128, self.field_width_um / 128).mean())
+
+    def _relative_on_grid(self, size_px: int, pixel_um: float) -> np.ndarray:
+        offsets_um = (np.arange(size_px) - size_px / 2 + 0.5) * pixel_um
+        return self.relative(offsets_um[:, None] ** 2 + offsets_um[None, :] ** 2)
+
+    def pixel_profile(self, size_px: int, pixel_um: float) -> np.ndarray:
+        """Relative irradiance at each camera pixel, mean 1 over the field (like `irradiance_profile`)."""
+        return (self._relative_on_grid(size_px, pixel_um) * self.peak_per_mean).astype(np.float32)
 
 
 def cell_averaged_profile_1d(edges_um: np.ndarray, center_um: float, radius_um: float) -> np.ndarray:
