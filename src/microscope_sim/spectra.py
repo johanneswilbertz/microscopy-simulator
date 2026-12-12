@@ -31,11 +31,12 @@ from functools import lru_cache
 
 import numpy as np
 
-from .presets import FILTER_PASSBAND_TRANSMISSION, FilterCube, Fluorophore
+from .presets import FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FilterCube, Fluorophore
 
 SHOULDER_AMPLITUDE = 0.35
 SHOULDER_SCALE = 1.2  # offset and width of the shoulder, in units of the red sigma
 _GRID_NM = np.arange(300.0, 900.0, 0.25)  # integration grid covering all dyes
+OWN_CHANNEL_FRACTION = 0.5  # below this share of the dye's best channel, a cube shows only bleed-through
 
 
 def _two_sided_gaussian(wavelength_nm, peak_nm: float, sigma_blue_nm: float, sigma_red_nm: float):
@@ -101,6 +102,24 @@ def detected_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
     if passed.sum() <= 0.0:
         return float(fluorophore.emission_wavelength_nm)
     return float(round((_GRID_NM * passed).sum() / passed.sum()))
+
+
+@lru_cache(maxsize=None)
+def imaging_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
+    """Wavelength the dye is imaged at through this cube (it sets the PSF width).
+
+    In one of the dye's own channels (the cube passes at least OWN_CHANNEL_FRACTION
+    of what its best single-band cube passes): the detected wavelength there.
+    Bleed-through into another channel borrows the detected wavelength of that
+    best cube, so it reuses those optics instead of a whole extra set (~200 MB at
+    63x). The faint ghost's PSF is then up to ~15 % too wide or too narrow, which
+    is invisible at bleed-through levels of a few percent.
+    """
+    singles = [c for c in FILTER_CUBES.values() if len(c.emission_bands_nm) == 1]
+    home = max(singles, key=lambda c: emission_fraction(fluorophore, c))
+    if emission_fraction(fluorophore, cube) >= OWN_CHANNEL_FRACTION * emission_fraction(fluorophore, home):
+        return detected_wavelength_nm(fluorophore, cube)
+    return detected_wavelength_nm(fluorophore, home)
 
 
 def usable_laser_lines_nm(cube: FilterCube, lasers_on_nm: tuple[float, ...]) -> tuple[float, ...]:

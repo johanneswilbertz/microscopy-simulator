@@ -101,7 +101,7 @@ def axial_nyquist_step_for(microscope: VirtualMicroscope, acquisitions: dict[str
         n = OBJECTIVES[settings.objective_name].immersion.refractive_index
         na = microscope.effective_numerical_aperture(settings)
         labels = microscope.visible_dyes(settings) or microscope.specimen(settings.specimen_name).labels
-        wavelengths_nm = [microscope.detected_wavelength_nm(settings, label) for label in labels]
+        wavelengths_nm = [microscope.imaging_wavelength_nm(settings, label) for label in labels]
         if settings.transmitted or not wavelengths_nm:  # transmitted light: the green imaging wavelength
             wavelengths_nm = [TRANSMITTED_WAVELENGTH_NM]
         steps += [axial_nyquist_step_um(nm, na, n) for nm in wavelengths_nm]

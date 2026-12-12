@@ -1,5 +1,7 @@
 """Spectra, filter cubes and multi-dye imaging: excitation, emission and bleed-through."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -9,7 +11,8 @@ from microscope_sim.presets import (
     DAPI, EGFP, FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FLUOROPHORES, LASER_LINES_NM, MCHERRY, OBJECTIVES,
 )
 from microscope_sim.spectra import (
-    detected_wavelength_nm, emission_fraction, emission_spectrum, relative_excitation, usable_laser_lines_nm,
+    detected_wavelength_nm, emission_fraction, emission_spectrum, imaging_wavelength_nm, relative_excitation,
+    usable_laser_lines_nm,
 )
 
 CELLS, LIVE_CELLS, BEADS = (
@@ -118,15 +121,15 @@ def test_detected_wavelength_is_the_mean_of_the_light_passing_the_filter():
             assert low_nm <= detected_wavelength_nm(dye, cube) <= high_nm  # always inside the filter
 
 
-def test_bleed_through_is_imaged_with_the_detected_light(microscope):
-    """EGFP's red tail through the mCherry filter blurs like ~596 nm light, not like its green
-    peak: the same bead looks larger in the red channel (area ~ lambda^2, (596/522)^2 = 1.3)."""
+def test_bleed_through_shares_the_optics_of_the_dye_s_own_channel(microscope):
+    """EGFP's faint red tail through the mCherry filter is imaged with EGFP's own (GFP channel)
+    optics: the same bead has the same shape in both channels (saves a whole optics set)."""
     def bead_area_px(cube, laser_nm):
         image = microscope.imager(_settings(cube, (laser_nm,), specimen=BEADS), "EGFP").image_at(0.0)
         y, x = np.unravel_index(np.argmax(image), image.shape)
         patch = image[y - 8:y + 9, x - 8:x + 9]
         return patch.sum() / patch.max()
-    assert bead_area_px(RED_CUBE, 561.0) > 1.2 * bead_area_px(GFP_CUBE, 488.0)
+    assert bead_area_px(RED_CUBE, 561.0) == pytest.approx(bead_area_px(GFP_CUBE, 488.0), rel=0.02)
 
 
 def test_all_dye_imagers_of_a_frame_stay_cached_within_a_small_budget():
@@ -139,3 +142,40 @@ def test_all_dye_imagers_of_a_frame_stay_cached_within_a_small_budget():
     small.acquire(settings)
     assert [small.imager(settings, dye) for dye in small.visible_dyes(settings)] == first
     assert small.pending_preparation(settings) is None
+
+
+def test_bleed_through_is_imaged_at_the_dye_s_own_channel_wavelength():
+    """A dye in its own channel is imaged at its detected wavelength there; faint bleed-through
+    borrows the wavelength of the dye's best channel (and so its optics, see spectra.py)."""
+    assert imaging_wavelength_nm(EGFP, GFP_CUBE) == detected_wavelength_nm(EGFP, GFP_CUBE)
+    assert imaging_wavelength_nm(EGFP, DAPI_CUBE) == detected_wavelength_nm(EGFP, GFP_CUBE)  # not 462 nm
+    assert imaging_wavelength_nm(EGFP, RED_CUBE) == detected_wavelength_nm(EGFP, GFP_CUBE)  # not 596 nm
+    assert imaging_wavelength_nm(MCHERRY, RED_CUBE) == detected_wavelength_nm(MCHERRY, RED_CUBE)
+    # DAPI's broad tail puts over half its best channel's light through the GFP filter: a channel of its own
+    assert imaging_wavelength_nm(DAPI, GFP_CUBE) == detected_wavelength_nm(DAPI, GFP_CUBE)
+    assert imaging_wavelength_nm(EGFP, QUAD_CUBE) == detected_wavelength_nm(EGFP, QUAD_CUBE)
+
+
+def test_three_channel_fixed_cells_at_63x_need_one_optics_set_per_dye(microscope):
+    """DAPI, GFP and mCherry channels at 63x: EGFP bleeding into the DAPI channel shares
+    EGFP's own optics, so the view needs 3 optics sets (~565 MB), not 4 (~770 MB)."""
+    frames = [replace(_settings(cube, (laser_nm,)), objective_name="63x / 1.40 Oil")
+              for cube, laser_nm in ((DAPI_CUBE, 405.0), (GFP_CUBE, 488.0), (RED_CUBE, 561.0))]
+    assert microscope.visible_dyes(frames[0]) == ["DAPI", "EGFP"]
+    keys = {microscope._optics_key(s, dye) for s in frames for dye in microscope.visible_dyes(s)}
+    assert len(keys) == 3
+    assert microscope._optics_key(frames[0], "EGFP") == microscope._optics_key(frames[1], "EGFP")
+
+
+def test_preparing_several_frames_over_the_budget_finishes():
+    """build_optics keeps every imager of the frames it prepares: dropping one to make room
+    for the next frame would rebuild it on the next call, forever (seen with a full budget)."""
+    small = VirtualMicroscope(seed=0, memory_budget_mb=1.0)
+    frames = [AcquisitionSettings(CELLS, "10x / 0.30 Dry", 1.5, 1.0, 100.0,
+                                  filter_cube_name=cube.name, lasers_on_nm=(laser_nm,))
+              for cube, laser_nm in ((DAPI_CUBE, 405.0), (GFP_CUBE, 488.0), (RED_CUBE, 561.0))]
+    calls = 1
+    while not small.build_optics(frames, time_budget_ms=400.0):  # no set_view: the budget alone decides
+        calls += 1
+        assert calls < 100, "preparation never finishes"
+    assert small.build_optics(frames, time_budget_ms=400.0)  # all still cached: done at once
