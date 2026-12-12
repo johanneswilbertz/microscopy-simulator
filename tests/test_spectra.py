@@ -167,6 +167,20 @@ def test_three_channel_fixed_cells_at_63x_need_one_optics_set_per_dye(microscope
     assert microscope._optics_key(frames[0], "EGFP") == microscope._optics_key(frames[1], "EGFP")
 
 
+def test_three_channel_fixed_cells_at_63x_stay_near_the_browser_budget():
+    """DAPI, GFP and mCherry channels at 63x: OTFs stored once per |dz| (imaging.psf_mirror_symmetric)
+    bring the view from ~562 MB to ~413 MB (budget 400 MB; the specimen spectra are the rest)."""
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    frames = [replace(_settings(cube, (laser_nm,)), objective_name="63x / 1.40 Oil")
+              for cube, laser_nm in ((DAPI_CUBE, 405.0), (GFP_CUBE, 488.0), (RED_CUBE, 561.0))]
+    microscope.set_view(frames)
+    calls = 1
+    while not microscope.build_optics(frames, time_budget_ms=400.0):
+        calls += 1
+        assert calls < 200, "preparation never finishes"
+    assert microscope.view_memory_mb(frames) < 450.0
+
+
 def test_preparing_several_frames_over_the_budget_finishes():
     """build_optics keeps every imager of the frames it prepares: dropping one to make room
     for the next frame would rebuild it on the next call, forever (seen with a full budget)."""

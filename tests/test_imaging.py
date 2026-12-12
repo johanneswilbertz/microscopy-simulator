@@ -7,7 +7,7 @@ import pytest
 
 from microscope_sim.imager_cache import ImagerCache
 from microscope_sim.imaging import EXACT_BEAD_LIMIT, ImagingSetup, WidefieldImager
-from microscope_sim.presets import OBJECTIVES
+from microscope_sim.presets import OBJECTIVES, WATER
 from microscope_sim.psf import psf_3d, psf_plane_energy_nm2, radial_psf
 from microscope_sim.specimens import Bead, Ellipsoid, PointCloud, Specimen, bead_slide
 from microscope_sim.cells import cell_culture, cultured_cell
@@ -321,3 +321,31 @@ def test_added_changes_image_like_a_specimen_that_contains_them():
     np.testing.assert_allclose(imager.image_at(0.5), expected, atol=1e-3 * np.abs(expected).max())
     imager.set_changes(None)  # removing the changes restores the plain image
     np.testing.assert_allclose(imager.image_at(0.5), plain, atol=1e-3 * np.abs(plain).max())
+
+
+def test_a_z_symmetric_psf_stores_each_defocus_distance_once():
+    """Without an immersion mismatch the PSF at -dz equals the one at +dz: the table holds each
+    |dz| once (up to half the memory) and gives exactly the OTFs of the full table."""
+    from microscope_sim.imaging import OtfBuilder, otf_defocus_um
+    dz = otf_defocus_um(SMALL, _single_bead(z_um=0.5), (-3.0, 6.0))
+    full, mirrored = OtfBuilder(SMALL, dz, mirrored=False), OtfBuilder(SMALL, dz)
+    full.advance(), mirrored.advance()
+    steps = np.rint(np.abs(dz) / SMALL.z_step_um).astype(np.intp)
+    assert mirrored.otfs.shape[0] == steps.max() + 1 < full.otfs.shape[0]  # here 45 of 75 planes
+    np.testing.assert_allclose(mirrored.otfs[steps], full.otfs, atol=1e-6)
+
+
+@pytest.mark.parametrize("lens_medium, symmetric", [(None, True), (WATER, False)])
+def test_defocus_blur_is_the_same_above_and_below_focus_only_without_aberration(lens_medium, symmetric):
+    """A bead looks the same 1 um above and below focus with the right immersion; with water
+    under an oil lens (spherical aberration) it does not, and every signed defocus is stored."""
+    from dataclasses import replace
+    from microscope_sim.imaging import otf_defocus_um
+    setup = replace(SMALL, lens_medium=lens_medium)
+    z_step_um = setup.z_step_um
+    specimen = _single_bead(z_um=10 * z_step_um)
+    imager = WidefieldImager(setup, specimen, (-3.0, 6.0))
+    above, below = (imager.image_at((10 + m) * z_step_um) for m in (7, -7))
+    assert np.allclose(above, below, rtol=1e-4, atol=1e-6 * above.max()) == symmetric
+    full = otf_defocus_um(setup, specimen, (-3.0, 6.0)).size
+    assert (imager.otfs.shape[0] < full) == symmetric
