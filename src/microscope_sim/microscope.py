@@ -54,7 +54,7 @@ from .illumination import beam_radius_um, field_mean, irradiance_profile
 from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
-from .spectra import usable_laser_lines_nm
+from .spectra import imaging_wavelength_nm, usable_laser_lines_nm
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
@@ -227,12 +227,12 @@ class VirtualMicroscope:
         return effective_numerical_aperture(objective, self.lens_medium(settings) or objective.immersion)
 
     def rms_aberration_waves(self, settings: AcquisitionSettings) -> float:
-        """Wavefront error at the emission wavelength of the brightest dye in view."""
+        """Wavefront error at the imaging wavelength of the brightest dye in view."""
         objective = OBJECTIVES[settings.objective_name]
         medium = self.lens_medium(settings) or objective.immersion
         photons = self.dye_photons(settings)
         brightest = max(photons, key=photons.get) if any(photons.values()) else EGFP.name
-        return rms_aberration_waves(objective, medium, self.fluorophores[brightest].emission_wavelength_nm)
+        return rms_aberration_waves(objective, medium, self.imaging_wavelength_nm(settings, brightest))
 
     def dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Photons per molecule of each dye in the specimen reaching the camera (spectra.py)."""
@@ -258,11 +258,16 @@ class VirtualMicroscope:
             if n >= MIN_PHOTONS_PER_MOLECULE and n >= MIN_RELATIVE_SIGNAL * brightest
         ]
 
+    def imaging_wavelength_nm(self, settings: AcquisitionSettings, label: str) -> float:
+        """Wavelength a dye is imaged at through this light path: the mean wavelength of its light
+        reaching the camera; bleed-through borrows the dye's own channel (spectra.imaging_wavelength_nm)."""
+        return imaging_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
+
     def _imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
-        """(setup, stage position) identifying the imager for one dye."""
+        """(setup, stage position) identifying the imager for one dye, imaged at its imaging wavelength."""
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
-            self.fluorophores[label].emission_wavelength_nm,
+            self.imaging_wavelength_nm(settings, label),
             camera_pixel_size_um=self.camera.pixel_size_um,
             lens_medium=self.lens_medium(settings),
         )
@@ -282,16 +287,16 @@ class VirtualMicroscope:
     def _builder(self, settings: AcquisitionSettings, label: str):
         return self._imagers.builder(*self._optics_key(settings, label), group=self._optics_group(settings))
 
-    def imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager:
+    def imager(self, settings: AcquisitionSettings, label: str, keep_recent: int = 1) -> WidefieldImager:
         """Cached image-formation engine for one dye, objective and stage position.
 
         All imagers of the current view stay cached together (one per visible
         dye and channel, see `set_view`), so they never push each other out of
-        the memory budget.
+        the memory budget; so do the `keep_recent` most recently used ones.
         """
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
-        keep = max(1, self._view_imagers, len(self.visible_dyes(settings)))
+        keep = max(1, keep_recent, self._view_imagers, len(self.visible_dyes(settings)))
         imager = self._imagers.get(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um,
                                    keep_recent=keep, group=self._optics_group(settings))
         imager.set_changes(self.stress_cloud(settings.specimen_name, label))
@@ -399,11 +404,14 @@ class VirtualMicroscope:
         (2) the specimen at this stage position, (3) the image at the current
         focus. The remaining OTFs are finished later, by `prefetch`. Returns
         True when every frame is ready. Unfinished computations for settings
-        outside the current view are dropped to free memory.
+        outside the current view are dropped to free memory. The imagers of all
+        these frames are kept, even over the memory budget: dropping one to make
+        room for the next would rebuild it on the next call, forever.
         """
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         worked = False  # any step done in this call
         jobs = [(settings, label) for settings in frames for label in self.visible_dyes(settings)]
+        keep = len(jobs)  # every imager of these frames (each job is used once per call, see below)
         self._imagers.keep_builders({
             self._optics_key(s, label) for s in frames + self._view_frames for label in self.visible_dyes(s)
         })
@@ -423,11 +431,11 @@ class VirtualMicroscope:
                 thick = focus_range_um[1] - focus_range_um[0] > THICK_SPECIMEN_UM
                 if thick and worked:
                     return False  # drawing all depths for the haze takes ~1 s: start it in a fresh slice
-                self.imager(settings, label)
+                self.imager(settings, label, keep)
                 worked = True
                 if time.perf_counter() >= deadline_s:
                     return False
-            imager = self.imager(settings, label)
+            imager = self.imager(settings, label, keep)
             while not imager.ready_at(edge_um):  # 3. images at the current focus
                 imager.prefetch(edge_um, max_planes=1)
                 worked = True
