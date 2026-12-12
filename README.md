@@ -280,6 +280,11 @@ The figures go to `validation/figures/` (not tracked by git); give another folde
 - Add pytest tests for every new optical or detector feature.
 - See [CLAUDE.md](CLAUDE.md) for the full project rules.
 
+## How to Cite
+
+If you use the simulator in teaching or research, please cite it: see [CITATION.cff](CITATION.cff),
+or use the **"Cite this repository"** button on the GitHub page (APA and BibTeX).
+
 ## Licence
 
 Copyright (c) 2026 Johannes Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg).

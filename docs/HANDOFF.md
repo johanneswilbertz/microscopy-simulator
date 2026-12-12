@@ -97,8 +97,8 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    and camera in H2-H4; light maps and the dye-density scan now cover the 5x field). H2+H3 done
    (2026-12-12): Colibri 7 LEDs through set 90 HE, sequential LED switching only (AUDIT). H4 started (ORCA-Flash4.0 LT preset from the
    datasheet plus assumed gain/offset/QE curve; `scripts/photon_transfer.py` for the E3
-   measurement); open: paste the E3 results into presets.py. Next
-   R2 CITATION.cff, R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,
+   measurement); open: paste the E3 results into presets.py. R2 CITATION.cff done
+   (2026-12-13, no ORCID yet). Next R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,
    R7 load/update timing on student laptops.
 6. **Roadmap:** slide mini-map (with U4 stage travel per specimen, U5 focus-depth gauge);
    snapshot + metadata export.

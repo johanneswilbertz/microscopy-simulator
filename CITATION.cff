@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this simulator in teaching or research, please cite it as below."
+title: "Widefield Microscopy Simulator"
+abstract: "A virtual widefield microscope (fluorescence and transmitted light) that runs in the web browser, for teaching the physical trade-offs of light microscopy."
+type: software
+authors:
+  - given-names: Johannes
+    family-names: Wilbertz
+    affiliation: "IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)"
+version: 0.1.0
+license: BSD-3-Clause
+repository-code: "https://github.com/johanneswilbertz/microscopy-simulator"
+url: "https://johanneswilbertz.github.io/microscopy-simulator/"
+keywords:
+  - microscopy
+  - widefield fluorescence
+  - teaching
+  - simulation
+  - optics
+  - WebAssembly
