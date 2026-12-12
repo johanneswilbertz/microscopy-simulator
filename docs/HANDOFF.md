@@ -6,7 +6,7 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-11 (computer A, before a weekend on computer B).*
+*Last updated: 2026-12-12 (computer B: P3 fixed, M1 memory reduction added).*
 
 ---
 
@@ -15,7 +15,7 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 | Branch | State |
 |---|---|
 | `main` (a977b67) | Everything up to PR #54 merged, plus the corrected copyright name in LICENSE files. Tests: **549 passed, 4 skipped**. |
-| `fix/bleed-through-wavelength` (afe3c27) | **P3**, pushed, **not ready: do not open/merge the PR yet** (see §3, item 1). Tests: 551 passed, 4 skipped. |
+| `fix/bleed-through-wavelength` | **P3**, fixed (see §3, item 1); PR to open and merge. |
 | `docs/handoff` | This file. Merge it so `main` carries the notes. |
 | `docs/audit-backlog` (local only, computer A) and `origin/docs/audit-zstack-done` | Old versions of the audit list, superseded by `docs/AUDIT_2026-12.md` on main. Do not merge; can be deleted. |
 | Other remote branches (`feat/...`, `fix/...`) | Already merged; can be deleted on GitHub. |
@@ -45,34 +45,46 @@ with a ready-to-paste title and description. After "merged", check with `git fet
 
 ## 3. Open tasks (in agreed order)
 
-1. **P3 (`fix/bleed-through-wavelength`, afe3c27): DO NOT MERGE YET.** All tests pass, but a cost
-   check on computer A found a real problem. Imaging each dye at its detected wavelength gives
-   bleed-through its own optics (fixed cells, three channels at 63x: DAPI 452 nm, EGFP-through-DAPI
-   462 nm, EGFP 522 nm, mCherry 612 nm = 4 optics builders, ~527 MB). That exceeds the 400 MB
-   budget, and `build_optics` then **never finishes** (old code: 2.8 s, 174 MB). At 10x it finishes
-   but needs 372 MB instead of 256 MB. To do: find why the builders do not share the diffraction
-   integral (`_optics_group` / `psf.ScaledProfiles`) or why they cost so much at 63x; options are
-   sharing one profile set across wavelengths, snapping detected wavelengths to a few shared values
-   (e.g. 10 nm steps, or reusing the dye's own-channel optics when the PSF width differs by < ~5 %),
-   and making sure preparation can never loop forever when a view exceeds the budget (that guard is
-   worth adding in any case). Add a test: three-channel fixed cells at 63x prepare within the budget.
-   Measurement recipe: build `frames` for the DAPI, GFP and mCherry cubes, loop
-   `microscope.build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`;
-   old behaviour = patch `microscope.detected_wavelength_nm` to return the emission peak.
-2. **P4 `fix/visible-dyes-threshold`**: `visible_dyes` drops dyes by per-molecule ratio
+1. **P3 (`fix/bleed-through-wavelength`): fixed on computer B (2026-12-12), PR to merge.** Findings:
+   the endless preparation was an older bug, not P3's: it also happened before P3 whenever several
+   frames were prepared without `set_view` (`build_optics` evicted one frame's imager to make room
+   for the next and rebuilt it forever); `build_optics` now keeps every imager of the frames it
+   prepares. Sharing the diffraction integral saves time, not memory (OTFs are per wavelength).
+   Fix chosen by the user: a dye is imaged at its detected wavelength in its own channels (the cube
+   passes >= half of what its best single-band cube passes); faint bleed-through borrows that best
+   cube's wavelength and optics (`spectra.imaging_wavelength_nm`). Fixed cells, DAPI/GFP/mCherry
+   channels at 63x: 3 optics sets, 562 MB (P3 before the fix: 4 sets, 771 MB; before P3: 565 MB).
+2. **M1 memory reduction** (new, 2026-12-12; position in the order still to be agreed): the
+   three-channel 63x view of fixed cells needs ~562 MB, above the 400 MB browser budget, so
+   "Large setup" shows (as it did before P3). Per dye at 63x: ~100-120 MB of OTFs (e.g. 141 planes
+   x 640 x 321 float32) plus ~80 MB for the rendered specimen. Ideas, none tried yet: store OTFs
+   as float16 (halves them; check that the image error is invisible), keep only OTF planes near the
+   current focus and recompute others on demand, or crop OTFs to the optical band (as the coarse
+   haze already does). Goal: a three-channel 63x view under 400 MB with no visible change.
+   Measurement: build `frames` for the DAPI, GFP and mCherry cubes, `set_view(frames)`, loop
+   `build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`.
+3. **P4 `fix/visible-dyes-threshold`**: `visible_dyes` drops dyes by per-molecule ratio
    (`MIN_RELATIVE_SIGNAL = 1e-3`), ignoring how much dye there is; threshold on expected peak
    photons per pixel vs read noise instead.
-3. **U3 `fix/no-light-warning`**: when no excitation reaches any dye, say so instead of letting
+4. **U3 `fix/no-light-warning`**: when no excitation reaches any dye, say so instead of letting
    auto contrast stretch read noise into "grain".
-4. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):
+5. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):
    H1-H4 (AxioObserver objectives, Colibri 7 LEDs, filter set 90 HE, measured ORCA camera),
    R2 CITATION.cff, R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,
    R7 load/update timing on student laptops.
-5. **Roadmap:** slide mini-map (with U4 stage travel per specimen, U5 focus-depth gauge);
+6. **Roadmap:** slide mini-map (with U4 stage travel per specimen, U5 focus-depth gauge);
    snapshot + metadata export.
-6. **Later:** U8 readouts, U10 accessibility, U11/U12 responsiveness, cleanup P5, P7-P9.
-7. **Postponed until all of the above exist:** guided challenges and end-to-end browser tests
+7. **Later:** U8 readouts, U10 accessibility, U11/U12 responsiveness, cleanup P5, P7-P9.
+8. **Postponed until all of the above exist:** guided challenges and end-to-end browser tests
    (do not start earlier; `pytest-playwright` would need approval).
+
+**Computer B is slower than computer A** (user, 2026-12-12), and student laptops may be in the same
+speed class, so slow steps there are a real signal for R7 and U11/U12, not just test noise. Do not
+compare its timings with numbers from computer A. Two timing tests fail or are borderline there,
+also on `main`: `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close`
+(first step of the thick bead block at 63x 1.7-1.9 s CPU, limit 1.0 s) and
+`test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (~1.5 s, limit 1.5 s). Full suite on
+computer B with P3: 552 passed, 2 failed (these two), 4 skipped.
 
 Possible follow-ups noted but not scheduled: the first 10x view of the leaf has one ~1.5 s
 preparation step in the browser; depth-dependent spherical aberration (oil lens into water).
