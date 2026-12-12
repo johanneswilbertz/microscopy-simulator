@@ -57,7 +57,7 @@ from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
 from .spectra import imaging_wavelength_nm, usable_laser_lines_nm
-from .specimens import Specimen, bead_block, bead_slide, microsphere_slide
+from .specimens import Specimen, bead_block, bead_slide, microsphere_slide, peak_column_density_per_um2
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
 from .worm import c_elegans
@@ -91,11 +91,11 @@ def stage_limit_um(specimen_name: str) -> float:
     return STAGE_LIMITS_UM.get(specimen_name, STAGE_LIMIT_UM)
 ILLUMINATIONS = ("Fluorescence", "Transmitted light")
 
-# A dye is left out of the image when it delivers fewer photons per molecule
-# than this (absolute, far below read noise even for a bright vesicle) or less
-# than this fraction of the brightest dye in the view (invisible next to it).
-MIN_PHOTONS_PER_MOLECULE = 1.0e-4
-MIN_RELATIVE_SIGNAL = 1.0e-3
+# A dye is drawn when its expected signal in the densest spot of the slide reaches this
+# multiple of the read noise per pixel (see `visible_dyes`). Fainter dyes would not show in
+# one frame, yet each costs a full set of images (in thick specimens ~2x memory and time).
+VISIBLE_MULTIPLE_OF_READ_NOISE = 1.0
+DYE_DENSITY_TILE_UM = 2.0  # tiles over which a dye's peak amount per area is taken
 # Slow preparations for which the app shows a quick preview while the exact
 # optics are computed in the background (see `build_optics`).
 PREVIEW_REASONS = ("startup", "objective", "immersion", "color")
@@ -169,6 +169,7 @@ class VirtualMicroscope:
         self._imagers = ImagerCache(memory_budget_mb)
         self._specimens: dict[str, Specimen] = {}
         self._dye_specimens: dict[tuple[str, str], Specimen] = {}
+        self._peak_densities: dict[tuple[str, str], float] = {}
         self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
@@ -250,15 +251,36 @@ class VirtualMicroscope:
         }
 
     def visible_dyes(self, settings: AcquisitionSettings) -> list[str]:
-        """Dyes contributing a visible signal to this view (the others are not computed; none in brightfield)."""
+        """Dyes contributing a visible signal to this view (the others are not computed; none in brightfield).
+
+        A dye counts if its expected peak signal per (binned) pixel reaches
+        the read noise (VISIBLE_MULTIPLE_OF_READ_NOISE), however faint next to the
+        brightest dye: bleed-through of an abundant dye must show (`peak_signal_e`).
+        """
         if settings.transmitted:
             return []
+        threshold_e = VISIBLE_MULTIPLE_OF_READ_NOISE * self.camera.read_noise_e * settings.binning  # binned: noise x b
         photons = self.dye_photons(settings)
-        brightest = max(photons.values(), default=0.0)
-        return [
-            label for label, n in photons.items()
-            if n >= MIN_PHOTONS_PER_MOLECULE and n >= MIN_RELATIVE_SIGNAL * brightest
-        ]
+        return [label for label, n in photons.items() if self.peak_signal_e(settings, label, n) >= threshold_e]
+
+    def peak_signal_e(self, settings: AcquisitionSettings, label: str, photons_per_molecule: float) -> float:
+        """Expected electrons per (binned) pixel from one dye in the densest spot of the slide:
+        photons per molecule x peak molecules per um^2 x pixel area at the sample x QE."""
+        pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, OBJECTIVES[settings.objective_name].magnification)
+        area_um2 = (pixel_um / 1000.0 * settings.binning) ** 2
+        density = self.dye_peak_density_per_um2(settings.specimen_name, label)
+        return photons_per_molecule * density * area_um2 * self.camera.quantum_efficiency
+
+    def dye_peak_density_per_um2(self, name: str, label: str) -> float:
+        """Peak molecules per um^2 of one dye, seen from above (specimens.peak_column_density_per_um2;
+        computed once per specimen and dye)."""
+        if (name, label) not in self._peak_densities:
+            low_um, high_um = self.focus_range_um(name)
+            self._peak_densities[(name, label)] = peak_column_density_per_um2(
+                self.dye_specimen(name, label), self._beam_map_half_extent_um(name), (low_um - 2.0, high_um + 2.0),
+                DYE_DENSITY_TILE_UM,
+            )
+        return self._peak_densities[(name, label)]
 
     def imaging_wavelength_nm(self, settings: AcquisitionSettings, label: str) -> float:
         """Wavelength a dye is imaged at through this light path: the mean wavelength of its light

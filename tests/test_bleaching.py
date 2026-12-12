@@ -97,11 +97,14 @@ def test_far_away_sample_stays_fresh():
 
 def test_bleaching_dims_every_focal_plane_equally():
     """Widefield light passes through the whole sample: each point is dimmed by
-    the same factor at every focus position."""
+    the same factor at every focus position. (One dye: mCherry alone in its channel. In the GFP
+    channel DAPI bleed-through bleaches at another rate, and the mix changes with focus.)"""
     microscope = VirtualMicroscope(seed=0)
-    near, far = GFP_40X, replace(GFP_40X, focus_um=4.0)
+    red = replace(GFP_40X, filter_cube_name="mCherry (561 / 610-60)", lasers_on_nm=(561.0,))
+    near, far = red, replace(red, focus_um=4.0)
+    assert microscope.visible_dyes(red) == ["mCherry"]
     before = [microscope.mean_photon_image(s) for s in (near, far)]
-    microscope.illuminate([(GFP_40X, 1.0)], 30.0)
+    microscope.illuminate([(red, 1.0)], 30.0)
     ratios = [microscope.mean_photon_image(s) / b for s, b in zip((near, far), before)]
     bright = (before[0] > before[0].mean()) & (before[1] > before[1].mean())
     assert np.allclose(ratios[0][bright], ratios[1][bright], rtol=1e-3)

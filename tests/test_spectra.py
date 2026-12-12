@@ -84,7 +84,33 @@ def test_each_cube_is_dominated_by_its_own_dye(microscope):
         photons = microscope.dye_photons(_settings(cube, (laser_nm,)))
         assert max(photons, key=photons.get) == dye
         assert dye in microscope.visible_dyes(_settings(cube, (laser_nm,)))
-    assert microscope.visible_dyes(_settings(GFP_CUBE, (488.0,))) == ["EGFP"]
+
+
+def test_abundant_bleed_through_is_visible(microscope):
+    """A dye is imaged when its expected peak signal per pixel reaches the read noise: few photons
+    per molecule from a dense stain still add up (DAPI in the GFP channel, ~4x the read noise;
+    mCherry there, ~0.7x, joins at higher power and exposure)."""
+    assert microscope.visible_dyes(_settings(GFP_CUBE, (488.0,))) == ["DAPI", "EGFP"]
+    bright = replace(_settings(GFP_CUBE, (488.0,), power_mw=10.0), exposure_ms=1000.0)
+    assert microscope.visible_dyes(bright) == ["DAPI", "EGFP", "mCherry"]
+
+
+def test_dyes_far_below_the_read_noise_stay_hidden(microscope):
+    """EGFP's tail through the mCherry filter is ~10^4 x below the read noise: not imaged."""
+    settings = _settings(RED_CUBE, (561.0,))
+    assert microscope.visible_dyes(settings) == ["mCherry"]
+    threshold_e = microscope.camera.read_noise_e
+    egfp_e = microscope.peak_signal_e(settings, "EGFP", microscope.dye_photons(settings)["EGFP"])
+    assert 0.0 < egfp_e < 1e-3 * threshold_e
+
+
+def test_peak_signal_scales_with_photons_and_pixel_area(microscope):
+    """Signal = photons/molecule x molecules/um^2 x pixel area x QE: linear in each factor."""
+    settings = _settings(GFP_CUBE, (488.0,))
+    one_e = microscope.peak_signal_e(settings, "EGFP", 1.0)
+    assert microscope.peak_signal_e(settings, "EGFP", 2.0) == pytest.approx(2 * one_e)
+    binned = replace(settings, binning=2)
+    assert microscope.peak_signal_e(binned, "EGFP", 1.0) == pytest.approx(4 * one_e)
 
 
 def test_empty_cube_gives_a_dark_frame(microscope):
@@ -151,8 +177,9 @@ def test_bleed_through_is_imaged_at_the_dye_s_own_channel_wavelength():
     assert imaging_wavelength_nm(EGFP, DAPI_CUBE) == detected_wavelength_nm(EGFP, GFP_CUBE)  # not 462 nm
     assert imaging_wavelength_nm(EGFP, RED_CUBE) == detected_wavelength_nm(EGFP, GFP_CUBE)  # not 596 nm
     assert imaging_wavelength_nm(MCHERRY, RED_CUBE) == detected_wavelength_nm(MCHERRY, RED_CUBE)
-    # DAPI's broad tail puts over half its best channel's light through the GFP filter: a channel of its own
-    assert imaging_wavelength_nm(DAPI, GFP_CUBE) == detected_wavelength_nm(DAPI, GFP_CUBE)
+    # DAPI's tail passes the GFP filter well, but 488 nm barely excites it: bleed-through, own optics
+    assert imaging_wavelength_nm(DAPI, GFP_CUBE) == detected_wavelength_nm(DAPI, DAPI_CUBE)
+    assert imaging_wavelength_nm(MCHERRY, GFP_CUBE) == detected_wavelength_nm(MCHERRY, RED_CUBE)
     assert imaging_wavelength_nm(EGFP, QUAD_CUBE) == detected_wavelength_nm(EGFP, QUAD_CUBE)
 
 
@@ -162,6 +189,7 @@ def test_three_channel_fixed_cells_at_63x_need_one_optics_set_per_dye(microscope
     frames = [replace(_settings(cube, (laser_nm,)), objective_name="63x / 1.40 Oil")
               for cube, laser_nm in ((DAPI_CUBE, 405.0), (GFP_CUBE, 488.0), (RED_CUBE, 561.0))]
     assert microscope.visible_dyes(frames[0]) == ["DAPI", "EGFP"]
+    assert microscope.visible_dyes(frames[1]) == ["DAPI", "EGFP", "mCherry"]  # bleed-through reuses optics
     keys = {microscope._optics_key(s, dye) for s in frames for dye in microscope.visible_dyes(s)}
     assert len(keys) == 3
     assert microscope._optics_key(frames[0], "EGFP") == microscope._optics_key(frames[1], "EGFP")

@@ -57,8 +57,7 @@ def test_prefetch_finishes_within_its_time_budget(microscope):
 
 def test_slider_update_is_fast_once_focus_is_cached(microscope):
     """Power/exposure/display changes: new noise + display only (< 100 ms target)."""
-    settings = _settings()
-    microscope.acquire(settings)
+    microscope.acquire(_settings(laser_power_mw=0.5))  # DAPI bleed-through shows from ~0.25 mW: built once
     start = time.perf_counter()
     for power_mw in (0.05, 0.2, 0.5):
         frame = microscope.acquire(_settings(laser_power_mw=power_mw))
