@@ -588,6 +588,7 @@ def rasterize(
     size_px: int,
     z_planes_um: np.ndarray,
     include_beads: bool = True,
+    linear_z_beads: bool = False,
 ) -> np.ndarray:
     """Fluorophores per voxel on a grid of shape (n_z, size_px, size_px).
 
@@ -602,6 +603,10 @@ def rasterize(
     an isolated bead's peak up to ~10 % dimmer and wider than in reality,
     so the imager places beads exactly in Fourier space when there are few
     of them (see `bead_spectrum`) and uses this path for dense specimens.
+
+    `linear_z_beads` (quick previews, coarse planes): beads shared linearly
+    between the two nearest planes. Cubic weights are partly negative; on
+    planes far apart a bead in focus on such a plane shows as a dark pixel.
     """
     z_planes_um = np.asarray(z_planes_um, dtype=float)
     dz_um = float(z_planes_um[1] - z_planes_um[0]) if z_planes_um.size > 1 else 1.0
@@ -614,7 +619,7 @@ def rasterize(
         _deposit_blob(volume, blob, grid)
     if include_beads:
         for bead in specimen.beads:
-            _deposit_bead(volume, bead, grid)
+            _deposit_bead(volume, bead, grid, linear_z_beads)
     for cloud in specimen.clouds:  # always drawn on the grid: far too many points for exact placement
         _deposit_points(volume, cloud.positions_um, cloud.fluorophores, grid)
     for filaments in specimen.filaments:
@@ -634,12 +639,16 @@ def _overlaps_grid(ellipsoid: Ellipsoid, grid: _Grid) -> bool:
     return abs(cx) - half_x_um < half_grid_um and abs(cy) - half_y_um < half_grid_um
 
 
-def _deposit_bead(volume: np.ndarray, bead: Bead, grid: _Grid) -> None:
-    """Bilinear in XY, cubic in Z; total amount and centroid are preserved."""
+def _deposit_bead(volume: np.ndarray, bead: Bead, grid: _Grid, linear_z: bool = False) -> None:
+    """Bilinear in XY, cubic (or with `linear_z` linear) in Z; total amount and centroid are preserved."""
     iz, iy, ix = grid.continuous_index(*bead.position_um)
     y0, x0 = int(np.floor(iy)), int(np.floor(ix))
     fy, fx = iy - y0, ix - x0
-    first, z_weights = cubic_weights(float(iz))
+    if linear_z:
+        first = int(np.floor(iz))
+        z_weights = (1.0 - (iz - first), iz - first)
+    else:
+        first, z_weights = cubic_weights(float(iz))
     for dy, wy in ((0, 1 - fy), (1, fy)):
         for dx, wx in ((0, 1 - fx), (1, fx)):
             if not (0 <= y0 + dy < grid.size_px and 0 <= x0 + dx < grid.size_px):

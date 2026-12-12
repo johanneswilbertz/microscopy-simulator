@@ -92,7 +92,10 @@ also on `main`: `test_thick_specimen.py::test_preparation_runs_in_short_steps_an
 computer B with P3: 552 passed, 2 failed (these two), 4 skipped.
 
 Possible follow-ups noted but not scheduled: the first 10x view of the leaf has one ~1.5 s
-preparation step in the browser; depth-dependent spherical aberration (oil lens into water).
+preparation step in the browser; depth-dependent spherical aberration (oil lens into water);
+in the quick preview of thick specimens (slab engine), a sharp in-focus bead has a faint dark ring
+(~1 % of its peak, from the band-cropped Gaussian near OTFs; `fix/preview-bead-streaks` fixed the
+widefield preview's crosses and dark pixels only).
 
 ## 4. Decisions the user has made (do not re-ask)
 

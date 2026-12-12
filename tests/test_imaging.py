@@ -349,3 +349,19 @@ def test_defocus_blur_is_the_same_above_and_below_focus_only_without_aberration(
     assert np.allclose(above, below, rtol=1e-4, atol=1e-6 * above.max()) == symmetric
     full = otf_defocus_um(setup, specimen, (-3.0, 6.0)).size
     assert (imager.otfs.shape[0] < full) == symmetric
+
+
+@pytest.mark.parametrize("objective_name", ["10x / 0.30 Dry", "40x / 0.75 Dry", "63x / 1.40 Oil", "100x / 1.45 Oil"])
+def test_quick_preview_of_an_in_focus_bead_does_not_ring(objective_name):
+    """The preview (coarse pixels, Gaussian PSF) draws beads on the grid and samples its PSF at
+    pixel centers: no negative ringing (the dotted crosses through in-focus vesicles) and the
+    bead's light is the same as in the exact image."""
+    from microscope_sim.imaging import gaussian_otfs, otf_defocus_um, otf_table_defocus_um, preview_setup
+    setup = ImagingSetup(OBJECTIVES[objective_name], WAVELENGTH_NM, image_size_px=64, padding_px=16)
+    quick = preview_setup(setup)
+    specimen = _single_bead(x_um=0.37 * quick.pixel_size_nm / 1000.0)  # off a pixel center
+    otfs = gaussian_otfs(quick, otf_table_defocus_um(quick, otf_defocus_um(quick, specimen, (-1.0, 1.0))), sampled=True)
+    preview = WidefieldImager(quick, specimen, (-1.0, 1.0), otfs=otfs).image_at(0.0)  # as VirtualMicroscope builds it
+    assert preview.min() >= -1e-5 * preview.max()
+    exact = WidefieldImager(setup, specimen, (-1.0, 1.0)).image_at(0.0)
+    assert preview.sum() == pytest.approx(exact.sum(), rel=0.03)

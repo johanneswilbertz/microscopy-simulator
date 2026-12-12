@@ -98,6 +98,7 @@ class ImagingSetup:
     axial_oversampling: float = 2.0
     lens_medium: ImmersionMedium | None = None  # medium under the lens; None = design medium
     allow_subpixels: bool = True  # False for quick previews: always compute on the camera grid
+    exact_beads: bool = True  # False for quick previews: beads drawn on the pixel grid (see below)
 
     @property
     def pixel_size_nm(self) -> float:
@@ -313,14 +314,20 @@ class OtfBuilder:
 
 def preview_setup(setup: ImagingSetup) -> ImagingSetup:
     """A 4x cheaper setup for quick previews: half the pixels per axis (twice the
-    pixel size), fewer depth planes and no sub-pixels."""
+    pixel size), fewer depth planes and no sub-pixels.
+
+    Beads are drawn on the pixel grid, not placed exactly in Fourier space: exact
+    placement needs an OTF that has faded out at the grid's Nyquist frequency.
+    The preview's coarse pixels and Gaussian PSF break that (at 63x the OTF is
+    still ~0.5 there), and the cut-off spectrum rings into dotted crosses along
+    x and y through every in-focus bead."""
     return replace(
         setup, camera_pixel_size_um=2 * setup.camera_pixel_size_um, image_size_px=setup.image_size_px // 2,
-        padding_px=setup.padding_px // 2, axial_oversampling=1.0, allow_subpixels=False,
+        padding_px=setup.padding_px // 2, axial_oversampling=1.0, allow_subpixels=False, exact_beads=False,
     )
 
 
-def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray) -> np.ndarray:
+def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray, sampled: bool = False) -> np.ndarray:
     """Approximate OTFs for quick previews (Gaussian PSF model, no diffraction integral).
 
     Each plane's PSF is a Gaussian whose variance is the in-focus core,
@@ -328,19 +335,36 @@ def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray) -> np.ndarray:
     geometric defocus blur, sigma_g = |dz| NA / sqrt(n^2 - NA^2) / 2. Light is
     conserved (OTF = 1 at zero frequency); rings and the exact haze shape are
     missing, which is fine for the second or so a preview is shown.
+
+    With `sampled`, the Gaussian is sampled at the pixel centers (normalized to
+    sum 1) and its discrete transform is used: a kernel that is positive
+    everywhere, so it cannot ring. The plain transform is cut off at the grid's
+    Nyquist frequency, where a Gaussian narrower than ~1 pixel (coarse preview
+    pixels) is still large: that cut gives dark fringes and crosses around
+    bright points.
     """
     medium = setup.lens_medium or setup.objective.immersion
     na = effective_numerical_aperture(setup.objective, medium)
     n = setup.objective.immersion.refractive_index
     pixel_um = setup.internal_pixel_size_nm / 1000.0
     size = setup.internal_padded_size_px
-    fy2, fx2 = sfft.fftfreq(size, d=pixel_um) ** 2, sfft.rfftfreq(size, d=pixel_um) ** 2
     sigma0_um = 0.21 * setup.emission_wavelength_nm / 1000.0 / na
     otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
     for i, dz_um in enumerate(defocus_um):
         variance = sigma0_um**2 + (abs(dz_um) * na / math.sqrt(n**2 - na**2) / 2.0) ** 2
-        otfs[i] = np.outer(np.exp(-2 * np.pi**2 * variance * fy2), np.exp(-2 * np.pi**2 * variance * fx2))
+        line = _sampled_gaussian_transfer(size, pixel_um, variance) if sampled else (
+            np.exp(-2 * np.pi**2 * variance * sfft.fftfreq(size, d=pixel_um) ** 2))
+        otfs[i] = np.outer(line, line[:size // 2 + 1])
     return otfs
+
+
+def _sampled_gaussian_transfer(size_px: int, pixel_um: float, variance_um2: float) -> np.ndarray:
+    """Discrete transform (fft layout, real) of a 1D Gaussian sampled at the pixel centers of a
+    periodic grid and normalized to sum 1: the aliased, never-negative counterpart of
+    exp(-2 pi^2 variance f^2)."""
+    x_um = pixel_um * ((np.arange(size_px) + size_px // 2) % size_px - size_px // 2)
+    kernel = np.exp(-0.5 * x_um**2 / variance_um2)
+    return sfft.fft(kernel / kernel.sum()).real
 
 
 def _subpixel_alignment_ramp(size_px: int, subpixels: int) -> np.ndarray:
@@ -483,8 +507,9 @@ class WidefieldImager:
         s = self.setup
         size, pixel_nm = s.internal_padded_size_px, s.internal_pixel_size_nm
         beads = self._beads_on_grid(specimen)
-        exact = len(beads) <= EXACT_BEAD_LIMIT
-        volume = rasterize(specimen, pixel_nm, size, self.z_planes_um, include_beads=not exact)
+        exact = s.exact_beads and len(beads) <= EXACT_BEAD_LIMIT
+        volume = rasterize(specimen, pixel_nm, size, self.z_planes_um, include_beads=not exact,
+                           linear_z_beads=not s.exact_beads)
         spectra = sfft.rfft2(volume)  # float32 in -> complex64 out
         if exact and beads:
             plane_weights = np.zeros((len(beads), spectra.shape[0]))
