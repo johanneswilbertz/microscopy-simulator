@@ -115,11 +115,23 @@ def imaging_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
     extra set (~200 MB at 63x). The faint ghost's PSF is then up to ~15 % too
     wide or too narrow, which is invisible at bleed-through levels of a few percent.
     """
-    singles = [c for c in FILTER_CUBES.values() if len(c.emission_bands_nm) == 1]
-    home = max(singles, key=lambda c: channel_brightness(fluorophore, c))
-    if channel_brightness(fluorophore, cube) >= OWN_CHANNEL_FRACTION * channel_brightness(fluorophore, home):
+    if is_own_channel(fluorophore, cube):
         return detected_wavelength_nm(fluorophore, cube)
-    return detected_wavelength_nm(fluorophore, home)
+    return detected_wavelength_nm(fluorophore, home_cube(fluorophore))
+
+
+@lru_cache(maxsize=None)
+def home_cube(fluorophore: Fluorophore) -> FilterCube:
+    """The single-band cube in which the dye looks brightest (`channel_brightness`)."""
+    singles = [c for c in FILTER_CUBES.values() if len(c.emission_bands_nm) == 1]
+    return max(singles, key=lambda c: channel_brightness(fluorophore, c))
+
+
+def is_own_channel(fluorophore: Fluorophore, cube: FilterCube) -> bool:
+    """True if the cube shows the dye at least OWN_CHANNEL_FRACTION as bright as its home cube;
+    otherwise the dye only bleeds through."""
+    best = channel_brightness(fluorophore, home_cube(fluorophore))
+    return channel_brightness(fluorophore, cube) >= OWN_CHANNEL_FRACTION * best
 
 
 @lru_cache(maxsize=None)

@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 
 from .aberrations import (
     effective_numerical_aperture, immersion_status, is_matched, medium_at_lens, mismatch_pupil_phase,
@@ -56,7 +57,7 @@ from .illumination import beam_radius_um, field_mean, irradiance_profile
 from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
-from .spectra import imaging_wavelength_nm, usable_laser_lines_nm
+from .spectra import imaging_wavelength_nm, is_own_channel, usable_laser_lines_nm
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide, peak_column_density_per_um2
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
@@ -100,6 +101,11 @@ DYE_DENSITY_TILE_UM = 2.0  # tiles over which a dye's peak amount per area is ta
 # optics are computed in the background (see `build_optics`).
 PREVIEW_REASONS = ("startup", "objective", "immersion", "color")
 PREVIEW_CACHE_SIZE = 8
+# Faint bleed-through (peak at most this fraction of the frame's brightest own-channel dye)
+# whose own channel is not on screen is imaged with the light preview engine (`light_dyes`):
+# a full engine costs ~140 MB at 63x, and a Gaussian blur at half resolution looks the same
+# at a few percent of the brightest signal.
+LIGHT_ENGINE_MAX_FRACTION = 0.02
 
 
 @dataclass(frozen=True)
@@ -298,6 +304,33 @@ class VirtualMicroscope:
         reaching the camera; bleed-through borrows the dye's own channel (spectra.imaging_wavelength_nm)."""
         return imaging_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
 
+    def light_dyes(self, settings: AcquisitionSettings) -> list[str]:
+        """Visible dyes imaged with the light preview engine (half resolution, Gaussian PSF):
+        bleed-through at most LIGHT_ENGINE_MAX_FRACTION of the frame's brightest own-channel
+        dye, whose own channel is not part of the view (`set_view`; there its full engine is
+        shared at no cost). Without an own-channel dye in the frame, every dye is exact."""
+        visible, photons = self.visible_dyes(settings), self.dye_photons(settings)
+        cube = LIGHT_PATHS[settings.filter_cube_name]
+        own = [label for label in visible if is_own_channel(self.fluorophores[label], cube)]
+        if not own:
+            return []
+        brightest_e = max(self.peak_signal_e(settings, label, photons[label]) for label in own)
+        shared = self._own_channel_engines_in_view()
+        return [label for label in visible if label not in own
+                and self.peak_signal_e(settings, label, photons[label]) <= LIGHT_ENGINE_MAX_FRACTION * brightest_e
+                and (self._imager_key(settings, label)[0], settings.specimen_name, label) not in shared]
+
+    def exact_dyes(self, settings: AcquisitionSettings) -> list[str]:
+        """Visible dyes imaged with the full (exact) engine: all but `light_dyes`."""
+        light = self.light_dyes(settings)
+        return [label for label in self.visible_dyes(settings) if label not in light]
+
+    def _own_channel_engines_in_view(self) -> set[tuple]:
+        """(setup, specimen, dye) of every dye imaged in its own channel by a frame of the view."""
+        return {(self._imager_key(s, label)[0], s.specimen_name, label) for s in self._view_frames
+                for label in self.visible_dyes(s)
+                if is_own_channel(self.fluorophores[label], LIGHT_PATHS[s.filter_cube_name])}
+
     def _imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
         """(setup, stage position) identifying the imager for one dye, imaged at its imaging wavelength."""
         setup = ImagingSetup(
@@ -331,7 +364,7 @@ class VirtualMicroscope:
         """
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
-        keep = max(1, keep_recent, self._view_imagers, len(self.visible_dyes(settings)))
+        keep = max(1, keep_recent, self._view_imagers, len(self.exact_dyes(settings)))
         imager = self._imagers.get(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um,
                                    keep_recent=keep, group=self._optics_group(settings))
         imager.set_changes(self.stress_cloud(settings.specimen_name, label))
@@ -340,15 +373,18 @@ class VirtualMicroscope:
     def view_memory_mb(self, frames: list[AcquisitionSettings]) -> float:
         """Memory held by the engines of these frames (e.g. all channels on screen; one engine
         per visible dye), shared optics counted once."""
-        keys = []
+        keys, light = [], {}
         for settings in frames:
             focus_range_um = self.focus_range_um(settings.specimen_name)
-            for label in self.visible_dyes(settings):
+            for label in self.exact_dyes(settings):
                 setup, stage_um = self._imager_key(settings, label)
                 key = (setup, self.dye_specimen(settings.specimen_name, label), focus_range_um, stage_um)
                 if key not in keys:
                     keys.append(key)
-        return self._imagers.memory_mb_of(keys)
+            for label in self.light_dyes(settings):
+                imager = self._preview_imager(settings, label)
+                light[id(imager)] = imager
+        return self._imagers.memory_mb_of(keys) + ImagerCache.light_memory_mb(list(light.values()))
 
     def memory_heavy(self, frames: list[AcquisitionSettings]) -> bool:
         """True if the frames on screen alone exceed the memory budget (kept anyway: they are
@@ -373,7 +409,7 @@ class VirtualMicroscope:
             return "specimen"
         edge_um = self._focus_edge_um(settings)[0]
         focus_range_um = self.focus_range_um(settings.specimen_name)
-        for label in self.visible_dyes(settings):
+        for label in self.exact_dyes(settings):
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
             if not self._imagers.has_otfs_at(setup, specimen, focus_range_um, edge_um):
@@ -404,7 +440,7 @@ class VirtualMicroscope:
         room for another."""
         self._view_frames = list(frames)
         self._view_imagers = len({
-            (self._imager_key(s, label), s.specimen_name, label) for s in frames for label in self.visible_dyes(s)
+            (self._imager_key(s, label), s.specimen_name, label) for s in frames for label in self.exact_dyes(s)
         })
 
     def optics_ready(self, settings: AcquisitionSettings) -> bool:
@@ -412,7 +448,7 @@ class VirtualMicroscope:
         edge_um = self._focus_edge_um(settings)[0]
         return all(
             self._imagers.has_otfs_at(*self._optics_key(settings, label), edge_um)
-            for label in self.visible_dyes(settings)
+            for label in self.exact_dyes(settings)
         )
 
     def frame_ready(self, settings: AcquisitionSettings) -> bool:
@@ -420,7 +456,7 @@ class VirtualMicroscope:
         if not self.optics_ready(settings):
             return False
         edge_um = self._focus_edge_um(settings)[0]
-        for label in self.visible_dyes(settings):
+        for label in self.exact_dyes(settings):
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
             if not self._imagers.has(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um):
@@ -445,10 +481,10 @@ class VirtualMicroscope:
         """
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         worked = False  # any step done in this call
-        jobs = [(settings, label) for settings in frames for label in self.visible_dyes(settings)]
+        jobs = [(settings, label) for settings in frames for label in self.exact_dyes(settings)]
         keep = len(jobs)  # every imager of these frames (each job is used once per call, see below)
         self._imagers.keep_builders({
-            self._optics_key(s, label) for s in frames + self._view_frames for label in self.visible_dyes(s)
+            self._optics_key(s, label) for s in frames + self._view_frames for label in self.exact_dyes(s)
         })
         for settings, label in jobs:
             setup, stage_um = self._imager_key(settings, label)
@@ -548,10 +584,14 @@ class VirtualMicroscope:
         edge_um, extra_um = self._focus_edge_um(settings)
         photons = self.dye_photons(settings)
         image = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
+        light = self.light_dyes(settings)
         for label in self.visible_dyes(settings):
             if preview:
                 half = self._preview_imager(settings, label).image_at(edge_um)
                 dye_image = np.repeat(np.repeat(half, 2, axis=0), 2, axis=1) / 4.0
+            elif label in light:  # faint bleed-through: smooth (bilinear) upsampling, no 2 x 2 blocks
+                half = self._preview_imager(settings, label).image_at(edge_um)
+                dye_image = ndimage.zoom(half, 2, order=1, grid_mode=True, mode="nearest") / 4.0
             else:
                 dye_image = self.imager(settings, label).image_at(edge_um)
             weight = self.illumination(settings)

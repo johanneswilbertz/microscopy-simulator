@@ -229,6 +229,50 @@ def test_three_channel_fixed_cells_at_63x_stay_near_the_browser_budget():
     assert microscope.view_memory_mb(frames) < 450.0
 
 
+def test_faint_bleed_through_alone_uses_the_light_engine():
+    """One GFP channel at 63x: DAPI and mCherry bleed through (visible), but at < 2 % of EGFP's
+    peak and without their own channels on screen they use the light preview engine, so the
+    view stays well under the 400 MB budget (all exact: 413 MB, "Large setup")."""
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    settings = replace(_settings(GFP_CUBE, (488.0,)), objective_name="63x / 1.40 Oil")
+    microscope.set_view([settings])
+    microscope.acquire(settings)
+    assert microscope.exact_dyes(settings) == ["EGFP"]
+    assert microscope.light_dyes(settings) == ["DAPI", "mCherry"]
+    assert microscope.view_memory_mb([settings]) < 250.0 and not microscope.memory_heavy([settings])
+
+
+def test_bleed_through_shares_full_engines_when_its_channel_is_on_screen(microscope):
+    frames = [_settings(cube, (laser_nm,)) for cube, laser_nm in ((DAPI_CUBE, 405.0), (GFP_CUBE, 488.0), (RED_CUBE, 561.0))]
+    microscope.set_view(frames)
+    assert all(microscope.light_dyes(frame) == [] for frame in frames)
+    microscope.set_view([frames[1]])
+    assert microscope.light_dyes(frames[1]) == ["DAPI"]
+    microscope.set_view([])  # the module's microscope is shared: leave no view behind
+
+
+def test_a_frame_without_its_own_dye_is_imaged_exactly(microscope):
+    """Cy5 cube on DAPI/EGFP/mCherry cells: only mCherry bleed-through is there, and auto contrast
+    stretches it to full scale, so it gets the exact engine."""
+    settings = replace(_settings(CY5_CUBE, (640.0,), power_mw=10.0), exposure_ms=1000.0)
+    microscope.set_view([settings])
+    assert microscope.visible_dyes(settings) == ["mCherry"] and microscope.light_dyes(settings) == []
+    microscope.set_view([])
+
+
+def test_the_light_engine_looks_like_the_exact_one():
+    """Same frame with faint bleed-through imaged light vs exact: < 0.1 % of the peak apart."""
+    microscope = VirtualMicroscope(seed=0)
+    settings = replace(_settings(GFP_CUBE, (488.0,), power_mw=10.0), exposure_ms=1000.0)
+    microscope.set_view([settings])
+    assert microscope.light_dyes(settings) == ["DAPI", "mCherry"]
+    light = microscope.mean_photon_image(settings)
+    own_channels = [_settings(DAPI_CUBE, (405.0,)), _settings(RED_CUBE, (561.0,))]
+    microscope.set_view([settings, *own_channels])
+    exact = microscope.mean_photon_image(settings)
+    assert np.abs(light - exact).max() < 1e-3 * exact.max()
+
+
 def test_preparing_several_frames_over_the_budget_finishes():
     """build_optics keeps every imager of the frames it prepares: dropping one to make room
     for the next frame would rebuild it on the next call, forever (seen with a full budget)."""

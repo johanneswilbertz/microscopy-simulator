@@ -80,6 +80,11 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    the delay annoying): scan only +/- 400 um for the statistically uniform slides (cell cultures,
    beads: same result, ~3x faster); keep the full scan for structured specimens (zebrafish yolk
    would be 0.35x too low in +/- 400 um).
+   *Fixed after merge (`fix/bleed-through-light-imager`):* P4 made a single GFP channel at 63x/100x
+   image DAPI and mCherry bleed-through with full engines (413/467 MB, "Large setup"). Faint
+   bleed-through (<= 2 % of the frame's brightest own-channel dye) whose own channel is not on
+   screen now uses the light preview engine (`VirtualMicroscope.light_dyes`): 178/200 MB, image
+   differs < 0.1 % of the peak. In multi-channel views it still shares the full engines.
 4. **U3 `fix/no-light-warning` (2026-12-12).** Done: when no laser line is on, or none that is on
    passes the cube's excitation filter (single-channel mode only; channel presets always match),
    a note under the image (always shown, chosen by the user) names the blocked lines, the cube's

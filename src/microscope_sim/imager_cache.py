@@ -208,6 +208,11 @@ class ImagerCache:
         return self._memory_of([self._imagers[k] for k in keys if k in self._imagers], [], [])
 
     @staticmethod
+    def light_memory_mb(imagers: list) -> float:
+        """Memory of imagers kept outside the cache (e.g. the light preview engines), shared optics once."""
+        return ImagerCache._memory_of(imagers, [], [])
+
+    @staticmethod
     def _memory_of(imagers, builders, profile_builders) -> float:
         unique_optics = {id(im.otfs): im.otfs.nbytes for im in imagers}
         unique_optics.update({id(_shared_optics(b)): _shared_optics(b).nbytes for b in builders})
