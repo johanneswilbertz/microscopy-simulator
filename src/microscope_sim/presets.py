@@ -449,6 +449,8 @@ class Channel:
     Simultaneous excitation: all channel lasers through the quad dichroic,
     and a filter wheel in front of the camera puts `wheel_emission_band_nm`
     (one window of the quad dichroic) into the beam for this channel's frame.
+    LED microscope (AxioObserver): its one multiband cube stays in place and
+    only this channel's LED (`led_nm`) is on during its frame.
     """
 
     name: str
@@ -456,16 +458,17 @@ class Channel:
     cube_name: str
     wheel_emission_band_nm: tuple[float, float]  # (center, full width)
     color_rgb: tuple[float, float, float]  # false color in the overlay (0-1)
+    led_nm: float = 0.0  # Colibri 7 LED for this channel behind set 90 HE
 
 
 CHANNELS: dict[str, Channel] = {
     channel.name: channel
     for channel in (
         # Blue / green / magenta / red; grey is kept for the transmitted-light channel.
-        Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0)),
-        Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0)),
-        Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0)),
-        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.15, 0.15)),
+        Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0), led_nm=385.0),
+        Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0), led_nm=470.0),
+        Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0), led_nm=567.0),
+        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.15, 0.15), led_nm=625.0),
     )
 }
 
@@ -584,6 +587,9 @@ def microscope_of(objective_name: str) -> MicroscopeModel:
 # is slow, a fast emission filter wheel is ~10x faster; lasers switch in us (AOTF).
 CUBE_TURRET_SWITCH_S: float = 0.5
 FILTER_WHEEL_SWITCH_S: float = 0.05
+# LED microscope: switching LEDs takes microseconds; between frames the camera and software
+# need a few ms (assumed 10 ms; Colibri 7 with hardware triggering).
+LED_SWITCH_S: float = 0.01
 # Multi-channel with a DIC frame: the motorized analyzer moves into the emission path
 # for the DIC frame (and out for fluorescence, where it would block ~60 % of the light).
 ANALYZER_SWITCH_S: float = 0.5

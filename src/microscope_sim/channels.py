@@ -7,6 +7,13 @@ differs is the excitation and the light path:
   own laser line. Each dye is lit only during its own frame, and bleed-through
   comes only from overlapping spectra. Changing the cube turret between
   channels is slow (presets.CUBE_TURRET_SWITCH_S).
+- Sequential with LED switching (the AxioObserver): one multiband cube (set 90
+  HE) stays in place and only the channel's LED is on during its frame. Fast
+  (no turret move, presets.LED_SWITCH_S) and each dye is lit only in its own
+  frame, but the cube's other emission bands also pass the other dyes that
+  this LED excites a little (multiband crosstalk). Simultaneous excitation is
+  not possible there: without an emission filter wheel, all lit dyes would
+  land in the same frame.
 - Simultaneous excitation: all channel lasers stay on through the quad-band
   dichroic for the whole acquisition, and a fast emission filter wheel picks
   each channel's emission band (presets.emission_wheel_path). Faster, but every
@@ -28,13 +35,15 @@ from dataclasses import dataclass, replace
 
 from .microscope import AcquisitionSettings
 from .presets import (
-    ANALYZER_SWITCH_S, CHANNELS, CUBE_TURRET_SWITCH_S, DIC_POSITION, FILTER_WHEEL_SWITCH_S, TRANSMITTED_CHANNEL,
-    emission_wheel_path,
+    ANALYZER_SWITCH_S, CHANNELS, CUBE_TURRET_SWITCH_S, DEFAULT_LED_INTENSITY_PERCENT, DIC_POSITION,
+    FILTER_WHEEL_SWITCH_S, LED_SWITCH_S, TRANSMITTED_CHANNEL, emission_wheel_path,
 )
 
 SEQUENTIAL = "Sequential"
 SIMULTANEOUS = "Simultaneous excitation"
-EXCITATION_MODES = (SEQUENTIAL, SIMULTANEOUS)
+EXCITATION_MODES = (SEQUENTIAL, SIMULTANEOUS)  # laser microscope: the student chooses
+LED_SEQUENTIAL = "Sequential (LED switching)"  # LED microscope: the only mode
+SWITCH_S = {SEQUENTIAL: CUBE_TURRET_SWITCH_S, SIMULTANEOUS: FILTER_WHEEL_SWITCH_S, LED_SEQUENTIAL: LED_SWITCH_S}
 
 
 @dataclass(frozen=True)
@@ -44,6 +53,7 @@ class ChannelSetting:
     channel_name: str
     laser_power_mw: float  # 0 for the transmitted channel (its lamp is set for transmitted light)
     exposure_ms: float
+    led_intensity_percent: float = DEFAULT_LED_INTENSITY_PERCENT  # LED microscope only
 
 
 def _fluorescence(channels: list[ChannelSetting]) -> list[ChannelSetting]:
@@ -58,7 +68,7 @@ def channel_acquisitions(
     base: AcquisitionSettings, channels: list[ChannelSetting], mode: str
 ) -> dict[str, AcquisitionSettings]:
     """Settings of every channel's camera frame (same sample, focus, stage and camera as `base`)."""
-    if mode not in EXCITATION_MODES:
+    if mode not in SWITCH_S:
         raise ValueError(f"unknown excitation mode {mode!r}")
     if mode == SIMULTANEOUS:  # every channel laser is on during every fluorescence frame
         lines = sorted((CHANNELS[c.channel_name].laser_nm, c.laser_power_mw) for c in _fluorescence(channels))
@@ -68,10 +78,13 @@ def channel_acquisitions(
         if setting.channel_name == TRANSMITTED_CHANNEL:  # lamp, turret, aperture and bias come from `base`
             acquisitions[setting.channel_name] = replace(
                 base, illumination="Transmitted light", exposure_ms=setting.exposure_ms, lasers_on_nm=(),
-                laser_power_mw=())
+                laser_power_mw=(), leds_on_nm=())
             continue
         channel = CHANNELS[setting.channel_name]
-        if mode == SEQUENTIAL:
+        if mode == LED_SEQUENTIAL:  # the multiband cube of `base` stays; only this channel's LED is on
+            light = dict(leds_on_nm=(channel.led_nm,), led_intensity_percent=setting.led_intensity_percent,
+                         lasers_on_nm=(), laser_power_mw=())
+        elif mode == SEQUENTIAL:
             light = dict(filter_cube_name=channel.cube_name, lasers_on_nm=(channel.laser_nm,),
                          laser_power_mw=setting.laser_power_mw)
         else:
@@ -90,7 +103,7 @@ def analyzer_swap_s(channels: list[ChannelSetting], condenser: str) -> float:
 def acquisition_time_s(channels: list[ChannelSetting], mode: str, condenser: str = "Brightfield") -> float:
     """Time for one multi-channel image: all exposures, the light-path changes between them, and the
     analyzer move for a DIC frame (`condenser`: turret position of the transmitted channel)."""
-    switch_s = CUBE_TURRET_SWITCH_S if mode == SEQUENTIAL else FILTER_WHEEL_SWITCH_S
+    switch_s = SWITCH_S[mode]
     return (sum(c.exposure_ms for c in channels) / 1000.0 + switch_s * max(0, len(channels) - 1)
             + analyzer_swap_s(channels, condenser))
 
@@ -100,11 +113,11 @@ def illumination_time_s(
 ) -> dict[str, float]:
     """How long each fluorescence channel's laser lights the sample per multi-channel image.
 
-    Sequential: only during its own exposure. Simultaneous: during the whole
+    Sequential (also LED switching): only during its own exposure. Simultaneous: during the whole
     acquisition, including the other channels' exposures and filter changes,
     except the transmitted exposure (lasers blanked).
     """
-    if mode == SEQUENTIAL:
+    if mode != SIMULTANEOUS:
         return {c.channel_name: c.exposure_ms / 1000.0 for c in _fluorescence(channels)}
     transmitted = _transmitted(channels)
     total_s = acquisition_time_s(channels, mode, condenser) - (transmitted.exposure_ms / 1000.0 if transmitted else 0.0)

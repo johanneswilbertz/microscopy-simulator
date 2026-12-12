@@ -52,14 +52,15 @@ def _():
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
     from microscope_sim.channels import (
-        EXCITATION_MODES, ChannelSetting, acquisition_time_s, channel_acquisitions, illumination_schedule,
-        illumination_time_s,
+        EXCITATION_MODES, LED_SEQUENTIAL, ChannelSetting, acquisition_time_s, channel_acquisitions,
+        illumination_schedule, illumination_time_s,
     )
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
-        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
+        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
+        LED_SEQUENTIAL_NOTE,
     )
     from microscope_sim.spectra import excitation_band_edges_nm
     from microscope_sim.focus import contact_focus_position_um
@@ -89,6 +90,7 @@ def _():
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
         CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
         excitation_band_edges_nm, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+        FIXED_CUBE_NOTE, LED_SEQUENTIAL, LED_SEQUENTIAL_NOTE,
     )
 
 
@@ -543,6 +545,24 @@ def _(
             })
             for channel in presets.CHANNELS.values()
         }),
+        # The same rows for the LED microscope: each channel's LED behind its one multiband cube.
+        "led_channels": mo.ui.dictionary({
+            channel.name: mo.ui.dictionary({
+                "on": mo.ui.checkbox(
+                    value=channel.name != "Cy5",
+                    label=HELP["led_channel_on"].label.format(channel=channel.name, led_nm=channel.led_nm),
+                ),
+                "led_intensity_percent": mo.ui.slider(
+                    steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=presets.DEFAULT_LED_INTENSITY_PERCENT,
+                    show_value=True, full_width=True, label=HELP["channel_led_intensity_percent"].label,
+                ),
+                "exposure_ms": mo.ui.slider(
+                    steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
+                    label=HELP["channel_exposure_ms"].label,
+                ),
+            })
+            for channel in presets.CHANNELS.values()
+        }),
         # Multi-channel: a transmitted-light frame (lamp, turret, aperture and bias are the controls
         # of transmitted-light mode, shown in its card).
         "transmitted_channel": mo.ui.dictionary({
@@ -566,6 +586,18 @@ def _(
                 label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
             )
             for nm in presets.LASER_LINES_NM
+        }),
+        # LED microscope, single channel: the LEDs and one intensity slider per LED.
+        "leds": mo.ui.multiselect(
+            options={f"{nm:.0f} nm": nm for nm in presets.COLIBRI_7.lines_nm}, value=["470 nm"],
+            label=HELP["leds"].label,
+        ),
+        "led_intensity_percent": mo.ui.dictionary({
+            f"{nm:.0f} nm": mo.ui.slider(
+                steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=presets.DEFAULT_LED_INTENSITY_PERCENT,
+                show_value=True, full_width=True, label=f"{HELP['led_intensity_percent'].label}, {nm:.0f} nm",
+            )
+            for nm in presets.COLIBRI_7.lines_nm
         }),
         "exposure_ms": mo.ui.slider(
             steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
@@ -760,16 +792,21 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 
 @app.cell
 def _(
-    AcquisitionSettings, ChannelSetting, acquisition_time_s, channel_acquisitions, controls, focus_drive,
-    photobleaching, shutter, stage_view,
+    AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, controls,
+    focus_drive, photobleaching, shutter, stage_view,
 ):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
     transmitted = controls["illumination"].value == "Transmitted light"
     # Transmitted light shows one image (multi-channel is fluorescence only, for now).
     multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not transmitted
-    excitation_mode = controls["excitation_mode"].value
-    _lasers_nm = tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
+    # The LED microscope (AxioObserver) has no lasers and one cube; its channels switch LEDs.
+    _model = presets.MICROSCOPES[controls["microscope"].value]
+    _led = _model.led_source is not None
+    excitation_mode = LED_SEQUENTIAL if _led else controls["excitation_mode"].value
+    _lasers_nm = () if _led else tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
+    _leds_nm = tuple(sorted(float(nm) for nm in controls["leds"].value)) if _led else ()
+    _cube = controls["filter_cube"].value
     settings = AcquisitionSettings(
         specimen_name=controls["specimen"].value,
         objective_name=controls["objective"].value[controls["microscope"].value],
@@ -779,8 +816,10 @@ def _(
         binning=int(controls["binning"].value),
         stage_xy_um=tuple(float(v) for v in stage_view.widget.stage_um),
         immersion_name=controls["immersion"].value,
-        filter_cube_name=controls["filter_cube"].value,
+        filter_cube_name=_cube if _cube in _model.filter_cube_names else _model.filter_cube_names[0],
         lasers_on_nm=_lasers_nm,
+        leds_on_nm=_leds_nm,
+        led_intensity_percent=tuple(float(controls["led_intensity_percent"].value[f"{nm:.0f} nm"]) for nm in _leds_nm),
         illumination=controls["illumination"].value,
         lamp_percent=float(controls["lamp_percent"].value),
         condenser_na=round(float(controls["condenser_na"].value), 2),
@@ -788,8 +827,9 @@ def _(
         dic_bias_nm=float(controls["dic_bias_nm"].value),
     )
     channel_settings = [
-        ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
-        for name, row in controls["channels"].value.items() if row["on"]
+        ChannelSetting(name, 0.0, float(row["exposure_ms"]), float(row["led_intensity_percent"])) if _led
+        else ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
+        for name, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]
     ]
     if controls["transmitted_channel"].value["on"]:
         channel_settings.append(ChannelSetting(
@@ -999,7 +1039,9 @@ def _(
     _irradiance = {}
     for _s in acquisitions.values():
         _irradiance.update(microscope.irradiance_w_per_cm2(_s))
-    _irradiance_text = " · ".join(f"{nm:.0f} nm {w:.2g}" for nm, w in sorted(_irradiance.items())) or "all lasers off"
+    _led = presets.microscope_of(settings.objective_name).led_source is not None
+    _irradiance_text = (" · ".join(f"{nm:.0f} nm {w:.2g}" for nm, w in sorted(_irradiance.items()))
+                        or ("no LED light passes the cube" if _led else "all lasers off"))
     if multi_channel:
         _rows = "\n".join(
             f"| {name} | {int(adu.max()):,} | {_saturated_percent(adu):.2f} % | {_photons(acquisitions[name])} |"
@@ -1014,7 +1056,7 @@ def _(
 | Measurement | Value |
 |---|---|
 | Time per multi-channel image | {acquisition_time_s(channel_settings, excitation_mode, settings.condenser):.2f} s |
-| Laser on per image | {" · ".join(f"{name} {s:.2f} s" for name, s in _on_s.items()) or "-"} |
+| {"LED" if _led else "Laser"} on per image | {" · ".join(f"{name} {s:.2f} s" for name, s in _on_s.items()) or "-"} |
 """
     else:
         _frame = frames_adu["Camera"]
@@ -1046,7 +1088,7 @@ def _(
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
 | Fluorescence remaining in view | {_remaining_text} |
 {_phototox_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
-| Irradiance per laser line | {_irradiance_text} W/cm² |
+| {"Irradiance per LED (part passing the cube)" if _led else "Irradiance per laser line"} | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
@@ -1061,8 +1103,8 @@ def _(
 
 @app.cell
 def _(
-    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, GREYED_OUT_REASONS, HELP, HIDDEN_SETTING_NOTE,
-    SPECIMEN_NOTES, controls,
+    CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
+    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls,
     display_controls, focus_drive, get_z_bottom, get_z_top, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
@@ -1119,13 +1161,15 @@ def _(
         note = mo.md(HIDDEN_SETTING_NOTE.format(label=HELP[key].label, value=shown_value))
         return mo.vstack([_shown(_item(key), show_all.value), _shown(note, changed and not show_all.value)], gap=0)
 
-    def _channel_card(name):
-        """One channel row: on/off, laser power, exposure, framed in the channel's false color."""
-        row = controls["channels"][name]
+    def _channel_card(name, led):
+        """One channel row: on/off, laser power (or LED intensity), exposure, framed in the channel's false color."""
+        row = controls["led_channels" if led else "channels"][name]
         r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
+        light = ("channel_led_intensity_percent", row["led_intensity_percent"]) if led else (
+            "channel_laser_power_mw", row["laser_power_mw"])
         parts = mo.vstack([
-            with_help("channel_on", row["on"], hints_on),
-            with_help("channel_laser_power_mw", row["laser_power_mw"], hints_on),
+            with_help("led_channel_on" if led else "channel_on", row["on"], hints_on),
+            with_help(*light, hints_on),
             with_help("channel_exposure_ms", row["exposure_ms"], hints_on),
         ], gap=0.4)
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
@@ -1161,7 +1205,9 @@ def _(
 
     _transmitted = controls["illumination"].value == "Transmitted light"
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
-    _frame_names = ([n for n, row in controls["channels"].value.items() if row["on"]]
+    _led_model = presets.MICROSCOPES[controls["microscope"].value]
+    _led = _led_model.led_source is not None
+    _frame_names = ([n for n, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]]
                     + ([presets.TRANSMITTED_CHANNEL] if controls["transmitted_channel"].value["on"] else [])
                     if _multi else ["Camera"])
 
@@ -1174,13 +1220,23 @@ def _(
     _objective = presets.OBJECTIVES[controls["objective"].value[_model]]
     _turrets = mo.vstack([_shown(with_help("objective", controls["objective"][name], hints_on), name == _model)
                           for name in presets.MICROSCOPES], gap=0)
+    # Laser and LED controls are both always rendered; only the chosen microscope's are shown.
     _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
-    _single_fluorescence = mo.vstack([_item("filter_cube"), _item("laser_lines")] + [
-        _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on)
-        for label in controls["laser_power_mw"]], gap=1.1)
+    _leds_on = {f"{float(nm):.0f} nm" for nm in controls["leds"].value}
+    _fixed_cube = mo.md(FIXED_CUBE_NOTE.format(cube=_led_model.filter_cube_names[0]))
+    _single_fluorescence = mo.vstack([
+        _shown(_item("filter_cube"), not _led), _shown(_fixed_cube, _led),
+        _shown(_item("laser_lines"), not _led), _shown(_item("leds"), _led)] + [
+        _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on and not _led)
+        for label in controls["laser_power_mw"]] + [
+        _shown(with_help("led_intensity_percent", controls["led_intensity_percent"][label], hints_on),
+               label in _leds_on and _led)
+        for label in controls["led_intensity_percent"]], gap=1.1)
     _multi_fluorescence = mo.vstack(
-        [_advanced("excitation_mode", EXCITATION_MODES[0], controls["excitation_mode"].value)]
-        + [_channel_card(name) for name in presets.CHANNELS], gap=1.1)
+        [_shown(_advanced("excitation_mode", EXCITATION_MODES[0], controls["excitation_mode"].value), not _led),
+         _shown(mo.md(LED_SEQUENTIAL_NOTE), _led)]
+        + [_shown(_channel_card(name, led=False), not _led) for name in presets.CHANNELS]
+        + [_shown(_channel_card(name, led=True), _led) for name in presets.CHANNELS], gap=1.1)
     _light_tab = mo.vstack([
         _shown(_item("acquisition_mode"), not _transmitted),
         _shown(_single_fluorescence, not _transmitted and not _multi),
@@ -1289,10 +1345,14 @@ def _(
     elif not multi_channel and not microscope.excitation_reaches_sample(settings):  # always shown: explains the grain
         _cube = presets.LIGHT_PATHS[settings.filter_cube_name]
         _matching = " or ".join(f"{nm:.0f} nm" for nm in microscope.matching_laser_lines_nm(settings))
-        _warning += mo.callout(mo.md(NO_EXCITATION_NOTES["blocked" if settings.lasers_on_nm else "no_laser"].format(
-            lines=" and ".join(f"{nm:.0f} nm" for nm in settings.lasers_on_nm), cube=_cube.name.split(" (")[0],
+        _led = presets.microscope_of(settings.objective_name).led_source is not None
+        _lines_on = settings.leds_on_nm if _led else settings.lasers_on_nm
+        _kind = ("blocked" if _lines_on else "no_laser") + ("_led" if _led and _lines_on else "")
+        _kind = "no_led" if _led and not _lines_on else _kind
+        _warning += mo.callout(mo.md(NO_EXCITATION_NOTES[_kind].format(
+            lines=" and ".join(f"{nm:.0f} nm" for nm in _lines_on), cube=_cube.name.split(" (")[0],
             bands=", ".join(f"{low:.0f}-{high:.0f} nm" for low, high in excitation_band_edges_nm(_cube)),
-            suggestion=f"the {_matching} line",
+            suggestion=f"the {_matching} {'LED' if _led else 'line'}",
         )), kind="warn").text
     elif display_controls["display_range"].value == manual_range_label:  # always shown: explains a flat image
         for _frame, _adu in frames_adu.items():
@@ -1478,12 +1538,20 @@ def _(mo):
         def channel_text(c):
             if record["acquisitions"][c.channel_name].transmitted:
                 return f"{c.channel_name} ({transmitted_light_summary(record['acquisitions'][c.channel_name])}), {c.exposure_ms:g} ms"
+            if record["acquisitions"][c.channel_name].leds_on_nm:
+                return f"{c.channel_name} LED {c.led_intensity_percent:g} %, {c.exposure_ms:g} ms"
             return f"{c.channel_name} {c.laser_power_mw:g} mW, {c.exposure_ms:g} ms"
 
         if record["multi_channel"]:
             light = f"{record['excitation_mode']}: " + " · ".join(map(channel_text, record["channel_settings"]))
         elif first.transmitted:
             light = transmitted_light_summary(first) + f" · {first.exposure_ms:g} ms"
+        elif first.leds_on_nm:
+            percent = (first.led_intensity_percent if isinstance(first.led_intensity_percent, tuple)
+                       else (first.led_intensity_percent,))
+            leds = " · ".join(f"{nm:.0f} nm" for nm in first.leds_on_nm)
+            light = (f"{first.filter_cube_name} · LEDs {leds} at {' / '.join(f'{p:g}' for p in percent)} % · "
+                     f"{first.exposure_ms:g} ms")
         else:
             lasers = " · ".join(f"{nm:.0f} nm" for nm in first.lasers_on_nm) or "none"
             power = first.laser_power_mw if isinstance(first.laser_power_mw, tuple) else (first.laser_power_mw,)
