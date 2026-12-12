@@ -68,9 +68,18 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    is acceptable or the warning threshold should change.
    Measurement: build `frames` for the DAPI, GFP and mCherry cubes, `set_view(frames)`, loop
    `build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`.
-3. **P4 `fix/visible-dyes-threshold`**: `visible_dyes` drops dyes by per-molecule ratio
-   (`MIN_RELATIVE_SIGNAL = 1e-3`), ignoring how much dye there is; threshold on expected peak
-   photons per pixel vs read noise instead.
+3. **P4 `fix/visible-dyes-threshold` (2026-12-12).** Done: a dye is imaged when its expected peak
+   signal per pixel reaches 1x the read noise (`VISIBLE_MULTIPLE_OF_READ_NOISE`; peak dye amount per
+   um^2 from `specimens.peak_column_density_per_um2`, cached per specimen and dye). Chosen by the
+   user over 0.1x, which imaged dyes too faint to see at ~2x memory and focus time in thick
+   specimens. Own-channel test uses excitation x emission (`spectra.channel_brightness`), so
+   bleed-through reuses the dye's own optics. Arabidopsis 63x GFP channel: 4 dyes, ~447 MB.
+   Browser cost: the estimate scans the whole stage travel once per specimen and dye, so the first
+   image of a newly chosen specimen comes ~1.1-1.4 s later for live cells (0.9 -> 2.0 s) and the
+   cytoskeleton (1.6 -> 3.0 s); other specimens unchanged. *Possible follow-up* (if the user finds
+   the delay annoying): scan only +/- 400 um for the statistically uniform slides (cell cultures,
+   beads: same result, ~3x faster); keep the full scan for structured specimens (zebrafish yolk
+   would be 0.35x too low in +/- 400 um).
 4. **U3 `fix/no-light-warning`**: when no excitation reaches any dye, say so instead of letting
    auto contrast stretch read noise into "grain".
 5. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):

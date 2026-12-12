@@ -31,7 +31,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .presets import FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FilterCube, Fluorophore
+from .presets import FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, LASER_LINES_NM, FilterCube, Fluorophore
 
 SHOULDER_AMPLITUDE = 0.35
 SHOULDER_SCALE = 1.2  # offset and width of the shoulder, in units of the red sigma
@@ -108,18 +108,28 @@ def detected_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
 def imaging_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
     """Wavelength the dye is imaged at through this cube (it sets the PSF width).
 
-    In one of the dye's own channels (the cube passes at least OWN_CHANNEL_FRACTION
-    of what its best single-band cube passes): the detected wavelength there.
-    Bleed-through into another channel borrows the detected wavelength of that
-    best cube, so it reuses those optics instead of a whole extra set (~200 MB at
-    63x). The faint ghost's PSF is then up to ~15 % too wide or too narrow, which
-    is invisible at bleed-through levels of a few percent.
+    In one of the dye's own channels (the cube makes it at least OWN_CHANNEL_FRACTION
+    as bright as its best single-band cube, `channel_brightness`): the detected
+    wavelength there. Bleed-through into another channel borrows the detected
+    wavelength of that best cube, so it reuses those optics instead of a whole
+    extra set (~200 MB at 63x). The faint ghost's PSF is then up to ~15 % too
+    wide or too narrow, which is invisible at bleed-through levels of a few percent.
     """
     singles = [c for c in FILTER_CUBES.values() if len(c.emission_bands_nm) == 1]
-    home = max(singles, key=lambda c: emission_fraction(fluorophore, c))
-    if emission_fraction(fluorophore, cube) >= OWN_CHANNEL_FRACTION * emission_fraction(fluorophore, home):
+    home = max(singles, key=lambda c: channel_brightness(fluorophore, c))
+    if channel_brightness(fluorophore, cube) >= OWN_CHANNEL_FRACTION * channel_brightness(fluorophore, home):
         return detected_wavelength_nm(fluorophore, cube)
     return detected_wavelength_nm(fluorophore, home)
+
+
+@lru_cache(maxsize=None)
+def channel_brightness(fluorophore: Fluorophore, cube: FilterCube) -> float:
+    """How bright the dye looks through this cube, relative units: relative excitation at the
+    best laser line the excitation filter passes, times the emission fraction it lets through
+    (e.g. DAPI passes the GFP emission filter well but is hardly excited at 488 nm)."""
+    lines_nm = usable_laser_lines_nm(cube, LASER_LINES_NM)
+    excitation = max((relative_excitation(fluorophore, nm) for nm in lines_nm), default=0.0)
+    return excitation * emission_fraction(fluorophore, cube)
 
 
 def usable_laser_lines_nm(cube: FilterCube, lasers_on_nm: tuple[float, ...]) -> tuple[float, ...]:

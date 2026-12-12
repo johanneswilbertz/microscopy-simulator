@@ -631,6 +631,24 @@ def rasterize(
     return volume.astype(np.float32)
 
 
+def peak_column_density_per_um2(
+    specimen: Specimen, half_extent_um: float, z_range_um: tuple[float, float], tile_um: float = 2.0,
+) -> float:
+    """Peak fluorophores per um^2 seen from above: the specimen summed along Z over
+    `z_range_um` and over tile_um x tile_um tiles, the densest tile within
+    +/- half_extent_um of the slide center.
+
+    Coarse on purpose (a few tiles per cell, three thick slabs): it tells how
+    bright a dye can look in the best spot of the slide, cheaply, without
+    imaging it (see VirtualMicroscope.visible_dyes).
+    """
+    low_um, high_um = z_range_um
+    planes_um = low_um + (np.arange(3) + 0.5) * (high_um - low_um) / 3
+    size_px = 2 * int(np.ceil(half_extent_um / tile_um))
+    column = rasterize(specimen, tile_um * 1000.0, size_px, planes_um).sum(axis=0)
+    return float(column.max()) / tile_um**2
+
+
 def _overlaps_grid(ellipsoid: Ellipsoid, grid: _Grid) -> bool:
     """Cheap bounding-box test: could any part of the ellipsoid land on the grid?"""
     half_grid_um = (grid.size_px // 2 + 1) * grid.pixel_um
