@@ -185,6 +185,47 @@ OBJECTIVES: dict[str, Objective] = {
         Objective("63x / 1.40 Oil Ph3", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8,
                   phase_ring="Ph3"),
         Objective("100x / 1.45 Oil", 100.0, 1.45, OIL, working_distance_mm=0.13, parfocal_error_um=0.6),
+        # Zeiss AxioObserver Z1 set of the lab comparison (AUDIT H1). The working distance is in
+        # the name: two 63x / 1.40 oil lenses with different working distances must differ.
+        # The water lens's correction collar stays at the right setting (no collar model yet).
+        Objective("5x / 0.16 Dry, WD 18.5 mm", 5.0, 0.16, AIR, working_distance_mm=18.5, parfocal_error_um=3.0),
+        Objective("10x / 0.45 Dry, WD 1.4 mm", 10.0, 0.45, AIR, working_distance_mm=1.4, parfocal_error_um=1.5),
+        Objective("10x / 0.45 Dry Ph1, WD 1.4 mm", 10.0, 0.45, AIR, working_distance_mm=1.4,
+                  parfocal_error_um=1.5, phase_ring="Ph1"),
+        Objective("20x / 0.80 Dry, WD 0.55 mm", 20.0, 0.80, AIR, working_distance_mm=0.55, parfocal_error_um=0.8),
+        Objective("20x / 0.80 Dry Ph2, WD 0.55 mm", 20.0, 0.80, AIR, working_distance_mm=0.55,
+                  parfocal_error_um=0.8, phase_ring="Ph2"),
+        Objective("63x / 1.40 Oil, WD 0.19 mm", 63.0, 1.40, OIL, working_distance_mm=0.19, parfocal_error_um=-0.6),
+        Objective("63x / 1.20 Water Corr, WD 0.28 mm", 63.0, 1.20, WATER, working_distance_mm=0.28,
+                  parfocal_error_um=0.5),
+        Objective("100x / 1.40 Oil, WD 0.17 mm", 100.0, 1.40, OIL, working_distance_mm=0.17, parfocal_error_um=0.4),
+    )
+}
+
+
+@dataclass(frozen=True)
+class MicroscopeModel:
+    """One microscope the student can work at: the objectives on its nosepiece (keys of
+    OBJECTIVES, in turret order) and the lens in place when the student sits down.
+    Light source, filter cubes and camera are shared for now (AUDIT H2-H4 add them here)."""
+
+    name: str
+    objective_names: tuple[str, ...]
+    default_objective: str
+
+    def __post_init__(self) -> None:
+        if self.default_objective not in self.objective_names:
+            raise ValueError(f"{self.default_objective!r} is not on the nosepiece of {self.name!r}")
+
+
+TEACHING_MICROSCOPE = "Teaching microscope"
+MICROSCOPES: dict[str, MicroscopeModel] = {
+    model.name: model
+    for model in (
+        MicroscopeModel(TEACHING_MICROSCOPE, tuple(name for name in OBJECTIVES if "WD" not in name),
+                        "40x / 0.75 Dry"),
+        MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
+                        "20x / 0.80 Dry, WD 0.55 mm"),
     )
 }
 

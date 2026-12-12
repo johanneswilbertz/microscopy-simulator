@@ -294,7 +294,7 @@ class VirtualMicroscope:
         if (name, label) not in self._peak_densities:
             low_um, high_um = self.focus_range_um(name)
             self._peak_densities[(name, label)] = peak_column_density_per_um2(
-                self.dye_specimen(name, label), self._beam_map_half_extent_um(name), (low_um - 2.0, high_um + 2.0),
+                self.dye_specimen(name, label), self._viewable_half_extent_um(name), (low_um - 2.0, high_um + 2.0),
                 DYE_DENSITY_TILE_UM,
             )
         return self._peak_densities[(name, label)]
@@ -754,6 +754,11 @@ class VirtualMicroscope:
         """Half width of maps that record light: the stage range plus the widest beam's reach."""
         widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
         return stage_limit_um(specimen_name) + BEAM_REACH * beam_radius_um(widest_fov_um) + 5.0
+
+    def _viewable_half_extent_um(self, specimen_name: str) -> float:
+        """Half width of the region any camera pixel can show: the stage range plus half the widest field."""
+        widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
+        return stage_limit_um(specimen_name) + widest_fov_um / 2
 
     def _bleach_map(self, specimen_name: str, label: str) -> BleachMap:
         if (specimen_name, label) not in self._bleach_maps:

@@ -92,7 +92,8 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    `didactic_help.NO_EXCITATION_NOTES`). The image stays physical (read noise). No note when the
    light passes but excites no dye (e.g. Cy5 cube on fixed cells): a real result to learn to read.
 5. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):
-   H1-H4 (AxioObserver objectives, Colibri 7 LEDs, filter set 90 HE, measured ORCA camera),
+   H1 done (2026-12-12, "Microscope" choice; `presets.MicroscopeModel` gets the light source, cubes
+   and camera in H2-H4; light maps and the dye-density scan now cover the 5x field). Next H2-H4 (AxioObserver objectives, Colibri 7 LEDs, filter set 90 HE, measured ORCA camera),
    R2 CITATION.cff, R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,
    R7 load/update timing on student laptops.
 6. **Roadmap:** slide mini-map (with U4 stage travel per specimen, U5 focus-depth gauge);

@@ -4,7 +4,7 @@ import dataclasses
 
 import pytest
 
-from microscope_sim.presets import AIR, OBJECTIVES, OIL, ImmersionMedium, Objective
+from microscope_sim.presets import AIR, MICROSCOPES, OBJECTIVES, OIL, WATER, ImmersionMedium, Objective
 
 
 @pytest.mark.parametrize("objective", OBJECTIVES.values(), ids=lambda o: o.name)
@@ -12,16 +12,22 @@ def test_preset_na_is_below_immersion_index(objective):
     assert objective.numerical_aperture < objective.immersion.refractive_index
 
 
-def test_high_na_presets_use_oil():
+def test_high_na_presets_use_an_immersion_liquid():
+    """NA = n sin(theta) > 1 needs a liquid with n > NA between lens and coverslip (oil or water)."""
     for objective in OBJECTIVES.values():
         if objective.numerical_aperture > 1.0:
-            assert objective.immersion == OIL
+            assert objective.immersion in (OIL, WATER)
+            assert objective.numerical_aperture < objective.immersion.refractive_index
 
 
 def test_working_distance_shrinks_with_magnification():
-    objectives = sorted(OBJECTIVES.values(), key=lambda o: o.magnification)
-    distances_mm = [o.working_distance_mm for o in objectives]
-    assert distances_mm == sorted(distances_mm, reverse=True)
+    """On each microscope: every higher-magnification lens works closer to the coverslip."""
+    for model in MICROSCOPES.values():
+        objectives = [OBJECTIVES[name] for name in model.objective_names]
+        for low in objectives:
+            for high in objectives:
+                if high.magnification > low.magnification:
+                    assert high.working_distance_mm < low.working_distance_mm, (model.name, high.name)
 
 
 def test_dry_objective_cannot_exceed_na_1():

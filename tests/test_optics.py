@@ -3,7 +3,7 @@
 import pytest
 
 from microscope_sim import optics
-from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, OBJECTIVES
+from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, MICROSCOPES, OBJECTIVES
 
 GFP_EMISSION_NM = 520.0
 OIL_63X = OBJECTIVES["63x / 1.40 Oil"]
@@ -64,15 +64,18 @@ def test_depth_of_field_known_value_10x_dry():
 
 
 def test_depth_of_field_shrinks_as_na_increases():
-    objectives = sorted(OBJECTIVES.values(), key=lambda o: o.numerical_aperture)
-    dofs_um = [
-        optics.depth_of_field_um(
-            GFP_EMISSION_NM, o.numerical_aperture, o.immersion.refractive_index,
-            o.magnification, CAMERA_PIXEL_SIZE_UM,
-        )
-        for o in objectives
-    ]
-    assert dofs_um == sorted(dofs_um, reverse=True)
+    """On one microscope and in one immersion medium, a higher NA gives a thinner focal layer. (Across
+    sets the camera term n e / (M NA) can win: 20x/0.80 has more depth of field than 40x/0.75.)"""
+    for model in MICROSCOPES.values():
+        lenses = [OBJECTIVES[name] for name in model.objective_names if OBJECTIVES[name].phase_ring is None]
+        for medium in {o.immersion for o in lenses}:
+            objectives = sorted((o for o in lenses if o.immersion == medium), key=lambda o: o.numerical_aperture)
+            dofs_um = [
+                optics.depth_of_field_um(GFP_EMISSION_NM, o.numerical_aperture, o.immersion.refractive_index,
+                                         o.magnification, CAMERA_PIXEL_SIZE_UM)
+                for o in objectives
+            ]
+            assert dofs_um == sorted(dofs_um, reverse=True), (model.name, medium.name)
 
 
 # --- Collection angle ------------------------------------------------------

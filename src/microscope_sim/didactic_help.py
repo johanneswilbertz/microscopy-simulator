@@ -30,6 +30,17 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels. "
         "Live cells are harmed by light: use as little as the image allows.",
     ),
+    "microscope": HelpEntry(
+        label="Microscope",
+        physics="Which microscope you sit at, each with its own objectives. The Zeiss AxioObserver Z1 "
+        "matches a real lab microscope, to compare simulated and real images. For now it shares the "
+        "teaching lasers, cubes and camera (its gentler LED light follows).",
+        image="Changes the objectives you can choose (magnification, NA, working distance); sample, "
+        "focus and light settings stay.",
+        trade_offs="Its 5x/0.16 lens shows a large field with 1.3 µm pixels, too coarse for its ~2 µm "
+        "resolution (undersampled). Its 63x/1.2 water lens collects less light than oil, but in watery "
+        "samples the focus moves as far as the lens (oil: ~0.88 µm per µm).",
+    ),
     "objective": HelpEntry(
         label="Objective",
         physics="Magnification (M) sets how large the sample appears on the camera; numerical "
