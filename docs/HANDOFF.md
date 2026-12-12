@@ -80,8 +80,12 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    the delay annoying): scan only +/- 400 um for the statistically uniform slides (cell cultures,
    beads: same result, ~3x faster); keep the full scan for structured specimens (zebrafish yolk
    would be 0.35x too low in +/- 400 um).
-4. **U3 `fix/no-light-warning`**: when no excitation reaches any dye, say so instead of letting
-   auto contrast stretch read noise into "grain".
+4. **U3 `fix/no-light-warning` (2026-12-12).** Done: when no laser line is on, or none that is on
+   passes the cube's excitation filter (single-channel mode only; channel presets always match),
+   a note under the image (always shown, chosen by the user) names the blocked lines, the cube's
+   band and the line to switch on (`VirtualMicroscope.excitation_reaches_sample`,
+   `didactic_help.NO_EXCITATION_NOTES`). The image stays physical (read noise). No note when the
+   light passes but excites no dye (e.g. Cy5 cube on fixed cells): a real result to learn to read.
 5. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):
    H1-H4 (AxioObserver objectives, Colibri 7 LEDs, filter set 90 HE, measured ORCA camera),
    R2 CITATION.cff, R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,

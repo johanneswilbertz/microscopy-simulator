@@ -132,6 +132,11 @@ def channel_brightness(fluorophore: Fluorophore, cube: FilterCube) -> float:
     return excitation * emission_fraction(fluorophore, cube)
 
 
+def excitation_band_edges_nm(cube: FilterCube) -> tuple[tuple[float, float], ...]:
+    """(low_nm, high_nm) of each excitation band: center -/+ half the full width."""
+    return tuple((center_nm - width_nm / 2, center_nm + width_nm / 2) for center_nm, width_nm in cube.excitation_bands_nm)
+
+
 def usable_laser_lines_nm(cube: FilterCube, lasers_on_nm: tuple[float, ...]) -> tuple[float, ...]:
     """Laser lines that are on and pass the cube's excitation filter."""
     return tuple(nm for nm in lasers_on_nm if _in_bands(nm, cube.excitation_bands_nm))

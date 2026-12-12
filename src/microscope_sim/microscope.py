@@ -42,7 +42,7 @@ from .photon_budget import (
 )
 from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
-    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM,
+    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
@@ -249,6 +249,17 @@ class VirtualMicroscope:
             )
             for label in specimen.labels
         }
+
+    def excitation_reaches_sample(self, settings: AcquisitionSettings) -> bool:
+        """False in fluorescence if no laser line is on, or none that is on passes the cube's
+        excitation filter: no dye is excited and the camera records only its read noise."""
+        if settings.transmitted:
+            return True
+        return bool(usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm))
+
+    def matching_laser_lines_nm(self, settings: AcquisitionSettings) -> tuple[float, ...]:
+        """The microscope's laser lines that pass this cube's excitation filter."""
+        return usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], LASER_LINES_NM)
 
     def visible_dyes(self, settings: AcquisitionSettings) -> list[str]:
         """Dyes contributing a visible signal to this view (the others are not computed; none in brightfield).

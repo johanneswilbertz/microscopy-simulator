@@ -108,6 +108,15 @@ def test_panel_notes_fill_in_with_the_real_camera():
     assert "Show all" in CAMERA_SHOW_ALL_NOTE
 
 
+def test_no_excitation_notes_fill_in():
+    from microscope_sim.didactic_help import NO_EXCITATION_NOTES
+
+    values = dict(lines="561 nm", cube="GFP", bands="470-500 nm", suggestion="the 488 nm line")
+    notes = {kind: NO_EXCITATION_NOTES[kind].format(**values) for kind in ("blocked", "no_laser")}
+    assert all("488 nm" in note and "read noise" in note for note in notes.values())
+    assert "561 nm" in notes["blocked"] and "470-500 nm" in notes["blocked"]
+
+
 def test_specimen_notes_belong_to_specimens_and_stay_short():
     from microscope_sim.didactic_help import SPECIMEN_NOTES
     from microscope_sim.microscope import SPECIMEN_FACTORIES
