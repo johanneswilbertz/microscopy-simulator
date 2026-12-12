@@ -32,11 +32,11 @@ HELP: dict[str, HelpEntry] = {
     ),
     "microscope": HelpEntry(
         label="Microscope",
-        physics="Which microscope you sit at, each with its own objectives. The Zeiss AxioObserver Z1 "
-        "matches a real lab microscope, to compare simulated and real images. For now it shares the "
-        "teaching lasers, cubes and camera (its gentler LED light follows).",
-        image="Changes the objectives you can choose (magnification, NA, working distance); sample, "
-        "focus and light settings stay.",
+        physics="Which microscope you sit at, each with its own objectives and light. The teaching "
+        "microscope has lasers and single-band cubes; the Zeiss AxioObserver Z1 (a real lab microscope) "
+        "has Colibri 7 LEDs and one quad-band cube.",
+        image="Changes the objectives and the light controls; sample and focus stay. LED light is "
+        "even across the field and much gentler than a focused laser.",
         trade_offs="Its 5x/0.16 lens shows a large field with 1.3 µm pixels, too coarse for its ~2 µm "
         "resolution (undersampled). Its 63x/1.2 water lens collects less light than oil, but in watery "
         "samples the focus moves as far as the lens (oil: ~0.88 µm per µm).",
@@ -154,9 +154,28 @@ HELP: dict[str, HelpEntry] = {
         "phototoxicity. Use the lowest power that gives enough signal-to-noise. Live cells: per "
         "joule, 405 nm harms ~40x more than 488 nm, 561 nm ~30x less.",
     ),
+    "leds": HelpEntry(
+        label="LEDs (Colibri 7)",
+        physics="Switches the LEDs on or off. Each LED emits a band ~15-35 nm wide; the filter cube passes "
+        "only the parts inside its excitation bands (set 90 HE: 385, 470, 567 and 625 nm get through, "
+        "420, 520 and 590 nm are mostly blocked).",
+        image="LED light fills the field evenly (only ~10 % dimmer at the corners). One LED lights its "
+        "own dye but also, weakly, its neighbors, which the quad-band cube passes to the camera.",
+        trade_offs="Switch on one LED per image: with several on, all their dyes land in the same "
+        "picture. A blocked LED gives a dark image.",
+    ),
+    "led_intensity_percent": HelpEntry(
+        label="LED intensity (%)",
+        physics="Electrical drive of the LED: its light output, and the irradiance at the sample, rise in "
+        "proportion. The irradiance grows with the objective's NA squared, not with magnification.",
+        image="More intensity: a brighter, less noisy image, until pixels saturate.",
+        trade_offs="An LED gives ~1-5 W/cm², tens of times less than a focused laser: gentler on the "
+        "sample, but low-NA lenses need long exposures. Signal and light dose both grow with "
+        "intensity x exposure.",
+    ),
     "acquisition_mode": HelpEntry(
         label="Acquisition",
-        physics="Single channel: one camera frame with the filter cube and lasers you choose. "
+        physics="Single channel: one camera frame with the filter cube and light (lasers or LEDs) you choose. "
         "Multi-channel: one frame per channel, recorded one after another on the single camera, "
         "merged in false colors.",
         image="Multi-channel shows a color overlay of all channels, with each channel in grey below it.",
@@ -181,6 +200,22 @@ HELP: dict[str, HelpEntry] = {
         image="The channel appears in the overlay in its false color and as a grey image below it.",
         trade_offs="Record only the channels you need: each adds time and light dose. A channel "
         "without its dye (Cy5 here) still shows noise and bleed-through from other dyes.",
+    ),
+    "led_channel_on": HelpEntry(
+        label="{channel} ({led_nm:.0f} nm LED)",
+        physics="Adds this channel: one more camera frame with only its LED on, through the same "
+        "quad-band cube.",
+        image="The channel appears in the overlay in its false color and as a grey image below it. "
+        "The quad-band cube also passes weak signal of other dyes this LED excites.",
+        trade_offs="Record only the channels you need: each adds time and light dose. Switching LEDs "
+        "takes milliseconds, so many channels stay fast.",
+    ),
+    "channel_led_intensity_percent": HelpEntry(
+        label="LED intensity (%)",
+        physics="Drive of this channel's LED, on only during its own frame.",
+        image="More intensity: more photons per molecule, a brighter and less noisy channel.",
+        trade_offs="Balance channels with intensity and exposure, not with display contrast. "
+        "Higher intensity bleaches faster.",
     ),
     "channel_laser_power_mw": HelpEntry(
         label="Laser power (mW)",
@@ -535,7 +570,22 @@ NO_EXCITATION_NOTES = {
     "no_laser": "**No laser line is switched on:** no light reaches the sample. The camera records only "
     "its read noise, which auto contrast stretches into a grain that can look like a sample. Switch on "
     "{suggestion} for the **{cube}** cube.",
+    "blocked_led": "**No light reaches the sample:** the {lines} LED light cannot pass the excitation "
+    "filter of the **{cube}** cube ({bands}). The camera records only its read noise, which auto "
+    "contrast stretches into a grain that can look like a sample. Switch on {suggestion} instead.",
+    "no_led": "**No LED is switched on:** no light reaches the sample. The camera records only its read "
+    "noise, which auto contrast stretches into a grain that can look like a sample. Switch on "
+    "{suggestion} for the **{cube}** cube.",
 }
+# Light tab of the LED microscope: its one cube, and why its channels are always sequential.
+FIXED_CUBE_NOTE = (
+    "**Filter cube: {cube}**, the only cube of this microscope. It passes four LED colors and four "
+    "emission bands at once, so you choose the color by switching LEDs, not cubes."
+)
+LED_SEQUENTIAL_NOTE = (
+    "**Channels: sequential, by switching LEDs** (~10 ms each, no cube turret). Simultaneous excitation "
+    "is not possible here: without an emission filter wheel, every lit dye would land in the same frame."
+)
 
 
 SHUTTER_CLOSED_NOTE = (

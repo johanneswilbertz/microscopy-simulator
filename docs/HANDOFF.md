@@ -94,7 +94,8 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 5. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):
    H1 done (2026-12-12, "Microscope" choice, AxioObserver starts at 10x/0.45 (user); its 20x/0.8
    needs ~285 MB per color, three colors ~800 MB, accepted with "Large setup"; `presets.MicroscopeModel` gets the light source, cubes
-   and camera in H2-H4; light maps and the dye-density scan now cover the 5x field). Next H2-H4 (AxioObserver objectives, Colibri 7 LEDs, filter set 90 HE, measured ORCA camera),
+   and camera in H2-H4; light maps and the dye-density scan now cover the 5x field). H2+H3 done
+   (2026-12-12): Colibri 7 LEDs through set 90 HE, sequential LED switching only (AUDIT). Next H4 (measured ORCA camera),
    R2 CITATION.cff, R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,
    R7 load/update timing on student laptops.
 6. **Roadmap:** slide mini-map (with U4 stage travel per specimen, U5 focus-depth gauge);

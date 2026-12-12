@@ -156,3 +156,23 @@ def test_transmitted_frame_images_the_cells_in_multi_channel(microscope):
     lamp = microscope.acquire(frames[TRANSMITTED_CHANNEL])
     gfp = microscope.acquire(frames["GFP"])
     assert np.median(lamp) > 5 * np.median(gfp)  # a bright lamp background, unlike the dark fluorescence frame
+
+
+def test_led_microscope_switches_leds_behind_its_one_cube(microscope):
+    """AxioObserver: each channel's frame has only its own LED on, through set 90 HE, and the LED
+    switch is far faster than a cube turret. Each LED lights mainly its own dye."""
+    from microscope_sim.channels import LED_SEQUENTIAL
+    from microscope_sim.presets import LED_SWITCH_S, SET_90_HE
+
+    base = AcquisitionSettings(CELLS, "10x / 0.45 Dry, WD 1.4 mm", 1.5, 1.0, 100.0, filter_cube_name=SET_90_HE.name)
+    channels = [ChannelSetting(name, 0.0, 100.0, led_intensity_percent=30.0) for name in ("DAPI", "GFP", "mCherry")]
+    acquisitions = channel_acquisitions(base, channels, LED_SEQUENTIAL)
+    for name, dye in (("DAPI", "DAPI"), ("GFP", "EGFP"), ("mCherry", "mCherry")):
+        frame = acquisitions[name]
+        assert frame.filter_cube_name == SET_90_HE.name and frame.lasers_on_nm == ()
+        assert frame.leds_on_nm == (CHANNELS[name].led_nm,) and frame.led_intensity_percent == 30.0
+        photons = microscope.dye_photons(frame)
+        assert max(photons, key=photons.get) == dye
+    assert acquisition_time_s(channels, LED_SEQUENTIAL) == pytest.approx(0.3 + 2 * LED_SWITCH_S)
+    assert LED_SWITCH_S < FILTER_WHEEL_SWITCH_S < CUBE_TURRET_SWITCH_S
+    assert illumination_time_s(channels, LED_SEQUENTIAL) == {name: 0.1 for name in ("DAPI", "GFP", "mCherry")}
