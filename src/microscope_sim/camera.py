@@ -4,7 +4,10 @@ Physical model (scientific CMOS camera)
 ---------------------------------------
 For every pixel, in this order:
 1. Photon detection: each arriving photon frees an electron with probability
-   QE, so the mean signal is S = QE * photons (electrons).
+   QE, so the mean signal is S = QE * photons (electrons). QE depends on the
+   color (Camera.qe_curve): the simulator weights each dye's photons by
+   QE(lambda) / peak QE at its detected wavelength (microscope.py), and here
+   multiplies by the peak QE.
 2. Shot noise: light arrives in discrete photons, so the number of electrons
    is Poisson distributed with mean S and standard deviation sqrt(S). This
    noise is a property of light itself; no camera can remove it.
@@ -23,6 +26,11 @@ are summed into one. Signal grows b^2-fold but each pixel brings its own read
 noise, so read noise grows only b-fold; the image has b-fold fewer pixels per
 axis (coarser sampling, lower resolution). A binned pixel counts as saturated
 if any of its pixels was saturated, or if the sum exceeds the 16-bit range.
+
+Saturation: a full well digitizes to offset + full well / gain. If that is
+below the top of the 16-bit range (ORCA-Flash4.0: ~65,317 of 65,535), a full
+pixel reads a little below 65,535, scattered by read noise; it counts as
+saturated from 5 read-noise sigma below that level (Camera.saturated_from_adu).
 """
 
 import numpy as np
@@ -51,7 +59,7 @@ def _bin(adu: np.ndarray, binning: int, camera: Camera) -> np.ndarray:
     n = adu.shape[0] // binning
     blocks = adu[: n * binning, : n * binning].reshape(n, binning, n, binning)
     summed = (blocks - camera.offset_adu).sum(axis=(1, 3)) + camera.offset_adu
-    saturated = (blocks >= camera.max_adu).any(axis=(1, 3))
+    saturated = (blocks >= camera.saturated_from_adu).any(axis=(1, 3))
     return np.where(saturated, camera.max_adu, np.clip(summed, 0, camera.max_adu))
 
 
@@ -73,5 +81,5 @@ def acquire_frame(
 
 
 def is_saturated(adu: np.ndarray, camera: Camera) -> np.ndarray:
-    """Pixels at the top of the digitizer range (information lost)."""
-    return adu >= camera.max_adu
+    """Pixels at a full well or the top of the digitizer range (information lost)."""
+    return adu >= camera.saturated_from_adu

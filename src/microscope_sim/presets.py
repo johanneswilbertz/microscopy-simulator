@@ -5,7 +5,10 @@ educators can adjust the virtual microscope without touching physics code.
 Values are typical for modern research microscopes, not one specific vendor.
 """
 
+import math
 from dataclasses import dataclass
+
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -219,6 +222,8 @@ class Camera:
     - gain_e_per_adu: electrons per digital count (analog-to-digital unit).
     - offset_adu: constant added so that noise around zero is not cut off.
     - bit_depth: the digitizer delivers values 0 .. 2**bit_depth - 1.
+    - qe_curve: (wavelength_nm, QE) points of a measured curve (empty: one QE for all
+      colors); quantum_efficiency is then the curve's peak.
     Dark current is omitted: in a cooled sCMOS it is < 0.1 e/pixel/s, invisible
     at microscopy exposure times.
     """
@@ -231,12 +236,35 @@ class Camera:
     gain_e_per_adu: float
     offset_adu: int
     bit_depth: int
+    qe_curve: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
         if not 0.0 < self.quantum_efficiency <= 1.0:
             raise ValueError(f"QE must be in (0, 1], got {self.quantum_efficiency}")
         if min(self.pixel_size_um, self.full_well_e, self.gain_e_per_adu) <= 0:
             raise ValueError("Pixel size, full well and gain must be positive")
+        if self.qe_curve and abs(max(qe for _, qe in self.qe_curve) - self.quantum_efficiency) > 1e-9:
+            raise ValueError("quantum_efficiency must be the peak of qe_curve")
+
+    def qe_at(self, wavelength_nm: float) -> float:
+        """QE at this wavelength: linear between the curve's points (constant beyond its ends)."""
+        if not self.qe_curve:
+            return self.quantum_efficiency
+        wavelengths_nm, qes = zip(*self.qe_curve)
+        return float(np.interp(wavelength_nm, wavelengths_nm, qes))
+
+    @property
+    def full_pixel_adu(self) -> int:
+        """ADU of a pixel holding a full well: offset + full well / gain (at most max_adu)."""
+        return min(self.max_adu, int(self.offset_adu + self.full_well_e / self.gain_e_per_adu))
+
+    @property
+    def saturated_from_adu(self) -> int:
+        """Pixels at or above this are saturated: max_adu, or 5 read-noise sigma below a full
+        pixel if the full well digitizes below max_adu (its read noise scatters it)."""
+        if self.full_pixel_adu >= self.max_adu:
+            return self.max_adu
+        return self.full_pixel_adu - math.ceil(5 * self.read_noise_e / self.gain_e_per_adu)
 
     @property
     def max_adu(self) -> int:
@@ -246,7 +274,7 @@ class Camera:
 
 # Typical values for a modern front-illuminated sCMOS camera.
 SCMOS_CAMERA = Camera(
-    name="sCMOS (16-bit)",
+    name="Generic sCMOS",
     pixel_size_um=CAMERA_PIXEL_SIZE_UM,
     quantum_efficiency=0.80,
     read_noise_e=1.6,
@@ -256,6 +284,25 @@ SCMOS_CAMERA = Camera(
     gain_e_per_adu=0.45,
     offset_adu=100,
     bit_depth=16,
+)
+
+# Hamamatsu ORCA-Flash4.0 LT (C11440-42U) of the AxioObserver: datasheet values (Alliance Vision
+# datasheet: 6.5 um pixels, full well 30,000 e, read noise 0.9 e median / 1.5 e rms; the rms
+# is used: the simulator's read noise is one Gaussian). Assumed until measured in E3 (photon
+# transfer curve, scripts/photon_transfer.py): gain 0.46 e/ADU (typical of ORCA-Flash4.0
+# standard scan), offset 100 ADU, and the QE curve of its front-illuminated sensor (peak ~72 %
+# at 550-600 nm). A full well digitizes to ~65,317 ADU, just below 65,535.
+ORCA_FLASH4_LT_CAMERA = Camera(
+    name="Hamamatsu ORCA-Flash4.0 LT",
+    pixel_size_um=CAMERA_PIXEL_SIZE_UM,
+    quantum_efficiency=0.72,
+    read_noise_e=1.5,
+    full_well_e=30_000.0,
+    gain_e_per_adu=0.46,
+    offset_adu=100,
+    bit_depth=16,
+    qe_curve=((350.0, 0.20), (400.0, 0.38), (450.0, 0.56), (500.0, 0.67), (550.0, 0.72), (600.0, 0.72),
+              (650.0, 0.66), (700.0, 0.55), (750.0, 0.44), (800.0, 0.33), (900.0, 0.16), (1000.0, 0.05)),
 )
 
 
@@ -551,13 +598,14 @@ class MicroscopeModel:
     """One microscope the student can work at: the objectives on its nosepiece (keys of
     OBJECTIVES, in turret order), the lens in place when the student sits down, its
     fluorescence light source (None: the teaching lasers, LASER_LINES_NM) and its filter
-    cubes (keys of LIGHT_PATHS). The camera is shared for now (AUDIT H4)."""
+    cubes (keys of LIGHT_PATHS) and its camera."""
 
     name: str
     objective_names: tuple[str, ...]
     default_objective: str
     led_source: "LedSource | None" = None
     filter_cube_names: tuple[str, ...] = tuple(FILTER_CUBES)
+    camera: Camera = SCMOS_CAMERA
 
     def __post_init__(self) -> None:
         if self.default_objective not in self.objective_names:
@@ -573,7 +621,8 @@ MICROSCOPES: dict[str, MicroscopeModel] = {
         # Starts at 10x/0.45: light and quick. The 20x/0.80 needs ~285 MB per color (a 4x larger
         # field than the 40x at the same resolution; three colors ~800 MB, "Large setup").
         MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
-                        "10x / 0.45 Dry, WD 1.4 mm", led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,)),
+                        "10x / 0.45 Dry, WD 1.4 mm", led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,),
+                        camera=ORCA_FLASH4_LT_CAMERA),
     )
 }
 

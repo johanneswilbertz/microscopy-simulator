@@ -620,11 +620,16 @@ GREYED_OUT_REASONS: dict[str, str] = {
     "dic_bias_nm": "Needs the DIC turret position: without the Nomarski prisms there is no beam shear to bias.",
     "zstack_record": "Set the bottom and the top of the stack first.",
 }
-# Camera tab: what the simulated camera is, always shown. Without Show all, a pointer to its settings.
-CAMERA_FACTS = (
-    "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), detects "
-    "{qe_percent:.0f} % of the photons that reach it, read noise {read_noise_e:g} e⁻ per pixel."
-)
+# Camera tab: what the chosen microscope's camera is, always shown. Without Show all, a pointer to its
+# settings. "qe_curve": a camera whose QE depends on the color (presets.Camera.qe_curve).
+CAMERA_FACTS = {
+    "one_qe": "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), detects "
+    "{qe_percent:.0f} % of the photons that reach it, read noise {read_noise_e:g} e⁻ per pixel.",
+    "qe_curve": "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), "
+    "{gain:g} e⁻ per grey level, read noise {read_noise_e:g} e⁻ per pixel. It detects up to {qe_percent:.0f} % "
+    "of the photons (green-orange), fewer in blue and far red: DAPI and Cy5 look dimmer than on the "
+    "teaching camera. Datasheet values until measured (photon transfer curve).",
+}
 CAMERA_SHOW_ALL_NOTE = "*Binning: turn on **Show all** in Settings.*"
 # Under a maximum intensity projection of a transmitted-light stack.
 TRANSMITTED_PROJECTION_NOTE = (

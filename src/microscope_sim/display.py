@@ -80,7 +80,7 @@ def to_display_rgb(
     gray = np.clip((adu.astype(np.float32) - black_adu) * scale, 0.0, 255.0).astype(np.uint8)
     rgb = np.repeat(gray[..., None], 3, axis=-1)
     if hilo:
-        rgb[adu >= camera.max_adu] = HI_COLOR_RGB
+        rgb[adu >= camera.saturated_from_adu] = HI_COLOR_RGB  # saturated (camera.is_saturated)
         rgb[adu <= 0] = LO_COLOR_RGB
     return rgb
 
