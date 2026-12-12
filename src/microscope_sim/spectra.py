@@ -20,6 +20,14 @@ light weakly exciting mCherry. Nothing extra has to be simulated.
    through a red filter is detected at ~596 nm (peak 507 nm), so its
    bleed-through image is ~18 % blurrier than its green image.
 
+4. LED excitation (AUDIT H2): an LED is a band, not a line. Its spectral irradiance is
+   E(lambda) = E_led g(lambda) T_ex(lambda), with g the LED's normalized band shape
+   (integral 1) and T_ex the cube's excitation filter (1 inside a band, 0 outside, like
+   the laser lines); E_led is calibrated before the filter, so it is attenuated once.
+   The excitation rate integrates over the band:
+       k = sigma_peak / (h c) * E_led * integral(g T_ex a(lambda) lambda d lambda)
+   (`led_excitation_factor_nm` is that integral).
+
 Spectral shapes are smooth approximations (presets.Fluorophore): a two-sided
 Gaussian around the peak, and for emission an added vibronic shoulder on the
 red side (amplitude 0.35, offset and width 1.2 x the red sigma). This is
@@ -31,11 +39,12 @@ from functools import lru_cache
 
 import numpy as np
 
-from .presets import FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, LASER_LINES_NM, FilterCube, Fluorophore
+from .presets import FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, LASER_LINES_NM, FilterCube, Fluorophore, Led
 
 SHOULDER_AMPLITUDE = 0.35
 SHOULDER_SCALE = 1.2  # offset and width of the shoulder, in units of the red sigma
 _GRID_NM = np.arange(300.0, 900.0, 0.25)  # integration grid covering all dyes
+GRID_STEP_NM = 0.25  # fine enough for ideal filter edges (one step = 0.1 % of a 25 nm band)
 OWN_CHANNEL_FRACTION = 0.5  # below this share of the dye's best channel, a cube shows only bleed-through
 
 
@@ -147,6 +156,33 @@ def channel_brightness(fluorophore: Fluorophore, cube: FilterCube) -> float:
 def excitation_band_edges_nm(cube: FilterCube) -> tuple[tuple[float, float], ...]:
     """(low_nm, high_nm) of each excitation band: center -/+ half the full width."""
     return tuple((center_nm - width_nm / 2, center_nm + width_nm / 2) for center_nm, width_nm in cube.excitation_bands_nm)
+
+
+@lru_cache(maxsize=None)
+def led_band_through_cube(led: Led, cube: FilterCube) -> tuple[np.ndarray, np.ndarray]:
+    """(wavelengths_nm, weights): the LED band g(lambda) d lambda (Gaussian, FWHM; sums to 1
+    over all wavelengths) times the cube's excitation filter, on the integration grid."""
+    sigma_nm = led.fwhm_nm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    band = np.exp(-0.5 * ((_GRID_NM - led.center_nm) / sigma_nm) ** 2)
+    band /= band.sum()
+    passed = band * _in_bands(_GRID_NM, cube.excitation_bands_nm)
+    keep = passed > 0.0
+    return _GRID_NM[keep], passed[keep]
+
+
+def led_transmitted_fraction(led: Led, cube: FilterCube) -> float:
+    """Fraction of the LED's light passing the cube's excitation filter."""
+    return float(led_band_through_cube(led, cube)[1].sum())
+
+
+@lru_cache(maxsize=None)
+def led_excitation_factor_nm(fluorophore: Fluorophore, led: Led, cube: FilterCube) -> float:
+    """integral(g T_ex a(lambda) lambda d lambda) in nm: the band-averaged absorption times the
+    photon count per watt (~ lambda), so that k = sigma_peak E_led factor / (h c)."""
+    wavelengths_nm, weights = led_band_through_cube(led, cube)
+    absorption = _two_sided_gaussian(wavelengths_nm, fluorophore.excitation_wavelength_nm,
+                                     fluorophore.excitation_sigma_blue_nm, fluorophore.excitation_sigma_red_nm)
+    return float(np.sum(weights * absorption * wavelengths_nm))
 
 
 def usable_laser_lines_nm(cube: FilterCube, lasers_on_nm: tuple[float, ...]) -> tuple[float, ...]:

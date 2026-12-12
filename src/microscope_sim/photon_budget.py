@@ -58,10 +58,10 @@ import math
 
 from .aberrations import effective_numerical_aperture
 from .presets import (
-    AVOGADRO_PER_MOL, OPTICS_TRANSMISSION, PHASE_RINGS, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S, WATER,
-    FilterCube, Fluorophore, ImmersionMedium, Objective,
+    AVOGADRO_PER_MOL, LED_REFERENCE_NA, OPTICS_TRANSMISSION, PHASE_RINGS, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
+    WATER, FilterCube, Fluorophore, ImmersionMedium, Led, Objective,
 )
-from .spectra import emission_fraction, relative_excitation, usable_laser_lines_nm
+from .spectra import emission_fraction, led_excitation_factor_nm, relative_excitation, usable_laser_lines_nm
 
 UM2_PER_CM2 = 1.0e8
 W_PER_MW = 1.0e-3
@@ -142,11 +142,30 @@ def collected_fraction(
 
 def line_powers_mw(lasers_on_nm: tuple[float, ...], laser_power_mw: float | tuple[float, ...]) -> dict[float, float]:
     """Power of each laser line that is on: one value for all, or one per line."""
-    if isinstance(laser_power_mw, (int, float)):
-        return {nm: float(laser_power_mw) for nm in lasers_on_nm}
-    if len(laser_power_mw) != len(lasers_on_nm):
-        raise ValueError("give one laser power per laser line that is on")
-    return dict(zip(lasers_on_nm, map(float, laser_power_mw)))
+    return per_line(lasers_on_nm, laser_power_mw)
+
+
+def per_line(lines_nm: tuple[float, ...], values: float | tuple[float, ...]) -> dict[float, float]:
+    """One setting per light line that is on: one value for all, or one per line."""
+    if isinstance(values, (int, float)):
+        return {nm: float(values) for nm in lines_nm}
+    if len(values) != len(lines_nm):
+        raise ValueError("give one value per light line that is on")
+    return dict(zip(lines_nm, map(float, values)))
+
+
+def led_irradiance_w_per_cm2(led: Led, intensity_percent: float, numerical_aperture: float) -> float:
+    """Irradiance of the LED's whole band at the field center, before the cube's excitation
+    filter: E = E_ref (NA / NA_ref)^2 x intensity. Fixed radiance: ~ NA^2, independent of M."""
+    return led.irradiance_w_per_cm2 * (numerical_aperture / LED_REFERENCE_NA) ** 2 * intensity_percent / 100.0
+
+
+def led_excitation_rate_per_s(fluorophore: Fluorophore, led: Led, cube: FilterCube, irradiance_w_per_cm2: float) -> float:
+    """Absorbed photons per second from one LED band (spectra.py, point 4):
+    k = sigma_peak E integral(g T_ex a lambda d lambda) / (h c)."""
+    sigma_cm2 = absorption_cross_section_cm2(fluorophore.extinction_coefficient_per_m_cm)
+    factor_m = led_excitation_factor_nm(fluorophore, led, cube) * 1e-9
+    return sigma_cm2 * irradiance_w_per_cm2 * factor_m / (PLANCK_CONSTANT_J_S * SPEED_OF_LIGHT_M_S)
 
 
 def excitation_rate_through_cube_per_s(
@@ -199,6 +218,20 @@ def photons_per_molecule(
     k_exc = excitation_rate_through_cube_per_s(
         fluorophore, objective, cube, lasers_on_nm, laser_power_mw, camera_pixel_size_um, image_size_px,
     )
+    return photons_from_excitation_rate(k_exc, fluorophore, objective, cube, exposure_ms, lens_medium, specimen_medium)
+
+
+def photons_from_excitation_rate(
+    k_exc_per_s: float,
+    fluorophore: Fluorophore,
+    objective: Objective,
+    cube: FilterCube,
+    exposure_ms: float,
+    lens_medium: ImmersionMedium | None = None,
+    specimen_medium: ImmersionMedium = WATER,
+) -> float:
+    """Photons reaching the camera per molecule for any light source: N = k_exc QY eta T t."""
+    k_exc = k_exc_per_s
     eta = collected_fraction(objective, lens_medium, specimen_medium)
     transmission = OPTICS_TRANSMISSION * emission_fraction(fluorophore, cube) * phase_ring_transmission(objective)
     return k_exc * fluorophore.quantum_yield * eta * transmission * exposure_ms * 1.0e-3

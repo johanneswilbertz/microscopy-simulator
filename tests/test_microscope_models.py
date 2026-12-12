@@ -23,7 +23,11 @@ AXIO_LENSES = {
 
 
 def _settings(objective_name, immersion_name, specimen=CELLS):
-    return AcquisitionSettings(specimen, objective_name, 1.5, 1.0, 100.0, immersion_name=immersion_name)
+    """The teaching microscope's default laser path, or the AxioObserver's 470 nm LED through set 90 HE."""
+    settings = AcquisitionSettings(specimen, objective_name, 1.5, 1.0, 100.0, immersion_name=immersion_name)
+    if objective_name in AXIO.objective_names:
+        return replace(settings, filter_cube_name=AXIO.filter_cube_names[0], leds_on_nm=(470.0,))
+    return settings
 
 
 def test_every_objective_sits_on_exactly_one_microscope():
@@ -73,14 +77,22 @@ def test_the_water_lens_needs_water_and_moves_the_focus_one_to_one_in_watery_sam
 def test_axioobserver_lenses_record_an_image(name):
     microscope = VirtualMicroscope(seed=0)
     immersion = {AIR: "Air", WATER: "Water", OIL: "Immersion oil"}[OBJECTIVES[name].immersion]
-    frame = microscope.acquire(_settings(name, immersion)).astype(float)
+    # 1 s: LED light ~ NA^2 makes the 5x / 0.16 dim, (0.16 / 1.4)^2 ~ 1/77 of the oil lens' irradiance
+    frame = microscope.acquire(replace(_settings(name, immersion), exposure_ms=1000.0)).astype(float)
     assert np.isfinite(frame).all() and frame.max() > microscope.camera.offset_adu + 50
 
 
 def test_axioobserver_63x_and_100x_fit_the_browser_budget():
+    """One-dye LED channels fit the browser budget. The 470 nm LED also shows DAPI and mCherry
+    clearly through set 90's other emission bands (multiband crosstalk): three full engines,
+    no more than the teaching quad cube needs at 63x."""
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    quad = AcquisitionSettings(CELLS, "63x / 1.40 Oil", 1.5, 1.0, 100.0,
+                               filter_cube_name="Quad band (405/488/561/640)", lasers_on_nm=(488.0,))
     for name in ("63x / 1.40 Oil, WD 0.19 mm", "100x / 1.40 Oil, WD 0.17 mm"):
-        settings = _settings(name, "Immersion oil")
+        green = _settings(name, "Immersion oil")
+        assert microscope.view_memory_mb([green]) <= microscope.view_memory_mb([quad])
+        settings = replace(green, leds_on_nm=(567.0,))
         microscope.acquire(settings)
         assert microscope.view_memory_mb([settings]) < 400.0
         assert microscope.view_memory_mb([replace(settings, focus_um=4.0)]) < 400.0

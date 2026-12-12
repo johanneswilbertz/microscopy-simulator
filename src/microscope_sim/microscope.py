@@ -39,11 +39,11 @@ from .slab_imaging import SlabImager, SlabOptics, haze_max_offset, quick_plan, s
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
     excitation_rate_through_cube_per_s, fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2,
-    line_powers_mw, photons_per_molecule,
+    led_excitation_rate_per_s, led_irradiance_w_per_cm2, line_powers_mw, per_line, photons_from_excitation_rate,
 )
 from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
-    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM,
+    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource, microscope_of,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
 )
@@ -53,11 +53,15 @@ from .brightfield import (
 from .weak_object import ABERRATION_SAMPLES, DicPrism, TransmittedOptics
 from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
-from .illumination import beam_radius_um, field_mean, irradiance_profile
+from .illumination import FlatField, beam_radius_um, field_mean, irradiance_profile
 from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
-from .spectra import imaging_wavelength_nm, is_own_channel, usable_laser_lines_nm
+from .spectra import (
+    OWN_CHANNEL_FRACTION, detected_wavelength_nm, imaging_wavelength_nm, is_own_channel, led_band_through_cube,
+    led_excitation_factor_nm,
+    led_transmitted_fraction, usable_laser_lines_nm,
+)
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide, peak_column_density_per_um2
 from .cells import cell_culture, live_cell_culture
 from .cytoskeleton import cytoskeleton_culture
@@ -106,6 +110,8 @@ PREVIEW_CACHE_SIZE = 8
 # a full engine costs ~140 MB at 63x, and a Gaussian blur at half resolution looks the same
 # at a few percent of the brightest signal.
 LIGHT_ENGINE_MAX_FRACTION = 0.02
+# An LED lights the sample if at least this share of its band passes the cube's excitation filter.
+LED_MIN_PASSING_FRACTION = 0.01
 
 
 @dataclass(frozen=True)
@@ -139,6 +145,9 @@ class AcquisitionSettings:
     condenser_na: float = CONDENSER_DEFAULT_NA  # condenser aperture diaphragm (brightfield position)
     condenser: str = "Brightfield"  # condenser turret: a key of presets.CONDENSER_POSITIONS
     dic_bias_nm: float = DIC_DEFAULT_BIAS_NM  # DIC prism bias (retardation between the two beams)
+    # LED microscopes (presets.MicroscopeModel.led_source; the objective tells which microscope):
+    leds_on_nm: tuple[float, ...] = ()  # centers of the LEDs that are on
+    led_intensity_percent: float | tuple[float, ...] = DEFAULT_LED_INTENSITY_PERCENT  # one for all, or one per LED
 
     @property
     def transmitted(self) -> bool:
@@ -248,23 +257,75 @@ class VirtualMicroscope:
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         specimen = self.specimen(settings.specimen_name)
         return {
-            label: photons_per_molecule(
-                self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
-                settings.exposure_ms, self.camera.pixel_size_um, IMAGE_SIZE_PX, self.lens_medium(settings),
+            label: photons_from_excitation_rate(
+                k_per_s, self.fluorophores[label], objective, cube, settings.exposure_ms, self.lens_medium(settings),
                 specimen.medium,
             )
-            for label in specimen.labels
+            for label, k_per_s in self.excitation_rates_per_s(settings).items()
         }
+
+    def excitation_rates_per_s(self, settings: AcquisitionSettings) -> dict[str, float]:
+        """Absorbed photons per second for one molecule of each dye, mean over the camera field:
+        laser lines (photon_budget.excitation_rate_through_cube_per_s) or LED bands (`_led_rates`)."""
+        objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
+        labels = self.specimen(settings.specimen_name).labels
+        if self._led_source(settings) is not None:
+            return {label: self._led_rate_per_s(settings, label) for label in labels}
+        return {
+            label: excitation_rate_through_cube_per_s(
+                self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
+                self.camera.pixel_size_um, IMAGE_SIZE_PX,
+            )
+            for label in labels
+        }
+
+    # --- LED light (AUDIT H2: presets.LedSource, spectra.py point 4) -------
+
+    def _led_source(self, settings: AcquisitionSettings) -> LedSource | None:
+        """The LED light source of the microscope carrying this objective (None: lasers)."""
+        return microscope_of(settings.objective_name).led_source
+
+    def _led_field(self, settings: AcquisitionSettings) -> FlatField:
+        """The even LED field: a disc of field number / M, vignetted toward the camera corners."""
+        source = self._led_source(settings)
+        width_um = self._field(settings)[2]
+        magnification = OBJECTIVES[settings.objective_name].magnification
+        return FlatField(width_um, source.field_number_mm * 1000.0 / (2.0 * magnification), source.corner_falloff)
+
+    def led_field_mean_w_per_cm2(self, settings: AcquisitionSettings) -> dict[float, float]:
+        """Irradiance of each LED that is on (whole band, before the cube), mean over the camera field.
+        LEDs the cube blocks (< LED_MIN_PASSING_FRACTION passes) are left out, as `excitation_reaches_sample` says."""
+        source, peak_per_mean = self._led_source(settings), self._led_field(settings).peak_per_mean
+        na = self.effective_numerical_aperture(settings)
+        passing = self._led_lines_through_cube_nm(settings, settings.leds_on_nm, LED_MIN_PASSING_FRACTION)
+        return {nm: led_irradiance_w_per_cm2(source.led(nm), percent, na) / peak_per_mean
+                for nm, percent in per_line(settings.leds_on_nm, settings.led_intensity_percent).items()
+                if nm in passing}
+
+    def _led_rate_per_s(self, settings: AcquisitionSettings, label: str) -> float:
+        source, cube = self._led_source(settings), LIGHT_PATHS[settings.filter_cube_name]
+        return sum(led_excitation_rate_per_s(self.fluorophores[label], source.led(nm), cube, w_per_cm2)
+                   for nm, w_per_cm2 in self.led_field_mean_w_per_cm2(settings).items())
+
+    def _led_lines_through_cube_nm(self, settings: AcquisitionSettings, lines_nm, min_fraction: float):
+        """LEDs among `lines_nm` of which at least `min_fraction` passes the cube's excitation filter."""
+        source, cube = self._led_source(settings), LIGHT_PATHS[settings.filter_cube_name]
+        return tuple(nm for nm in lines_nm if led_transmitted_fraction(source.led(nm), cube) >= min_fraction)
 
     def excitation_reaches_sample(self, settings: AcquisitionSettings) -> bool:
         """False in fluorescence if no laser line is on, or none that is on passes the cube's
         excitation filter: no dye is excited and the camera records only its read noise."""
         if settings.transmitted:
             return True
+        if self._led_source(settings) is not None:  # an LED counts if >= 1 % of its band passes
+            return bool(self._led_lines_through_cube_nm(settings, settings.leds_on_nm, LED_MIN_PASSING_FRACTION))
         return bool(usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm))
 
     def matching_laser_lines_nm(self, settings: AcquisitionSettings) -> tuple[float, ...]:
-        """The microscope's laser lines that pass this cube's excitation filter."""
+        """The microscope's laser lines (or LEDs, most of whose band passes) that pass this cube's excitation filter."""
+        source = self._led_source(settings)
+        if source is not None:
+            return self._led_lines_through_cube_nm(settings, source.lines_nm, 0.5)
         return usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], LASER_LINES_NM)
 
     def visible_dyes(self, settings: AcquisitionSettings) -> list[str]:
@@ -302,7 +363,23 @@ class VirtualMicroscope:
     def imaging_wavelength_nm(self, settings: AcquisitionSettings, label: str) -> float:
         """Wavelength a dye is imaged at through this light path: the mean wavelength of its light
         reaching the camera; bleed-through borrows the dye's own channel (spectra.imaging_wavelength_nm)."""
+        if self._led_source(settings) is not None:  # one cube for all channels: one detected wavelength
+            return detected_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
         return imaging_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
+
+    def own_channel(self, settings: AcquisitionSettings, label: str) -> bool:
+        """True if this light path shows the dye in one of its own channels, not as bleed-through.
+        Lasers: spectra.is_own_channel. LEDs (one cube): the LEDs that are on excite the dye at least
+        OWN_CHANNEL_FRACTION as well as its best single LED (each at full intensity)."""
+        cube = LIGHT_PATHS[settings.filter_cube_name]
+        source = self._led_source(settings)
+        if source is None:
+            return is_own_channel(self.fluorophores[label], cube)
+        def strength(led):
+            return led.irradiance_w_per_cm2 * led_excitation_factor_nm(self.fluorophores[label], led, cube)
+        best = max(strength(led) for led in source.leds)
+        on = sum(strength(source.led(nm)) for nm in settings.leds_on_nm)
+        return best > 0.0 and on >= OWN_CHANNEL_FRACTION * best
 
     def light_dyes(self, settings: AcquisitionSettings) -> list[str]:
         """Visible dyes imaged with the light preview engine (half resolution, Gaussian PSF):
@@ -311,7 +388,7 @@ class VirtualMicroscope:
         shared at no cost). Without an own-channel dye in the frame, every dye is exact."""
         visible, photons = self.visible_dyes(settings), self.dye_photons(settings)
         cube = LIGHT_PATHS[settings.filter_cube_name]
-        own = [label for label in visible if is_own_channel(self.fluorophores[label], cube)]
+        own = [label for label in visible if self.own_channel(settings, label)]
         if not own:
             return []
         brightest_e = max(self.peak_signal_e(settings, label, photons[label]) for label in own)
@@ -328,8 +405,7 @@ class VirtualMicroscope:
     def _own_channel_engines_in_view(self) -> set[tuple]:
         """(setup, specimen, dye) of every dye imaged in its own channel by a frame of the view."""
         return {(self._imager_key(s, label)[0], s.specimen_name, label) for s in self._view_frames
-                for label in self.visible_dyes(s)
-                if is_own_channel(self.fluorophores[label], LIGHT_PATHS[s.filter_cube_name])}
+                for label in self.visible_dyes(s) if self.own_channel(s, label)}
 
     def _imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
         """(setup, stage position) identifying the imager for one dye, imaged at its imaging wavelength."""
@@ -694,7 +770,13 @@ class VirtualMicroscope:
         return np.float32(background) * image
 
     def irradiance_w_per_cm2(self, settings: AcquisitionSettings) -> dict[float, float]:
-        """Excitation irradiance at the specimen of each laser line that is on (shown to the student)."""
+        """Excitation irradiance at the specimen of each laser line (or LED, the part passing the
+        cube) that is on, mean over the camera field (shown to the student)."""
+        source = self._led_source(settings)
+        if source is not None:
+            cube = LIGHT_PATHS[settings.filter_cube_name]
+            return {nm: w * led_transmitted_fraction(source.led(nm), cube)
+                    for nm, w in self.led_field_mean_w_per_cm2(settings).items()}
         magnification = OBJECTIVES[settings.objective_name].magnification
         area_um2 = fov_area_um2(magnification, self.camera.pixel_size_um, IMAGE_SIZE_PX)
         return {
@@ -751,9 +833,15 @@ class VirtualMicroscope:
     # --- Photobleaching (bleaching.py) -----------------------------------
 
     def _beam_map_half_extent_um(self, specimen_name: str) -> float:
-        """Half width of maps that record light: the stage range plus the widest beam's reach."""
-        widest_fov_um = max(self._fov_um(o.magnification) for o in OBJECTIVES.values())
-        return stage_limit_um(specimen_name) + BEAM_REACH * beam_radius_um(widest_fov_um) + 5.0
+        """Half width of maps that record light: the stage range plus the farthest reach of any
+        objective's light (laser beam: BEAM_REACH radii; LED: the field diaphragm's disc)."""
+        def reach_um(name):
+            source = microscope_of(name).led_source
+            magnification = OBJECTIVES[name].magnification
+            if source is not None:
+                return source.field_number_mm * 1000.0 / (2.0 * magnification)
+            return BEAM_REACH * beam_radius_um(self._fov_um(magnification))
+        return stage_limit_um(specimen_name) + max(map(reach_um, OBJECTIVES)) + 5.0
 
     def _viewable_half_extent_um(self, specimen_name: str) -> float:
         """Half width of the region any camera pixel can show: the stage range plus half the widest field."""
@@ -776,11 +864,14 @@ class VirtualMicroscope:
         return stage_um, pixel_um, IMAGE_SIZE_PX * pixel_um
 
     def illumination(self, settings: AcquisitionSettings) -> np.ndarray:
-        """Relative excitation irradiance at each camera pixel (Gaussian beam, mean 1 over the field)."""
+        """Relative excitation irradiance at each camera pixel, mean 1 over the field (Gaussian laser
+        beam, or the even LED field)."""
         _, pixel_um, width_um = self._field(settings)
-        key = round(pixel_um, 9)
+        led = self._led_source(settings) is not None
+        key = (round(pixel_um, 9), led)
         if key not in self._illumination:
-            self._illumination[key] = irradiance_profile(IMAGE_SIZE_PX, pixel_um, beam_radius_um(width_um))
+            self._illumination[key] = (self._led_field(settings).pixel_profile(IMAGE_SIZE_PX, pixel_um) if led
+                                       else irradiance_profile(IMAGE_SIZE_PX, pixel_um, beam_radius_um(width_um)))
         return self._illumination[key]
 
     def bleach_rates_per_s(self, settings: AcquisitionSettings) -> dict[str, float]:
@@ -792,14 +883,8 @@ class VirtualMicroscope:
         """
         if settings.transmitted:  # green lamp light: treated as harmless to the dyes
             return {label: 0.0 for label in self.specimen(settings.specimen_name).labels}
-        objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
-        return {
-            label: bleach_quantum_yield(self.fluorophores[label]) * excitation_rate_through_cube_per_s(
-                self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
-                self.camera.pixel_size_um, IMAGE_SIZE_PX,
-            )
-            for label in self.specimen(settings.specimen_name).labels
-        }
+        return {label: bleach_quantum_yield(self.fluorophores[label]) * k_per_s
+                for label, k_per_s in self.excitation_rates_per_s(settings).items()}
 
     def illuminate(self, schedule: list[tuple[AcquisitionSettings, float]], seconds: float, bleach: bool = True) -> None:
         """Bleach the sample, and dose its living cells, with `seconds` of illumination.
@@ -817,22 +902,28 @@ class VirtualMicroscope:
         for settings, duty in schedule:
             if duty <= 0.0:
                 continue
-            center_um, pixel_um, width_um = self._field(settings)
-            beam_center_um = (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
-            radius_um = beam_radius_um(width_um)
-            peak_per_mean = 1.0 / field_mean(width_um, radius_um)
+            add_light = self._light_adder(settings)
             for label, rate_per_s in (self.bleach_rates_per_s(settings) if bleach else {}).items():
                 if rate_per_s > 0.0:
-                    self._bleach_map(settings.specimen_name, label).add_beam(
-                        beam_center_um, radius_um, rate_per_s * duty * seconds * peak_per_mean,
-                    )
+                    add_light(self._bleach_map(settings.specimen_name, label), rate_per_s * duty * seconds)
             tracker = trackers[settings.specimen_name]
             if tracker is not None:
-                tracker.dose_map.add_beam(beam_center_um, radius_um,
-                                          self.phototoxic_dose_rate(settings) * duty * seconds * peak_per_mean)
+                add_light(tracker.dose_map, self.phototoxic_dose_rate(settings) * duty * seconds)
         for name, dose_before in doses_before.items():
             trackers[name].advance(seconds, dose_before)
         self.let_time_pass(seconds, skip=set(doses_before))
+
+    def _light_adder(self, settings: AcquisitionSettings):
+        """f(map, field-mean amount): adds the light of this frame to a BleachMap, centered on the
+        field and shaped like the Gaussian laser beam or the even LED field."""
+        center_um, pixel_um, width_um = self._field(settings)
+        light_center_um = (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
+        if self._led_source(settings) is not None:
+            field = self._led_field(settings)
+            return lambda light_map, amount: light_map.add_flat_field(light_center_um, field, amount * field.peak_per_mean)
+        radius_um = beam_radius_um(width_um)
+        peak_per_mean = 1.0 / field_mean(width_um, radius_um)
+        return lambda light_map, amount: light_map.add_beam(light_center_um, radius_um, amount * peak_per_mean)
 
     # --- Phototoxicity (phototoxicity.py) --------------------------------
 
@@ -851,8 +942,15 @@ class VirtualMicroscope:
         Zero in brightfield: the dim green lamp light is treated as harmless."""
         if settings.transmitted:
             return 0.0
-        usable_nm = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
         hoechst = "Hoechst" in self.specimen(settings.specimen_name).labels
+        source = self._led_source(settings)
+        if source is not None:  # weight the LED band that passes the cube, wavelength by wavelength
+            cube = LIGHT_PATHS[settings.filter_cube_name]
+            def weighted(nm):
+                wavelengths_nm, weights = led_band_through_cube(source.led(nm), cube)
+                return float(np.sum(weights * phototoxic_weight(wavelengths_nm, hoechst)))
+            return sum(w * weighted(nm) for nm, w in self.led_field_mean_w_per_cm2(settings).items())
+        usable_nm = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
         return sum(phototoxic_weight(nm, hoechst) * w_per_cm2
                    for nm, w_per_cm2 in self.irradiance_w_per_cm2(settings).items() if nm in usable_nm)
 
@@ -893,9 +991,13 @@ class VirtualMicroscope:
         rates = np.zeros(len(centers_um))
         for settings, duty in schedule:
             center_um, pixel_um, width_um = self._field(settings)
-            radius_um = beam_radius_um(width_um)
             r2 = np.sum((centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)) ** 2, axis=1)
-            profile = np.exp(-2.0 * r2 / radius_um**2) / field_mean(width_um, radius_um)
+            if self._led_source(settings) is not None:
+                field = self._led_field(settings)
+                profile = field.relative(r2) * field.peak_per_mean
+            else:
+                radius_um = beam_radius_um(width_um)
+                profile = np.exp(-2.0 * r2 / radius_um**2) / field_mean(width_um, radius_um)
             rates += duty * self.phototoxic_dose_rate(settings) * profile
         return rates
 
