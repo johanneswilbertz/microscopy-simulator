@@ -514,6 +514,19 @@ SPECIMEN_NOTES: dict[str, str] = {
 }
 
 
+# Under the live image when no excitation light reaches the sample (always shown: on a real
+# microscope you would see at once that the sample is not lit). Placeholders filled by the app.
+NO_EXCITATION_NOTES = {
+    "blocked": "**No light reaches the sample:** the {lines} laser light cannot pass the excitation filter "
+    "of the **{cube}** cube ({bands}). The camera records only its read noise, which auto contrast "
+    "stretches into a grain that can look like a sample. Switch on {suggestion}, or choose a cube "
+    "that passes your laser line.",
+    "no_laser": "**No laser line is switched on:** no light reaches the sample. The camera records only "
+    "its read noise, which auto contrast stretches into a grain that can look like a sample. Switch on "
+    "{suggestion} for the **{cube}** cube.",
+}
+
+
 SHUTTER_CLOSED_NOTE = (
     "**Shutter closed:** no light reaches the sample, so nothing bleaches and the camera shows only "
     "its dark noise. Open the shutter to see the sample again."

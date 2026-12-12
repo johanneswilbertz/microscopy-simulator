@@ -11,8 +11,8 @@ from microscope_sim.presets import (
     DAPI, EGFP, FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FLUOROPHORES, LASER_LINES_NM, MCHERRY, OBJECTIVES,
 )
 from microscope_sim.spectra import (
-    detected_wavelength_nm, emission_fraction, emission_spectrum, imaging_wavelength_nm, relative_excitation,
-    usable_laser_lines_nm,
+    detected_wavelength_nm, emission_fraction, emission_spectrum, excitation_band_edges_nm, imaging_wavelength_nm,
+    relative_excitation, usable_laser_lines_nm,
 )
 
 CELLS, LIVE_CELLS, BEADS = (
@@ -111,6 +111,26 @@ def test_peak_signal_scales_with_photons_and_pixel_area(microscope):
     assert microscope.peak_signal_e(settings, "EGFP", 2.0) == pytest.approx(2 * one_e)
     binned = replace(settings, binning=2)
     assert microscope.peak_signal_e(binned, "EGFP", 1.0) == pytest.approx(4 * one_e)
+
+
+def test_a_blocked_or_missing_laser_line_lights_nothing(microscope):
+    """561 nm cannot pass the GFP cube's excitation filter: no dye is excited, the frame is read
+    noise only (the app then says so). Any line inside the band, alone or with others, lights the sample."""
+    blocked = _settings(GFP_CUBE, (561.0,))
+    assert not microscope.excitation_reaches_sample(blocked)
+    assert set(microscope.dye_photons(blocked).values()) == {0.0} and microscope.visible_dyes(blocked) == []
+    assert not microscope.excitation_reaches_sample(_settings(GFP_CUBE, ()))
+    assert microscope.excitation_reaches_sample(_settings(GFP_CUBE, (488.0,)))
+    assert microscope.excitation_reaches_sample(_settings(GFP_CUBE, (488.0, 561.0)))
+    assert microscope.excitation_reaches_sample(replace(blocked, illumination="Transmitted light"))
+
+
+def test_every_cube_suggests_laser_lines_inside_its_band(microscope):
+    for cube in FILTER_CUBES.values():
+        matching_nm = microscope.matching_laser_lines_nm(_settings(cube, ()))
+        assert matching_nm
+        assert all(any(low <= nm <= high for low, high in excitation_band_edges_nm(cube)) for nm in matching_nm)
+    assert microscope.matching_laser_lines_nm(_settings(GFP_CUBE, ())) == (488.0,)
 
 
 def test_empty_cube_gives_a_dark_frame(microscope):

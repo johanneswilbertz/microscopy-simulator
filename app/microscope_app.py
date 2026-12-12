@@ -59,8 +59,9 @@ def _():
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
-        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, SPECIMEN_NOTES,
+        GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
     )
+    from microscope_sim.spectra import excitation_band_edges_nm
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
     from microscope_sim.display import (
@@ -86,8 +87,8 @@ def _():
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
-        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, SPECIMEN_NOTES,
-        max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+        CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
+        excitation_band_edges_nm, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
     )
 
 
@@ -1232,7 +1233,7 @@ def _(
 @app.cell
 def _(
     DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
-    PHOTOTOXICITY_WARNING_LEAD_S,
+    NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, excitation_band_edges_nm,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, display_clipping,
     acquisitions, display_controls, display_limits, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
@@ -1274,6 +1275,14 @@ def _(
         _warning += mo.callout(mo.md(MEMORY_HEAVY_NOTE), kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
+    elif not multi_channel and not microscope.excitation_reaches_sample(settings):  # always shown: explains the grain
+        _cube = presets.LIGHT_PATHS[settings.filter_cube_name]
+        _matching = " or ".join(f"{nm:.0f} nm" for nm in microscope.matching_laser_lines_nm(settings))
+        _warning += mo.callout(mo.md(NO_EXCITATION_NOTES["blocked" if settings.lasers_on_nm else "no_laser"].format(
+            lines=" and ".join(f"{nm:.0f} nm" for nm in settings.lasers_on_nm), cube=_cube.name.split(" (")[0],
+            bands=", ".join(f"{low:.0f}-{high:.0f} nm" for low, high in excitation_band_edges_nm(_cube)),
+            suggestion=f"the {_matching} line",
+        )), kind="warn").text
     elif display_controls["display_range"].value == manual_range_label:  # always shown: explains a flat image
         for _frame, _adu in frames_adu.items():
             _color = display_clipping(_adu, *display_limits[_frame])
