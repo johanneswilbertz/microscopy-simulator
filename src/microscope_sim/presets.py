@@ -224,8 +224,10 @@ MICROSCOPES: dict[str, MicroscopeModel] = {
     for model in (
         MicroscopeModel(TEACHING_MICROSCOPE, tuple(name for name in OBJECTIVES if "WD" not in name),
                         "40x / 0.75 Dry"),
+        # Starts at 10x/0.45: light and quick. The 20x/0.80 needs ~285 MB per color (a 4x larger
+        # field than the 40x at the same resolution; three colors ~800 MB, "Large setup").
         MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
-                        "20x / 0.80 Dry, WD 0.55 mm"),
+                        "10x / 0.45 Dry, WD 1.4 mm"),
     )
 }
 

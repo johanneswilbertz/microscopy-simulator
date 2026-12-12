@@ -31,6 +31,7 @@ def test_every_objective_sits_on_exactly_one_microscope():
     assert sorted(turrets) == sorted(OBJECTIVES)
     assert all(model.default_objective in model.objective_names for model in MICROSCOPES.values())
     assert MICROSCOPES[TEACHING_MICROSCOPE].default_objective == "40x / 0.75 Dry"  # the app's start view
+    assert AXIO.default_objective == "10x / 0.45 Dry, WD 1.4 mm"  # light and quick (20x/0.8: ~285 MB per color)
     with pytest.raises(ValueError):
         MicroscopeModel("Broken", ("10x / 0.30 Dry",), "40x / 0.75 Dry")
 
