@@ -387,6 +387,16 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Check the cost table first. Live cells receive the light dose of every plane, even "
         "with photobleaching off.",
     ),
+    "snapshot_download": HelpEntry(
+        label="Download snapshot (PNG + raw TIFF + settings)",
+        physics=("Saves the frame on screen as one ZIP: image.png as displayed (with scale bar), one 16-bit TIFF per "
+                 "channel with the raw camera values (ADU) and the pixel size for Fiji, and metadata.json with "
+                 "objective, light, exposure, camera, focus and stage."),
+        image="Nothing changes on screen; the files hold exactly this frame, noise included.",
+        trade_offs=("Measure only in the TIFFs: the PNG is stretched to 8 bits by the display levels, so its values "
+                    "mean nothing. The TIFF values include the camera offset: subtract it before comparing signals. "
+                    "With the shutter closed you save dark frames."),
+    ),
     "show_all": HelpEntry(
         label="Show all",
         physics="Shows the advanced settings: sequential or simultaneous excitation, the condenser "
