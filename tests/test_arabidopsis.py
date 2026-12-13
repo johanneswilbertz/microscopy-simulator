@@ -9,8 +9,9 @@ from scipy.spatial import cKDTree
 
 from microscope_sim import arabidopsis
 from microscope_sim.arabidopsis import (
-    ABAXIAL_Z_UM, ADAXIAL_Z_UM, CHLOROPHYLL_LABEL, CHLOROPLAST_THICKNESS, LEAF_HALF_UM, MEMBRANE_HALF_UM,
-    PALISADE_Z_UM, WALL_LABEL, Epidermis, MesophyllCells, arabidopsis_cotyledon,
+    ABAXIAL_Z_UM, ADAXIAL_Z_UM, CHLOROPHYLL_LABEL, CHLOROPLAST_THICKNESS, HISTONE_MCHERRY_PER_UM3, LEAF_HALF_UM,
+    MEMBRANE_HALF_UM, MEMBRANE_TONE, PALISADE_Z_UM, PAVEMENT_NUCLEUS_THICKNESS, WALL_LABEL, Epidermis, MesophyllCells,
+    arabidopsis_cotyledon, guard_shape,
 )
 from microscope_sim.imager_cache import engine_depth_um
 from microscope_sim.microscope import ARABIDOPSIS, AcquisitionSettings, VirtualMicroscope, stage_limit_um
@@ -24,6 +25,11 @@ CUBES = {"DAPI": ("DAPI (405 / 450-50)", (405.0,)), "GFP": ("GFP (488 / 525-50)"
 @pytest.fixture(scope="module")
 def leaf():
     return arabidopsis_cotyledon(seed=1)
+
+
+def _nuclear_sets(leaf):
+    """Round nuclei, flattened (pavement) nuclei, chromatin clumps and nucleoli."""
+    return [s for s in leaf.spheres if s.label == "mCherry"]
 
 
 def _chloroplasts(leaf) -> LensSet:
@@ -65,7 +71,7 @@ def test_pavement_walls_are_lobed_and_stomata_have_pores(leaf, monkeypatch):
     x_um = np.arange(-100.0, 100.0, 0.15)
 
     def wall_length_per_um2(cells):
-        wall_um, code = cells.maps(x_um, x_um)
+        wall_um, code, _ = cells.maps(x_um, x_um)
         return (wall_um < 0.3).mean() / 0.6, code
 
     lobed, code = wall_length_per_um2(_epidermis(leaf))
@@ -100,8 +106,9 @@ def test_chloroplasts_are_lenses_lining_mesophyll_and_guard_cells(leaf):
 
 
 def test_nuclei_lie_within_the_leaf_layers(leaf):
-    nuclei = next(s for s in leaf.spheres if s.label == "mCherry")
-    z_um, r_um = nuclei.centers_um[:, 2], nuclei.radii_um
+    round_, flat, _, _ = _nuclear_sets(leaf)
+    z_um = np.concatenate((round_.centers_um[:, 2], flat.centers_um[:, 2]))
+    r_um = np.concatenate((round_.radii_um, flat.half_depths_um))
     assert np.all(z_um - r_um >= 0.0) and np.all(z_um + r_um <= ABAXIAL_Z_UM[1])
     palisade = (z_um > PALISADE_Z_UM[0]) & (z_um < PALISADE_Z_UM[1])
     assert palisade.sum() > 1000 and len(r_um) > 4000
@@ -164,3 +171,58 @@ def test_cell_maps_are_kept_in_tiles_reused_after_a_stage_move():
         first = len(calls)
         cells.maps(x_um + 100 * pixel_um, grid_um)  # the stage moved ~33 um: one new column of tiles
         assert 0 < len(calls) - first <= first // 3
+
+
+def test_each_nucleus_holds_exactly_its_histone_with_chromocenters_and_a_nucleolus(leaf):
+    """Base + chromatin clumps + nucleolus (negative: it cancels the base) = histone density x volume;
+    chromocenters are much brighter than the base, the nucleolus holds none."""
+    round_, flat, clumps, nucleoli = _nuclear_sets(leaf)
+    volume_um3 = round_.volumes_um3.sum() + flat.volumes_um3.sum()
+    drawn = sum(s.total_fluorophores for s in (round_, flat, clumps, nucleoli))
+    assert drawn == pytest.approx(HISTONE_MCHERRY_PER_UM3 * volume_um3, rel=1e-9)
+    assert len(nucleoli.radii_um) == len(round_.radii_um) + len(flat.radii_um)
+    assert np.all(nucleoli.fluorophores_per_um3 < 0)
+    assert np.median(clumps.fluorophores_per_um3) > 2.0 * round_.fluorophores_per_um3[0]
+    assert len(clumps.radii_um) > 10 * len(nucleoli.radii_um)
+
+
+def test_pavement_nuclei_are_flat_and_lie_against_the_inner_wall(leaf):
+    """Beside the vacuole, a pavement nucleus is pressed against the epidermis's inner wall (towards the mesophyll)."""
+    _, flat, _, _ = _nuclear_sets(leaf)
+    assert flat.thickness_ratio == PAVEMENT_NUCLEUS_THICKNESS and len(flat.radii_um) > 300
+    z_um, half_um = flat.centers_um[:, 2], flat.half_depths_um
+    upper = z_um < PALISADE_Z_UM[0]
+    assert np.all(ADAXIAL_Z_UM[1] - (z_um[upper] + half_um[upper]) == pytest.approx(0.6))
+    assert np.all((z_um[~upper] - half_um[~upper]) - ABAXIAL_Z_UM[0] == pytest.approx(0.6))
+
+
+def test_stomata_are_two_guard_cells_around_a_pore_joined_at_the_poles(leaf):
+    """Across a stoma's middle: pavement, guard cell, pore, guard cell, pavement; along its axis
+    beyond the pore a septum (a wall on the axis) joins the two cells."""
+    cells = _epidermis(leaf)
+    sx, sy, angle, scale, aperture_um, asymmetry = cells.stomata_um[0]
+    a_um, h_um, c0_um = guard_shape(scale, aperture_um, asymmetry)
+    step = 0.05
+    grid = np.arange(-16.0, 16.0, step)
+    wall_um, code, _ = cells.maps(grid + sx, grid + sy)
+
+    def at(u_um, v_um):
+        x = u_um * np.cos(angle) - v_um * np.sin(angle)
+        y = u_um * np.sin(angle) + v_um * np.cos(angle)
+        return np.round((y + 16.0) / step).astype(int), np.round((x + 16.0) / step).astype(int)
+    v_um = np.arange(-c0_um[1] - h_um[1] - 2.0, c0_um[0] + h_um[0] + 2.0, step)
+    across = code[at(np.zeros_like(v_um), v_um)]
+    runs = [int(c) for i, c in enumerate(across) if i == 0 or c != across[i - 1]]
+    assert runs == [0, 1, 2, 1, 0]
+    assert 2 * 0.8 * aperture_um < step * np.count_nonzero(across == 2) < 2 * 1.2 * aperture_um
+    pole = wall_um[at(np.array([0.85 * a_um]), np.array([0.0]))]
+    assert pole[0] < MEMBRANE_HALF_UM and code[at(np.array([0.85 * a_um]), np.array([0.0]))][0] == 1
+
+
+def test_membrane_brightness_varies_but_averages_one(leaf):
+    """Wall-to-wall and cell-to-cell tone: +/- MEMBRANE_TONE around the same mean."""
+    x_um = np.arange(-200.0, 200.0, 0.5)
+    _, _, tone = _epidermis(leaf).maps(x_um, x_um)
+    factor = 1.0 + MEMBRANE_TONE * (tone * (2.0 / 255.0) - 1.0)
+    assert factor.mean() == pytest.approx(1.0, abs=0.03)
+    assert factor.std() > 0.5 * MEMBRANE_TONE / np.sqrt(3)
