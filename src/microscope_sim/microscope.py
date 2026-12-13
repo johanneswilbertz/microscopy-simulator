@@ -108,6 +108,9 @@ PREVIEW_CACHE_SIZE = 8
 # ... and at most this much memory (the previews of the frames on screen are always kept): a
 # thick specimen's previews take 20-80 MB each, outside the imager cache's memory budget.
 PREVIEW_MEMORY_MB = 100.0
+# Photons per molecule of recently used settings (`dye_photons`): the dye bookkeeping of one
+# frame asks for them dozens of times (~25 ms per 3-channel update without this cache).
+PHOTON_CACHE_SIZE = 64
 # Faint bleed-through (peak at most this fraction of the frame's brightest own-channel dye)
 # whose own channel is not on screen is imaged with the light preview engine (`light_dyes`):
 # a full engine costs ~140 MB at 63x, and a Gaussian blur at half resolution looks the same
@@ -192,6 +195,7 @@ class VirtualMicroscope:
         self._dye_specimens: dict[tuple[str, str], Specimen] = {}
         self._peak_densities: dict[tuple[str, str], float] = {}
         self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
+        self._photons: OrderedDict[AcquisitionSettings, dict[str, float]] = OrderedDict()
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
         self._textures_ready: set[str] = set()  # specimens whose stain textures are generated
@@ -259,7 +263,18 @@ class VirtualMicroscope:
         return rms_aberration_waves(objective, medium, self.imaging_wavelength_nm(settings, brightest))
 
     def dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
-        """Photons per molecule of each dye in the specimen reaching the camera (spectra.py)."""
+        """Photons per molecule of each dye in the specimen reaching the camera (spectra.py).
+
+        They depend only on the (unchangeable) settings, not on bleaching or stress (applied to the
+        image later), so the last PHOTON_CACHE_SIZE results are kept. Returns a copy."""
+        if settings not in self._photons:
+            self._photons[settings] = self._compute_dye_photons(settings)
+            while len(self._photons) > PHOTON_CACHE_SIZE:
+                self._photons.popitem(last=False)
+        self._photons.move_to_end(settings)
+        return dict(self._photons[settings])
+
+    def _compute_dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         specimen = self.specimen(settings.specimen_name)
         return {
@@ -407,7 +422,6 @@ class VirtualMicroscope:
         dye, whose own channel is not part of the view (`set_view`; there its full engine is
         shared at no cost). Without an own-channel dye in the frame, every dye is exact."""
         visible, photons = self.visible_dyes(settings), self.dye_photons(settings)
-        cube = LIGHT_PATHS[settings.filter_cube_name]
         own = [label for label in visible if self.own_channel(settings, label)]
         if not own:
             return []

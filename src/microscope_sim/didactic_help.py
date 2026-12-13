@@ -259,13 +259,14 @@ HELP: dict[str, HelpEntry] = {
     ),
     "shutter": HelpEntry(
         label="Shutter",
-        physics="Opens or closes the excitation light path. Open (live): the lasers light the sample "
-        "continuously while the camera streams images. Closed: no light reaches the sample.",
+        physics="Opens or closes the excitation light path. Open (live): the lasers or LEDs light the "
+        "sample continuously while the camera streams images. Closed: no light reaches the sample.",
         image="With the shutter closed the camera sees only its own dark noise (a black image). With "
         "photobleaching on, an open shutter makes the image fade over time.",
-        trade_offs="Light bleaches the sample even while you are only reading or thinking: close the "
-        "shutter whenever you are not looking. In live mode, shorter exposures do not save light; "
-        "the laser stays on between frames. Closing it stops further light damage to live cells, but "
+        trade_offs="Light bleaches the sample even while you are only reading, thinking or in another "
+        "tab (that time counts in full): close the shutter whenever you are not looking. In live mode, "
+        "shorter exposures do not save light; the light stays on between frames. Closing it stops "
+        "further light damage to live cells, but "
         "damage already done keeps developing.",
     ),
     "photobleaching": HelpEntry(

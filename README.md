@@ -60,6 +60,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] *C. elegans* (live adult): muscle GFP, nuclear mCherry, gut granule autofluorescence
 - [x] Zebrafish embryo (48 hpf): vessel EGFP, fast-muscle mCherry, yolk autofluorescence
 - [x] *Arabidopsis* cotyledon: membrane GFP, nuclear mCherry, chlorophyll and cell-wall autofluorescence
+- [x] Two microscopes: the teaching set, and a Zeiss AxioObserver Z1 with its own lenses, Colibri 7 LEDs, filter set 90 HE and an ORCA-Flash4.0 LT camera (datasheet values until measured)
 - [ ] Slide mini-map
 - [ ] Snapshot + metadata export
 - [ ] Guided challenges
@@ -112,17 +113,30 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 
 - **Dyes:** DAPI (358/461 nm), Hoechst 33342 (350/461 nm; ε ≈ 45,000 M⁻¹cm⁻¹, QY ≈ 0.4 when bound to DNA), EGFP (488/507 nm), mCherry (587/610 nm), Alexa Fluor 488 (496/519 nm; ε ≈ 71,000 M⁻¹cm⁻¹, QY ≈ 0.92) and Alexa Fluor 647 (650/665 nm; ε ≈ 239,000 M⁻¹cm⁻¹, QY ≈ 0.33), with published extinction coefficients and quantum yields.
 - **Spectra:** smooth approximations, namely a two-sided Gaussian plus a red vibronic shoulder for emission. They are tuned to the values that matter for the image: relative excitation at the laser lines (DAPI ~0.3 at 405 nm, EGFP ~0.1 at 405 nm, mCherry ~0.09 at 488 nm) and the emission tails.
-- **Light source and filters:** laser lines at 405 / 488 / 561 / 640 nm (each on/off with its own power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked.
-- **Image formation per dye:** each dye is imaged with the PSF of the light that actually reaches the camera, at its detected wavelength $\int\lambda\,S_\text{em}T\,d\lambda / \int S_\text{em}T\,d\lambda$ (emission spectrum $S_\text{em}$ times filter transmission $T$). EGFP in its own channel is detected at ~522 nm (peak 507 nm). Faint bleed-through into another channel (less than half the light of the dye's best channel) reuses the optics of that best channel: its true wavelength would change the ghost's width by up to ~15 %, invisible at a few percent brightness, and a separate optics set would cost ~200 MB at 63x. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
+- **Light source and filters (teaching microscope):** laser lines at 405 / 488 / 561 / 640 nm (each on/off with its own power). Single-band DAPI, GFP, mCherry and Cy5 cubes and a quad-band cube have ideal band edges. A laser outside the cube's excitation band is blocked; a note under the image then explains the dark, grainy picture. The AxioObserver's LEDs and cube are described below.
+- **Image formation per dye:** each dye is imaged with the PSF of the light that actually reaches the camera, at its detected wavelength $\int\lambda\,S_\text{em}T\,d\lambda / \int S_\text{em}T\,d\lambda$ (emission spectrum $S_\text{em}$ times filter transmission $T$). EGFP in its own channel is detected at ~522 nm (peak 507 nm). Faint bleed-through into another channel (less than half the light of the dye's best channel) reuses the optics of that best channel: its true wavelength would change the ghost's width by up to ~15 %, invisible at a few percent brightness, and a separate optics set would cost ~200 MB at 63x. Very faint bleed-through (at most 2 % of the frame's brightest dye in its own channel) whose own channel is not on screen is drawn with the quick preview engine (half resolution, Gaussian PSF): no difference is visible at that brightness, and it saves ~140 MB at 63x. The camera frame is $\sum_\text{dye} N_\text{dye} \cdot I_\text{dye}$, where $N$ = photons per molecule = $\sum_\text{lines} k_\text{exc}(\lambda)\cdot \text{QY}\cdot\eta\cdot T_\text{optics}\cdot F_\text{em}$. Bleed-through and cross-excitation follow directly from the spectral overlaps (e.g. ~8 % of EGFP's green-channel signal in the mCherry channel); dyes without a visible contribution are not computed.
 
 ### Photon budget & camera *(implemented)*
 
-- **Irradiance** = laser power / illuminated field area, so it rises with $M^2$ at higher magnification.
+- **Irradiance** = laser power / illuminated field area, so it rises with $M^2$ at higher magnification (LED light instead rises with $\text{NA}^2$, see below).
 - **Excitation** uses each dye's absorption cross-section (from its extinction coefficient) at the laser wavelength, and its quantum yield.
 - **Collection** uses the exact solid-angle fraction $\eta = \tfrac{1}{2}\left(1 - \sqrt{1 - (\text{NA}/n)^2}\right)$ rather than the $\text{NA}^2$ approximation, times the emission-path transmission.
-- **Camera (sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning.
+- **Camera (teaching microscope, generic sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning. The AxioObserver's ORCA-Flash4.0 LT is described below.
 - **Display:** auto-contrast (0.1–99.9 percentile), manual black / white levels (fixed between frames, so fading and exposure changes stay visible) or the raw 16-bit range, and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
 - **Histogram:** pixel counts per grey level under the image, all channels overlaid in their colors, on a logarithmic count axis (the background peak and the few bright pixels show together). Dashed lines mark the display black / white levels, a red bar saturated pixels; brightest pixel and saturated fraction are always shown. All other numbers sit in a collapsed *Details* section.
+
+### Two microscopes: teaching set and Zeiss AxioObserver Z1 *(implemented)*
+
+The *Microscope* choice (Settings tab) switches between the teaching microscope above and a model of a real lab microscope, so simulated and real images can be compared. The sample, focus and stage stay; each microscope keeps its own lens.
+
+- **Objectives (AxioObserver):** 5x/0.16 (working distance 18.5 mm), 10x/0.45 (1.4 mm, also Ph1), 20x/0.80 (0.55 mm, also Ph2), 63x/1.40 oil (0.19 mm), 63x/1.20 water with correction collar (0.28 mm; kept at the correct setting) and 100x/1.40 oil (0.17 mm). It starts at 10x/0.45. With 6.5 µm camera pixels, the 5x, 10x and 20x lenses undersample their resolution (pixel at the sample larger than half the resolved distance); the 63x and 100x do not. The 20x/0.80 needs ~285 MB per color in the browser (a "Large setup" note appears).
+- **Light: Colibri 7 LEDs** at 385, 420, 470, 520, 567, 590 and 625 nm, each a band 15–35 nm wide with its own intensity (%). Without measurements at the sample, the irradiance is a realistic assumption: 1.5–5 W/cm² per LED at NA 1.4 (green and amber weaker). An LED illuminates the field through the objective at fixed radiance, so its irradiance scales with $\text{NA}^2$, not with $M^2$ as a focused laser's does: at 63x the 470 nm LED gives ~2 W/cm² against ~36 W/cm² for the teaching laser at 1 mW, so it bleaches far more gently.
+- **Even field:** Köhler illumination images the open field diaphragm onto the sample as a disc of field number 23 mm / $M$, much larger than the camera field. It is ~10 % dimmer at the camera corners and fades gently toward the disc edge; it bleaches (and doses live cells) far beyond what the camera shows.
+- **Filter set 90 HE** is the only cube: excitation 385/30, 469/38, 555/30, 631/33 nm; emission 425/30, 514/30, 592/25, 709/100 nm (ideal edges). The cube attenuates each LED band once; the 420, 520 and 590 nm LEDs are mostly blocked (an LED passing less than 1 % counts as blocked, and the no-light note explains it). Because all four emission bands reach the camera at once, one LED also shows neighbouring dyes: with the 470 nm LED at 63x, DAPI appears at ~22 % and mCherry at ~10 % of the EGFP signal (multiband crosstalk).
+- **Multi-channel:** sequential only, by switching LEDs behind the one cube (DAPI 385, GFP 470, mCherry 567, Cy5 625 nm; ~10 ms per switch, assumed, instead of ~0.5 s for a cube turret). Simultaneous excitation is not offered: without an emission filter wheel every lit dye would land in the same frame (a note explains this).
+- **Phototoxicity of LED light:** the per-joule weights of the laser lines (405 nm ×40, 488 nm ×1, 561 nm ×1/30, 640 nm ×1/100, plus 385 nm ×80) are interpolated log-linearly in wavelength and applied across each LED band as it passes the cube.
+- **Camera: Hamamatsu ORCA-Flash4.0 LT** (C11440-42U): 6.5 µm pixels, read noise 1.5 e⁻ rms and full well 30,000 e⁻ (datasheet); gain 0.46 e⁻/ADU, offset 100 ADU and the QE curve are assumed until measured. QE depends on color: up to 72 % at 550–600 nm, ~56 % at 450 nm and ~55 % at 700 nm, so DAPI and far-red dyes look dimmer relative to GFP than on the teaching camera (each dye is weighted by the QE at its detected wavelength). A full well reads ~65,317 ADU, just below 65,535; saturation is counted from 65,300 ADU.
+- **Measuring the real camera:** `scripts/photon_transfer.py` turns dark and flat-field image pairs (TIFF stacks) into gain, read noise, offset and full well by the photon transfer method, ready to paste into `presets.py`.
 
 ### Multi-channel acquisition *(implemented)*
 
@@ -270,6 +284,12 @@ Check the physics against closed-form theory and redraw the paper's validation f
 ```
 
 The figures go to `validation/figures/` (not tracked by git); give another folder as an argument to write them elsewhere.
+
+Measure a real camera's gain, read noise, offset and full well (photon transfer curve) from a dark TIFF stack and flat-field stacks at increasing brightness (instructions at the top of the script):
+
+```
+.venv\Scripts\python scripts\photon_transfer.py dark.tif flat_*.tif --roi 512
+```
 
 ---
 
