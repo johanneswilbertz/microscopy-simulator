@@ -2,19 +2,28 @@
 
 Mounting
 --------
-A young adult (~1 mm long, ~60 um wide) paralysed with levamisole (an
+A young adult (~1 mm long, ~60 um thick when free) paralysed with levamisole (an
 acetylcholine-receptor agonist: the body-wall muscles contract and the worm
 stays still without fixation) on a 2 % agarose pad under a coverslip, lying on
 its left side and gently curved. On the inverted stand the worm rests on the
-coverslip, so it spans z = 0 to its diameter: thick enough for the depth engine
-(slab_imaging.py), and its out-of-focus light fills the image with haze.
+coverslip. The coverslip on the soft pad presses it gently, so its cross-section
+is an oval (FLATTENING: height / width 0.7, the area unchanged): ~72 um wide in
+the image and ~50 um high, from z = 0 up. The flattened underside curves less,
+so a wider band of the muscle next to the glass lies in one focal plane. Still
+thick enough for the depth engine (slab_imaging.py), and its out-of-focus light
+fills the image with haze.
 
 Body coordinates
 ----------------
 Arc length s along the centerline (0 = nose), the in-plane offset d from the
 centerline (positive = dorsal) and the height h above the body axis (h > 0:
-the worm's right side, facing away from the glass). The body is a tube of
-radius r(s) whose axis lies at z = r(s), touching the glass along its length.
+the worm's right side, facing away from the glass), all measured in the round
+body: a tube of radius r(s). The flattened worm is that tube stretched by
+WIDTH_SCALE in d and squashed by HEIGHT_SCALE in h (their product is 1, so
+volumes and dye totals keep): a point (s, d, h) lies at offset WIDTH_SCALE x d
+from the centerline and at z = HEIGHT_SCALE x (r + h), touching the glass along
+its length. Muscle stripes are laid out along the real (oval) surface (arc_um).
+Nuclei and granules keep their round shape; only their positions follow.
 
 Anatomy (WormAtlas; numbers approximate)
 ----------------------------------------
@@ -59,8 +68,9 @@ there (drawing is linear), so each nucleus holds exactly its histone. Muscle
 stripes finer than the drawing grid lose their contrast as a pixel's average
 would (no moire at low magnification; the optics then decide what is seen).
 
-Simplifications: circular cross-section (no flattening under the coverslip);
-no germline, embryos, cuticle autofluorescence, dense bodies or pharyngeal
+Simplifications: the flattening is a plain oval (no flat contact patch), and
+the muscle and hypodermis get as thin at the top and bottom as the squash makes
+them; no germline, embryos, cuticle autofluorescence, dense bodies or pharyngeal
 muscle; small nuclei are spheres; the stripes are one shell-wide pattern per
 pixel (their depth within the 2.5 um muscle is not resolved).
 """
@@ -93,6 +103,8 @@ INTESTINE_VENTRAL_SHIFT_FRACTION = 0.25  # its center lies this far (x body radi
 INTESTINE_TAPER_UM = 25.0
 LUMEN_RADIUS_UM = (1.5, 3.5)  # narrow, varying along the gut
 GRANULE_FREE_APICAL_UM = 1.5  # brush border and terminal web next to the lumen hold no granules
+FLATTENING = 0.7  # height / width of the cross-section, pressed by the coverslip (1 = round)
+WIDTH_SCALE, HEIGHT_SCALE = FLATTENING**-0.5, FLATTENING**0.5  # in the image (d) and in z; area unchanged
 CUTICLE_UM = 1.0  # cuticle + hypodermis above the muscle
 MUSCLE_THICKNESS_UM = 2.5
 MUSCLE_RANGE_UM = (12.0, 930.0)
@@ -179,17 +191,23 @@ class WormBody:
         return np.clip(np.rint(np.asarray(s_um) / STEP_UM).astype(np.intp), 0, len(self.radius_um) - 1)
 
     def xyz(self, s_um, d_um, h_um) -> np.ndarray:
-        """Stage positions (n, 3) of body coordinates (s, d, h)."""
+        """Stage positions (n, 3) of body coordinates (s, d, h), in the flattened worm."""
         i = self.index(s_um)
         along_um = np.asarray(s_um) - i * STEP_UM
-        xy_um = self.centerline_um[i] + self.normal[i] * np.asarray(d_um)[:, None] + self.tangent[i] * along_um[:, None]
-        return np.column_stack((xy_um, self.radius_um[i] + h_um))
+        offset_um = WIDTH_SCALE * np.asarray(d_um)[:, None]
+        xy_um = self.centerline_um[i] + self.normal[i] * offset_um + self.tangent[i] * along_um[:, None]
+        return np.column_stack((xy_um, self.z_um(i, h_um)))
+
+    def z_um(self, i, h_um):
+        """Stage height of body height h at centerline index i (the axis at HEIGHT_SCALE x r)."""
+        return HEIGHT_SCALE * (self.radius_um[i] + h_um)
 
     def coordinates(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[slice, slice, np.ndarray, np.ndarray]:
         """Body coordinates of the pixel centers of a grid (1D X and Y, increasing).
 
         Returns the rows and columns of the box around the worm and, over that box,
-        the nearest centerline index (-1 outside the body) and the offset d (um).
+        the nearest centerline index (-1 outside the body) and the offset d (um, in
+        the round body: the offset in the image / WIDTH_SCALE).
         Remembered for the last few grids (each stage position and pixel size).
         """
         key = (float(x_um[0]), float(y_um[0]), float(x_um[-1]), len(x_um), len(y_um))
@@ -200,7 +218,7 @@ class WormBody:
         return self._maps[key]
 
     def _map(self, x_um, y_um):
-        reach_um = float(self.radius_um.max()) + STEP_UM
+        reach_um = WIDTH_SCALE * float(self.radius_um.max()) + STEP_UM
         low_um, high_um = self.centerline_um.min(axis=0) - reach_um, self.centerline_um.max(axis=0) + reach_um
         cols = slice(*np.searchsorted(x_um, (low_um[0], high_um[0])))
         rows = slice(*np.searchsorted(y_um, (low_um[1], high_um[1])))
@@ -215,7 +233,7 @@ class WormBody:
         i = np.where(found, nearest, 0)
         offset = points - self.centerline_um[i]
         along_um = np.einsum("ij,ij->i", offset, self.tangent[i])
-        d_um = np.einsum("ij,ij->i", offset, self.normal[i])
+        d_um = np.einsum("ij,ij->i", offset, self.normal[i]) / WIDTH_SCALE
         past_end = ((i == 0) & (along_um < -STEP_UM / 2)) | ((i == n - 1) & (along_um > STEP_UM / 2))
         inside = found & ~past_end & (np.abs(d_um) < self.radius_um[i])
         return rows, cols, np.where(inside, i, -1).reshape(gx.shape), d_um.reshape(gx.shape)
@@ -274,15 +292,16 @@ class MuscleCells:
 
     def density(self, quadrant, row: int, s_um, angle_rad, rho_um, u, row_width_um):
         """GFP density at a point of the shell (the cell's brightness, dimmed at its junctions and
-        its nucleus, with a smooth texture) and the cell's stripe period."""
+        its nucleus, with a smooth texture) and the cell's stripe period. Distances around the
+        body are measured along the oval surface (arc_um)."""
         density, period, ds_um, end_um = self.cells(quadrant, row, s_um, u, row_width_um)
         side_um = np.minimum(u, 1.0 - u) * row_width_um
         gap = np.maximum(np.exp(-(end_um / MUSCLE_JUNCTION_UM) ** 2), np.exp(-(side_um / MUSCLE_JUNCTION_UM) ** 2))
-        dc_um = rho_um * (angle_rad - np.radians(MUSCLE_NUCLEUS_ANGLES_DEG[row]))
+        dc_um = arc_um(rho_um, angle_rad) - arc_um(rho_um, np.radians(MUSCLE_NUCLEUS_ANGLES_DEG[row]))
         semi_s_um, semi_c_um = MUSCLE_NUCLEUS_VOID_UM
         void = np.exp(-(((ds_um / semi_s_um) ** 2 + (dc_um / semi_c_um) ** 2) ** 2))
         p = self.phases[quadrant]
-        bend = 1.7 * np.sin(2 * np.pi * rho_um * angle_rad / 13.0 + p[..., 3])  # wavy, not a checkerboard
+        bend = 1.7 * np.sin(2 * np.pi * arc_um(rho_um, angle_rad) / 13.0 + p[..., 3])  # wavy, not a checkerboard
         texture = 1.0 + MUSCLE_TEXTURE * np.sin(2 * np.pi * s_um / 23.0 + p[..., 2] + bend)
         return density * (1.0 - MUSCLE_JUNCTION_DEPTH * gap) * (1.0 - MUSCLE_NUCLEUS_VOID_DEPTH * void) * texture, period
 
@@ -304,16 +323,19 @@ class MuscleCells:
         """GFP density of a row's cells seen through pixels at |d| = a whose column meets the row's
         middle at height h (1D arrays of the pixels that show this row), stripes included.
 
-        Seen from below, the shell is foreshortened across the body: a distance c around it spans
-        c x h / rho in the image, so stripes of period p repeat every p x h / rho there (along
-        the body, every p / tan(STRIATION_OBLIQUE_DEG)); their contrast is what a pixel keeps."""
+        Seen from below, the shell is foreshortened across the body: around it, a step of angle
+        da spans rho x g(a) x da on the oval surface (arc_um) but WIDTH_SCALE x h x da in the
+        image, so stripes of period p repeat every p x WIDTH_SCALE x h / (rho g) there (along the
+        body, every p / tan(STRIATION_OBLIQUE_DEG)); their contrast is what a pixel keeps.
+        a, h and rho are in the round body."""
         low_rad, high_rad = bounds_rad[:, row], bounds_rad[:, row + 1]
         angle_rad = np.arctan2(h_um, a_um)
         u = np.clip((angle_rad - low_rad) / (high_rad - low_rad), 0.0, 1.0)
-        density, period_um = self.density(quadrant, row, s_um, angle_rad, rho_um, u, rho_um * (high_rad - low_rad))
-        c_um = rho_um * angle_rad
+        width_um = arc_um(rho_um, high_rad) - arc_um(rho_um, low_rad)
+        density, period_um = self.density(quadrant, row, s_um, angle_rad, rho_um, u, width_um)
+        c_um = arc_um(rho_um, angle_rad)
         phase = self.striation_phase(quadrant, s_um, c_um, period_um)
-        across = rho_um / np.maximum(h_um, 1e-3) / period_um
+        across = rho_um * _stretch(angle_rad) / (WIDTH_SCALE * np.maximum(h_um, 1e-3)) / period_um
         cycles_per_px = pixel_um * np.hypot(across, np.tan(np.radians(STRIATION_OBLIQUE_DEG)) / period_um)
         contrast = self.striation_contrast(quadrant, s_um, c_um) * pixel_average(cycles_per_px)
         return density * (1.0 + contrast * np.cos(phase))
@@ -337,7 +359,7 @@ class WormLayer:
 
     @property
     def z_extent_um(self) -> tuple[float, float]:
-        return 0.0, 2.0 * float(self.body.radius_um.max())
+        return 0.0, 2.0 * HEIGHT_SCALE * float(self.body.radius_um.max())
 
     def translated(self, dx_um: float, dy_um: float, keep_within_um: float | None = None) -> "WormLayer":
         return replace(self, offset_um=(self.offset_um[0] + dx_um, self.offset_um[1] + dy_um))
@@ -347,7 +369,7 @@ class WormLayer:
         if self.kind == "gut":
             return rows, cols, _gut_intervals(self, index, d_um)
         pixel_um = float(x_um[1] - x_um[0]) if len(x_um) > 1 else 1.0
-        return rows, cols, _muscle_intervals(self, index, d_um, pixel_um)
+        return rows, cols, _muscle_intervals(self, index, d_um, pixel_um / WIDTH_SCALE)
 
 
 def _muscle_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray, pixel_um: float) -> list:
@@ -356,7 +378,9 @@ def _muscle_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray, pix
     midline: per pixel at offset d, a shell of radius rho at angle a from the midline lies at
     |h| = sqrt(rho^2 - d^2), with tan(a) = |h| / |d|, so each row is one Z interval above and
     one below the axis. Computed only for pixels inside the body, its density
-    (MuscleCells.shell_density) only where the row shows."""
+    (MuscleCells.shell_density) only where the row shows. d, pixel size and the intervals
+    are in the round body; z = HEIGHT_SCALE x (r + h) flattens them (densities keep: the
+    squash keeps volumes)."""
     body, muscle = layer.body, layer.muscle
     inside = np.flatnonzero(index.reshape(-1) >= 0)
     i, d_um = index.reshape(-1)[inside], d_um.reshape(-1)[inside]
@@ -376,7 +400,8 @@ def _muscle_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray, pix
             density[shown] = muscle.shell_density(
                 quadrant[shown], row, i[shown] * STEP_UM, a_um[shown], (low_um[shown] + high_um[shown]) / 2,
                 bounds_rad[shown], outer_um[shown] - MUSCLE_THICKNESS_UM / 2, pixel_um)
-            z_low_um, z_high_um = (r_um + low_um, r_um + high_um) if side > 0 else (r_um - high_um, r_um - low_um)
+            h_low_um, h_high_um = (low_um, high_um) if side > 0 else (-high_um, -low_um)
+            z_low_um, z_high_um = HEIGHT_SCALE * (r_um + h_low_um), HEIGHT_SCALE * (r_um + h_high_um)
             intervals.append(tuple(_on_grid(v * (high_um > low_um), inside, index.shape)
                                    for v in (z_low_um, z_high_um, density)))
     return intervals
@@ -396,6 +421,23 @@ def pixel_average(cycles_per_px: np.ndarray) -> np.ndarray:
     return np.sinc(cycles_per_px) * np.clip((0.45 - cycles_per_px) / 0.15, 0.0, 1.0)
 
 
+def _stretch(angle_rad):
+    """Length of a step around the oval per step around the round body, at angle a from the
+    d axis: the point (rho cos a, rho sin a) lies at (WIDTH_SCALE rho cos a, HEIGHT_SCALE rho sin a)."""
+    return np.hypot(WIDTH_SCALE * np.sin(angle_rad), HEIGHT_SCALE * np.cos(angle_rad))
+
+
+_ARC_ANGLES_RAD = np.linspace(0.0, np.pi / 2, 1025)
+_ARC_TABLE = np.concatenate(([0.0], np.cumsum((_stretch(_ARC_ANGLES_RAD[1:]) + _stretch(_ARC_ANGLES_RAD[:-1]))
+                                              / 2 * np.diff(_ARC_ANGLES_RAD))))
+
+
+def arc_um(rho_um, angle_rad):
+    """Distance along the oval surface of the shell of (round-body) radius rho, from the d axis
+    (the dorsal/ventral midline) to angle a, for |a| <= pi / 2 (an integral of _stretch, tabulated)."""
+    return rho_um * np.sign(angle_rad) * np.interp(np.abs(angle_rad), _ARC_ANGLES_RAD, _ARC_TABLE)
+
+
 def _gut_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray) -> list:
     """The intestine (a tube shifted ventrally) minus its lumen: two Z intervals per pixel."""
     body, inside = layer.body, index >= 0
@@ -404,8 +446,8 @@ def _gut_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray) -> lis
     half_um = np.sqrt(np.clip(body.intestine_radius_um[i] ** 2 - a_um**2, 0.0, None))
     lumen_um = np.sqrt(np.clip(body.lumen_radius_um[i] ** 2 - a_um**2, 0.0, None))
     density = np.where(inside & (half_um > lumen_um), layer.density_per_um3, 0.0)
-    axis_um = body.radius_um[i]
-    return [(axis_um + lumen_um, axis_um + half_um, density), (axis_um - half_um, axis_um - lumen_um, density)]
+    z = lambda h_um: body.z_um(i, h_um)  # noqa: E731
+    return [(z(lumen_um), z(half_um), density), (z(-half_um), z(-lumen_um), density)]
 
 
 # --- Building the worm ------------------------------------------------------
@@ -563,13 +605,25 @@ def worm_nuclei(rng, body: WormBody, muscle: MuscleCells) -> Nuclei:
         radius = NUCLEUS_RADIUS_UM[tissue] * rng.uniform(0.9, 1.1, count)
         gut = tissue == "intestine"
         axes = radius[:, None] * (INTESTINE_NUCLEUS_AXES if gut else (1.0, 1.0, 1.0))
-        xyz = body.xyz(*sdh.T)
+        xyz = body.xyz(*_fit_inside(body, sdh, axes.max(axis=1)).T)
         xyz[:, 2] = np.maximum(xyz[:, 2], axes[:, 2] + 0.2)  # no nucleus pokes through the cuticle into the glass
         tangent = body.tangent[body.index(sdh[:, 0])]
         parts.append((xyz, axes, np.arctan2(tangent[:, 1], tangent[:, 0]),
                       np.full(count, HISTONE_MCHERRY_PER_UM3 * NUCLEUS_DENSITY_FACTOR.get(tissue, 1.0)),
                       np.full(count, NUCLEOLUS_FRACTION.get(tissue, NUCLEOLUS_DEFAULT_FRACTION)), np.full(count, gut)))
     return Nuclei(*(np.concatenate(column) for column in zip(*parts)))
+
+
+def _fit_inside(body: WormBody, sdh: np.ndarray, reach_um: np.ndarray) -> np.ndarray:
+    """Body coordinates moved inwards where needed, so that a nucleus of this reach stays under
+    the surface of the flattened worm: the squash shrinks distances by at most HEIGHT_SCALE,
+    so a clearance of reach / HEIGHT_SCALE in the round body is enough (0.5 um may reach into
+    the cuticle)."""
+    s, d, h = sdh.T
+    rho = np.hypot(d, h)
+    limit = body.radius_um[body.index(s)] + 0.5 - reach_um / HEIGHT_SCALE
+    scale = np.where(rho > limit, np.maximum(limit, 0.0) / np.maximum(rho, 1e-9), 1.0)
+    return np.column_stack((s, d * scale, h * scale))
 
 
 def _rotate_xy(offsets_um: np.ndarray, angle_rad: np.ndarray) -> np.ndarray:
@@ -644,8 +698,9 @@ def gut_granules(rng, body: WormBody, gut_nuclei: np.ndarray, count: int = GRANU
     s = rng.choice(len(weights), n, p=weights / weights.sum()) * STEP_UM + rng.uniform(-0.25, 0.25, n)
     i = body.index(s)
     radius = np.exp(rng.uniform(*np.log(GRANULE_RADIUS_UM), n))
-    low_um = body.lumen_radius_um[i] + GRANULE_FREE_APICAL_UM + radius
-    high_um = body.intestine_radius_um[i] - radius
+    clear = radius / HEIGHT_SCALE  # in the round body: the squash shrinks distances by up to HEIGHT_SCALE
+    low_um = body.lumen_radius_um[i] + GRANULE_FREE_APICAL_UM + clear
+    high_um = body.intestine_radius_um[i] - clear
     rho, psi = _polar(rng, n, low_um, np.maximum(high_um, low_um))
     xyz = body.xyz(s, rho * np.cos(psi) - body.intestine_shift_um[i], rho * np.sin(psi))
     keep = np.flatnonzero((high_um > low_um) & _outside_nuclei(xyz, radius, gut_nuclei))[:count]

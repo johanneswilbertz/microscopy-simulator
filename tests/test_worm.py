@@ -7,14 +7,16 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+import microscope_sim.worm as worm_module
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope, WORM, stage_limit_um
 from microscope_sim.presets import QUAD_CUBE_NAME
 from microscope_sim.slab_imaging import SlabImager
 from microscope_sim.specimens import Specimen, rasterize
 from microscope_sim.worm import (
-    AUTOFLUORESCENCE, CUTICLE_UM, GRANULE_COUNT, GRANULE_FREE_APICAL_UM, MUSCLE_ANGLES_DEG, MUSCLE_EDGE_WOBBLE_DEG,
-    MUSCLE_NUCLEUS_ANGLES_DEG, MUSCLE_THICKNESS_UM, NUCLEI_PER_TISSUE, STEP_UM, STRIATION_DEPTH, STRIATION_PERIOD_UM,
-    _muscle_cells, c_elegans, pixel_average, worm_body, worm_nuclei,
+    AUTOFLUORESCENCE, CUTICLE_UM, FLATTENING, GRANULE_COUNT, GRANULE_FREE_APICAL_UM, HEIGHT_SCALE, MUSCLE_ANGLES_DEG,
+    MUSCLE_EDGE_WOBBLE_DEG, MUSCLE_NUCLEUS_ANGLES_DEG, MUSCLE_THICKNESS_UM, NUCLEI_PER_TISSUE, STEP_UM,
+    STRIATION_DEPTH, STRIATION_PERIOD_UM,
+    WIDTH_SCALE, _muscle_cells, arc_um, c_elegans, pixel_average, worm_body, worm_nuclei,
 )
 
 CUBES = {"DAPI": ("DAPI (405 / 450-50)", (405.0,)), "GFP": ("GFP (488 / 525-50)", (488.0,)),
@@ -27,11 +29,11 @@ def worm():
 
 
 def _body_coordinates(worm, xyz):
-    """(centerline index, d, h) of stage positions."""
+    """(centerline index, d, h) of stage positions, in the round body (the squash undone)."""
     body = worm.layers[0].body
     _, i = body._tree.query(xyz[:, :2])
     offset = xyz[:, :2] - body.centerline_um[i]
-    return i, np.einsum("ij,ij->i", offset, body.normal[i]), xyz[:, 2] - body.radius_um[i]
+    return i, np.einsum("ij,ij->i", offset, body.normal[i]) / WIDTH_SCALE, xyz[:, 2] / HEIGHT_SCALE - body.radius_um[i]
 
 
 def test_same_seed_same_worm_and_counts(worm):
@@ -52,7 +54,7 @@ def test_same_seed_same_worm_and_counts(worm):
 
 def test_worm_lies_on_the_glass_within_reach_of_the_stage(worm):
     low_um, high_um = worm.z_range_um
-    assert low_um >= 0.0 and 55.0 < high_um < 65.0  # ~60 um thick, resting on the coverslip
+    assert low_um >= 0.0 and 45.0 < high_um < 55.0  # ~50 um thick (flattened), resting on the coverslip
     body = worm.layers[0].body
     length_um = np.sum(np.linalg.norm(np.diff(body.centerline_um, axis=0), axis=1))
     assert length_um == pytest.approx(1000.0, rel=0.01)
@@ -66,7 +68,7 @@ def test_nuclei_lie_inside_the_cuticle(worm):
     reach = np.concatenate((nuclei.radii_um, [max(e.semi_axes_um) for e in worm.ellipsoids]))
     i, d_um, h_um = _body_coordinates(worm, centers)
     radius_um = worm.layers[0].body.radius_um[i]
-    assert np.all(np.hypot(d_um, h_um) + reach <= radius_um + 0.5)
+    assert np.all(np.hypot(d_um, h_um) + reach / HEIGHT_SCALE <= radius_um + 0.5 + 1e-6)  # enough under the oval
     assert np.all(centers[:, 2] - np.concatenate((nuclei.radii_um, [e.semi_axes_um[2] for e in worm.ellipsoids])) >= 0.0)
 
 
@@ -121,10 +123,10 @@ def test_lumen_is_a_dark_gap_in_the_gut(worm):
     """Through the intestine's center the diffuse gut autofluorescence is missing where the lumen is."""
     gut, body = worm.layers[1], worm.layers[0].body
     k = 1000  # mid-body, s = 500 um
-    center_xy = body.centerline_um[k] - body.normal[k] * body.intestine_shift_um[k]
+    center_xy = body.centerline_um[k] - body.normal[k] * WIDTH_SCALE * body.intestine_shift_um[k]
     x_um, y_um = np.array([center_xy[0] - 0.05, center_xy[0] + 0.05]), np.array([center_xy[1] - 0.05, center_xy[1] + 0.05])
     _, _, intervals = gut.columns(x_um, y_um)
-    axis_um, lumen_um = body.radius_um[k], body.lumen_radius_um[k]
+    axis_um, lumen_um = HEIGHT_SCALE * body.radius_um[k], HEIGHT_SCALE * body.lumen_radius_um[k]
     for z_low, z_high, density in intervals:
         assert np.all(density > 0)
         assert np.all((z_high <= axis_um - lumen_um + 0.1) | (z_low >= axis_um + lumen_um - 0.1))
@@ -134,7 +136,7 @@ def test_muscle_stays_in_four_quadrants_under_the_cuticle(worm):
     """Every muscle voxel lies in the shell under the cuticle, away from the lateral lines and midlines."""
     body = worm.layers[0].body
     k = 1000
-    planes_um = np.arange(0.0, 61.0, 0.5)
+    planes_um = np.arange(0.0, 53.0, 0.5)
     stage = Specimen("muscle", layers=(worm.layers[0].translated(*-body.centerline_um[k]),))
     volume = rasterize(stage, 250.0, 256, planes_um)
     j, row, col = np.nonzero(volume > 0)
@@ -142,7 +144,8 @@ def test_muscle_stays_in_four_quadrants_under_the_cuticle(worm):
     i, d_um, h_um = _body_coordinates(worm, np.column_stack((xy, planes_um[j])))
     rho_um = np.hypot(d_um, h_um)
     outer_um = body.radius_um[i] - CUTICLE_UM
-    assert np.all((rho_um > outer_um - MUSCLE_THICKNESS_UM - 0.6) & (rho_um < outer_um + 0.6))
+    slack_um = 0.6 / HEIGHT_SCALE  # voxel size, in the round body
+    assert np.all((rho_um > outer_um - MUSCLE_THICKNESS_UM - slack_um) & (rho_um < outer_um + slack_um))
     angle_deg = np.degrees(np.arctan2(np.abs(h_um), np.abs(d_um)))  # from the dorsal/ventral midline
     wobble_deg = max(MUSCLE_EDGE_WOBBLE_DEG)
     assert np.all((angle_deg > MUSCLE_ANGLES_DEG[0] - wobble_deg - 3.0) & (angle_deg < MUSCLE_ANGLES_DEG[-1] + wobble_deg + 3.0))
@@ -212,7 +215,7 @@ def prepared():
 def test_thick_engine_in_short_steps_with_a_close_preview(prepared):
     microscope, settings, slices = prepared
     low_um, high_um = microscope.focus_range_um(WORM)
-    assert low_um < 0.0 and high_um > 60.0  # focus through the whole worm
+    assert low_um < 0.0 and high_um > 2 * HEIGHT_SCALE * 30.0  # focus through the whole (flattened) worm
     assert all(isinstance(microscope.imager(settings, dye), SlabImager) for dye in microscope.visible_dyes(settings))
     assert max(slices) < 1.5
     exact = microscope.mean_photon_image(settings)
@@ -251,7 +254,7 @@ def test_body_map_prepass_is_exact(worm, monkeypatch):
 
 
 def _face_on(worm, s_um, row=1, quadrant=1, n=4000, pixel_um=0.01):
-    """Muscle GFP density along a line around the body (rho x angle), at s, in one row: the shell
+    """Muscle GFP density along a line around the body (along the oval surface), at s, in one row: the shell
     seen face-on (h = rho), drawn with tiny pixels."""
     muscle, body = worm.layers[0].muscle, worm.layers[0].body
     k = body.index(s_um)
@@ -261,7 +264,7 @@ def _face_on(worm, s_um, row=1, quadrant=1, n=4000, pixel_um=0.01):
     q, s = np.full(n, quadrant), np.full(n, float(s_um))
     density = muscle.shell_density(q, row, s, rho_um * np.cos(angle), rho_um * np.sin(angle), np.tile(bounds, (n, 1)),
                                    np.full(n, rho_um), pixel_um)
-    return rho_um * angle, density
+    return arc_um(rho_um, angle), density
 
 
 def test_muscle_shows_striations_with_the_sarcomere_spacing(worm):
@@ -312,3 +315,46 @@ def test_granules_have_cores_inside_them(worm):
     gap = np.linalg.norm(granules.centers_um[cores, None, :] - granules.centers_um[None, shells, :], axis=2)
     host = np.argmin(gap - granules.radii_um[None, shells], axis=1)
     assert np.all(gap[np.arange(len(host)), host] + granules.radii_um[cores] <= granules.radii_um[shells][host] + 1e-6)
+
+
+def _across_body(layer, k=1000, step_um=0.1):
+    """A line of pixels through the centerline at index k, along the grid axis closest to the
+    body's normal there; returns the line (x, y) and the length across the body per pixel."""
+    body = layer.body
+    axis = int(np.argmax(np.abs(body.normal[k])))
+    line_um = body.centerline_um[k, axis] + np.arange(-60.0, 60.0, step_um)
+    other = np.array([body.centerline_um[k, 1 - axis]])
+    x_um, y_um = (line_um, other) if axis == 0 else (other, line_um)
+    return x_um, y_um, step_um * abs(body.normal[k, axis])
+
+
+def test_coverslip_flattens_the_worm_without_changing_its_volume(worm):
+    """Mid-body the worm is wider in the image and lower in Z than round, with the same cross-section area."""
+    layer = worm.layers[0]
+    x_um, y_um, per_px_um = _across_body(layer)
+    _, _, index, _ = layer.body.coordinates(x_um, y_um)
+    width_um = np.count_nonzero(index >= 0) * per_px_um
+    height_um = layer.z_extent_um[1]
+    assert height_um / width_um == pytest.approx(FLATTENING, rel=0.03)
+    assert np.pi / 4 * width_um * height_um == pytest.approx(np.pi * layer.body.radius_um[1000] ** 2, rel=0.03)
+
+
+def _muscle_near_glass_um(layer, depth_um=3.0):
+    """Width across the body (mid-body) of the muscle lying within depth_um of its lowest point."""
+    x_um, y_um, per_px_um = _across_body(layer)
+    _, _, intervals = layer.columns(x_um, y_um)
+    lowest_um = min(float(z_low[density > 0].min()) for z_low, _, density in intervals)
+    near = np.zeros(intervals[0][0].shape, dtype=bool)
+    for z_low, _, density in intervals:
+        near |= (density > 0) & (z_low < lowest_um + depth_um)
+    return np.count_nonzero(near) * per_px_um
+
+
+def test_flattened_underside_brings_more_muscle_into_one_plane(worm, monkeypatch):
+    """The flattened underside curves less, so ~1.4x more muscle lies within 3 um of the glass than
+    in a round worm."""
+    flat_um = _muscle_near_glass_um(worm.layers[0])
+    monkeypatch.setattr(worm_module, "WIDTH_SCALE", 1.0)
+    monkeypatch.setattr(worm_module, "HEIGHT_SCALE", 1.0)
+    round_um = _muscle_near_glass_um(c_elegans(seed=1).layers[0])
+    assert flat_um > 1.25 * round_um
