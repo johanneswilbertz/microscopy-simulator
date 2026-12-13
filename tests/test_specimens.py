@@ -1,5 +1,7 @@
 """Tests of procedural specimens and their rasterization onto voxel grids."""
 
+from dataclasses import dataclass
+
 import numpy as np
 import pytest
 
@@ -462,3 +464,42 @@ def test_lens_set_draws_oblate_spheroids_of_the_right_thickness():
     assert np.ptp(planes_um[edge > 0]) == pytest.approx(5.0, abs=0.25)
     flat_width = np.count_nonzero(volume[50, 80, :80]) * 0.1  # the flat lens, seen through its middle plane
     assert flat_width == pytest.approx(5.0, abs=0.3)
+
+
+@dataclass(frozen=True)
+class _SlabLayer:
+    """A flat stained slab z 10-14 um over a 20 um square; its density as an array or on request."""
+
+    on_request: bool
+    calls: list
+    label: str = "dye"
+    offset_um: tuple = (0.0, 0.0)
+
+    @property
+    def z_extent_um(self):
+        return 10.0, 14.0
+
+    def translated(self, dx_um, dy_um, keep_within_um=None):
+        return self
+
+    def columns(self, x_um, y_um):
+        rows, cols = (slice(*np.searchsorted(v, (-10.0, 10.0))) for v in (y_um, x_um))
+        shape = (rows.stop - rows.start, cols.stop - cols.start)
+        density = 100.0 * (1.0 + np.sin(x_um[cols])[None, :] * np.ones(shape))
+
+        def on_request(meets):
+            self.calls.append(int(meets.sum()))
+            return density
+        return rows, cols, [(np.full(shape, 10.0), np.full(shape, 14.0), on_request if self.on_request else density)]
+
+
+def test_a_layer_density_given_on_request_draws_the_same_and_only_where_needed():
+    """A costly pattern may come as a function (TissueLayer): drawn identically, and not computed at all
+    for planes the tissue does not reach."""
+    calls = []
+    as_array = rasterize(Specimen("a", layers=(_SlabLayer(False, calls),)), 40.0, 64, np.arange(0.0, 24.0, 2.0))
+    on_request = rasterize(Specimen("b", layers=(_SlabLayer(True, calls),)), 40.0, 64, np.arange(0.0, 24.0, 2.0))
+    assert np.array_equal(as_array, on_request) and as_array.sum() > 0 and calls
+    calls.clear()
+    rasterize(Specimen("c", layers=(_SlabLayer(True, calls),)), 40.0, 64, np.arange(30.0, 40.0, 2.0))
+    assert calls == []
