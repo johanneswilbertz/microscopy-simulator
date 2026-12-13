@@ -604,6 +604,11 @@ RESULTS_NOTE = (
     "Recorded in **{duration_s:.1f} s** of microscope time *(computed in {compute_s:.1f} s on this "
     "computer)*. Live view stopped after recording: open the shutter on the Live tab to continue."
 )
+# Results tab, when recording a stack removed older ones to stay within presets.ZSTACK_RESULTS_MEMORY_MB.
+RESULTS_MEMORY_NOTE = (
+    "*To save browser memory, the {count} oldest stack(s) were removed: the Results tab keeps at most "
+    "{budget_mb:.0f} MB of stacks (0.5 MB per frame).*"
+)
 # Under the live image when the manual display range turns most of a frame into one flat color.
 DISPLAY_CLIPPED_NOTE = (
     "**{frame}: most of the image is shown {color}** because it lies {side} the display range "

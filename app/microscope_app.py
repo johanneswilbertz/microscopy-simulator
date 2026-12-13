@@ -58,6 +58,7 @@ def _():
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
+        RESULTS_MEMORY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
         LED_SEQUENTIAL_NOTE,
@@ -74,7 +75,8 @@ def _():
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.zstack import (
-        ZStackPlan, brightest_row_px, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+        ZStackPlan, brightest_row_px, max_intensity_projection, record_zstack, stack_cost, stacks_to_keep,
+        xz_aspect_ratio, xz_section,
     )
 
     return (
@@ -90,6 +92,7 @@ def _():
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
         CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
         excitation_band_edges_nm, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+        RESULTS_MEMORY_NOTE, stacks_to_keep,
         FIXED_CUBE_NOTE, LED_SEQUENTIAL, LED_SEQUENTIAL_NOTE,
     )
 
@@ -1421,7 +1424,8 @@ def _(
 
 @app.cell
 def _(
-    RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
+    RESULTS_EMPTY_NOTE, RESULTS_MEMORY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, auto_contrast_limits, compose_image,
+    field_of_view_um, histogram_html,
     live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, side_view_html,
@@ -1472,6 +1476,9 @@ def _(
                      if results_channels.value.get(n, True)}
             _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um, _camera)
         _note = mo.md(RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"])).text
+        if selected_result.get("dropped_for_memory"):
+            _note += mo.md(RESULTS_MEMORY_NOTE.format(count=selected_result["dropped_for_memory"],
+                                                      budget_mb=presets.ZSTACK_RESULTS_MEMORY_MB)).text
         if _mip and any(s.transmitted for s in selected_result["acquisitions"].values()):
             _note = mo.md(TRANSMITTED_PROJECTION_NOTE).text + _note
         _meta = results_metadata(selected_result)
@@ -1678,7 +1685,7 @@ def _(
 @app.cell
 def _(
     bleaching_on, live_clock, live_setup, microscope, mo, presets, record_zstack, set_live_stops, set_results,
-    set_tab_switch, time, view_tab, zstack_clicks, zstack_cost, zstack_plan, zstack_record,
+    set_tab_switch, stacks_to_keep, time, view_tab, zstack_clicks, zstack_cost, zstack_plan, zstack_record,
 ):
     # Records once per click of the Record button (the counter is ahead of the
     # clicks handled). Stacks that would drive the lens into the coverslip, or have
@@ -1712,7 +1719,14 @@ def _(
             "title": (f"Z-stack {zstack_clicks['recorded']} · {_first.specimen_name.split(' (')[0]} · "
                       f"{_first.objective_name.split(' /')[0]} · {_channels} · {zstack_plan.n_planes} planes"),
         }
-        set_results(lambda results: (results + [_record])[-presets.ZSTACK_RESULTS_KEPT:])
+        def _keep_newest(results):
+            """The newest stacks that fit the Results tab's count and memory limits (zstack.stacks_to_keep)."""
+            results = results + [_record]
+            kept = stacks_to_keep([r["stack"] for r in results], presets.ZSTACK_RESULTS_KEPT,
+                                  presets.ZSTACK_RESULTS_MEMORY_MB)
+            _record["dropped_for_memory"] = min(len(results), presets.ZSTACK_RESULTS_KEPT) - kept
+            return results[-kept:]
+        set_results(_keep_newest)
         set_live_stops(lambda n: n + 1)  # closes the shutter: live view stops
         view_tab["tab"] = "Results"
         set_tab_switch(lambda n: n + 1)  # rebuild the page with the Results tab open

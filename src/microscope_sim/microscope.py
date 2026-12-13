@@ -105,6 +105,9 @@ DYE_DENSITY_TILE_UM = 2.0  # tiles over which a dye's peak amount per area is ta
 # optics are computed in the background (see `build_optics`).
 PREVIEW_REASONS = ("startup", "objective", "immersion", "color")
 PREVIEW_CACHE_SIZE = 8
+# ... and at most this much memory (the previews of the frames on screen are always kept): a
+# thick specimen's previews take 20-80 MB each, outside the imager cache's memory budget.
+PREVIEW_MEMORY_MB = 100.0
 # Faint bleed-through (peak at most this fraction of the frame's brightest own-channel dye)
 # whose own channel is not on screen is imaged with the light preview engine (`light_dyes`):
 # a full engine costs ~140 MB at 63x, and a Gaussian blur at half resolution looks the same
@@ -610,12 +613,9 @@ class VirtualMicroscope:
     def _preview_imager(self, settings: AcquisitionSettings, label: str) -> WidefieldImager | SlabImager:
         """Cheap imager for previews: half resolution, Gaussian PSF model (imaging.gaussian_otfs, sampled at the pixel centers);
         for a thick specimen a slab imager with quick optics (slab_imaging.SlabOptics)."""
-        setup = preview_setup(self._imager_key(settings, label)[0])
-        specimen = self.dye_specimen(settings.specimen_name, label)
+        key = self._preview_key(settings, label)
+        setup, specimen, stage_um = key
         focus_range_um = self.focus_range_um(settings.specimen_name)
-        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
-                                 stage_limit_um(settings.specimen_name))
-        key = (setup, specimen, stage_um)
         if key not in self._previews:
             donor = next((im for k, im in self._previews.items() if k[:2] == key[:2]), None)
             plan = donor.plan if isinstance(donor, SlabImager) else quick_plan(setup, specimen_thickness_um(specimen))
@@ -627,11 +627,29 @@ class VirtualMicroscope:
                 otfs = donor.otfs if donor else gaussian_otfs(
                     setup, otf_table_defocus_um(setup, otf_defocus_um(setup, specimen, focus_range_um)), sampled=True)
                 self._previews[key] = WidefieldImager(setup, specimen, focus_range_um, stage_um, otfs)
-            while len(self._previews) > PREVIEW_CACHE_SIZE:
-                self._previews.popitem(last=False)
+            self._drop_old_previews(keep=key)
         self._previews.move_to_end(key)
         self._previews[key].set_changes(self.stress_cloud(settings.specimen_name, label))
         return self._previews[key]
+
+    def _preview_key(self, settings: AcquisitionSettings, label: str) -> tuple:
+        """(half-resolution setup, dye specimen, stage position) of one dye's preview imager."""
+        setup = preview_setup(self._imager_key(settings, label)[0])
+        stage_um = snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
+                                 stage_limit_um(settings.specimen_name))
+        return setup, self.dye_specimen(settings.specimen_name, label), stage_um
+
+    def _drop_old_previews(self, keep: tuple) -> None:
+        """Drop the oldest previews while more than PREVIEW_CACHE_SIZE or PREVIEW_MEMORY_MB are kept,
+        but never `keep` or a preview of the frames on screen (`set_view`)."""
+        protected = {keep} | {self._preview_key(s, label) for s in self._view_frames for label in self.visible_dyes(s)}
+        for key in list(self._previews):
+            over = (len(self._previews) > PREVIEW_CACHE_SIZE
+                    or ImagerCache.light_memory_mb(list(self._previews.values())) > PREVIEW_MEMORY_MB)
+            if not over:
+                return
+            if key not in protected:
+                del self._previews[key]
 
     def focus_position_um(self, settings: AcquisitionSettings) -> float:
         """Focus position actually reached: the objective stops at the coverslip."""

@@ -1,0 +1,68 @@
+"""Browser memory limits (code review batch 2): previews and recorded Z-stacks stay bounded."""
+
+import numpy as np
+import pytest
+
+from microscope_sim import microscope as microscope_module
+from microscope_sim.imager_cache import ImagerCache
+from microscope_sim.microscope import PREVIEW_MEMORY_MB, AcquisitionSettings, VirtualMicroscope
+from microscope_sim.presets import CHANNELS
+from microscope_sim.zstack import ZStack, ZStackPlan, record_zstack, stack_memory_mb, stacks_to_keep
+
+ZEBRAFISH = "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)"
+CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
+
+
+def _drag(microscope, positions):
+    """Preview frames while dragging the stage across a thick specimen; returns the last settings."""
+    gfp = CHANNELS["GFP"]
+    for i in range(positions):
+        settings = AcquisitionSettings(ZEBRAFISH, "40x / 0.75 Dry", 40.0, 0.1, 100.0, filter_cube_name=gfp.cube_name,
+                                       lasers_on_nm=(gfp.laser_nm,), stage_xy_um=(60.0 * i, 0.0))
+        microscope.set_view([settings])
+        microscope.acquire(settings, preview=True)
+    return settings
+
+
+def test_previews_of_a_thick_specimen_stay_within_their_memory_limit():
+    microscope = VirtualMicroscope(seed=0)
+    settings = _drag(microscope, 6)
+    assert ImagerCache.light_memory_mb(list(microscope._previews.values())) <= PREVIEW_MEMORY_MB
+    for label in microscope.visible_dyes(settings):  # the frame on screen keeps its previews
+        assert microscope._preview_key(settings, label) in microscope._previews
+
+
+def test_the_preview_limit_does_not_change_the_image(monkeypatch):
+    limited = VirtualMicroscope(seed=0)
+    settings = _drag(limited, 4)
+    monkeypatch.setattr(microscope_module, "PREVIEW_MEMORY_MB", 1e9)
+    unlimited = VirtualMicroscope(seed=0)
+    _drag(unlimited, 4)
+    np.testing.assert_array_equal(limited.mean_photon_image(settings, preview=True),
+                                  unlimited.mean_photon_image(settings, preview=True))
+
+
+def test_a_recorded_stack_holds_exactly_the_frames_taken_plane_by_plane():
+    """Planes are written into preallocated arrays (no extra copy at the end): same frames as before."""
+    settings = AcquisitionSettings(CELLS, "40x / 0.75 Dry", 1.0, 0.1, 50.0)
+    plan = ZStackPlan(0.5, 1.5, 0.5)
+    stack = record_zstack(VirtualMicroscope(seed=0), plan, {"Camera": settings}, [], 0.05, bleach=False)
+    reference = VirtualMicroscope(seed=0)
+    expected = np.stack([reference.acquire(AcquisitionSettings(CELLS, "40x / 0.75 Dry", float(z), 0.1, 50.0))
+                         for z in plan.planes_um])
+    assert stack.frames_adu["Camera"].dtype == np.uint16
+    np.testing.assert_array_equal(stack.frames_adu["Camera"], expected)
+
+
+def _stack(n_planes):
+    frames = {"Camera": np.zeros((n_planes, 512, 512), dtype=np.uint16)}  # 0.52 MB per plane
+    return ZStack(np.arange(n_planes, dtype=float), frames, 0.5, 0.1, 1.0)
+
+
+def test_results_keep_the_newest_stacks_that_fit_the_memory_limit():
+    assert stack_memory_mb(_stack(100)) == pytest.approx(52.4, rel=0.01)
+    small = [_stack(10)] * 7
+    assert stacks_to_keep(small, max_count=5, budget_mb=300.0) == 5  # the count limit
+    big = [_stack(100), _stack(300), _stack(100), _stack(300)]  # 52, 157, 52, 157 MB
+    assert stacks_to_keep(big, max_count=5, budget_mb=300.0) == 2  # 157 + 52 fit; + 157 would not
+    assert stacks_to_keep([_stack(600)], max_count=5, budget_mb=300.0) == 1  # the newest always stays

@@ -750,3 +750,6 @@ ZSTACK_FRAME_WARNING: int = 200
 ZSTACK_FRAME_LIMIT: int = 600  # larger stacks are not recorded
 ZSTACK_OVERSAMPLING_FACTOR: float = 3.0  # warn when the step is this many times finer than Nyquist
 ZSTACK_RESULTS_KEPT: int = 5  # recorded stacks kept in the Results tab (browser memory)
+# ... and only as many of the newest as fit in this memory (always the newest): five stacks of
+# 600 frames would hold ~1.6 GB, on top of the optics, and crash the browser tab.
+ZSTACK_RESULTS_MEMORY_MB: float = 300.0

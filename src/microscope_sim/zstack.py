@@ -163,12 +163,16 @@ def record_zstack(
     frames = plan.n_planes * len(acquisitions)
     if frames > ZSTACK_FRAME_LIMIT:
         raise ValueError(f"{frames} frames: more than the limit of {ZSTACK_FRAME_LIMIT}")
-    stacks = {name: [] for name in acquisitions}
+    stacks = {}  # name -> (n_planes, height, width), allocated at the first plane (written in place:
+    # collecting planes in a list and stacking them at the end would briefly need twice the memory)
     for i, z_um in enumerate(plan.planes_um):
         if i:
             microscope.let_time_pass(Z_STEP_SETTLE_S)  # light off while the focus drive moves
         for name, settings in acquisitions.items():
-            stacks[name].append(microscope.acquire(replace(settings, focus_um=float(z_um))))
+            frame = microscope.acquire(replace(settings, focus_um=float(z_um)))
+            if name not in stacks:
+                stacks[name] = np.empty((plan.n_planes, *frame.shape), dtype=frame.dtype)
+            stacks[name][i] = frame
         if schedule:
             microscope.illuminate(schedule, cycle_s, bleach=bleach)
         if on_plane is not None:
@@ -176,8 +180,24 @@ def record_zstack(
     first = next(iter(acquisitions.values()))
     magnification = OBJECTIVES[first.objective_name].magnification
     pixel_um = pixel_size_at_sample_nm(microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
-    return ZStack(plan.planes_um, {name: np.stack(frames) for name, frames in stacks.items()},
-                  plan.z_step_um, pixel_um, stack_duration_s(plan.n_planes, cycle_s))
+    return ZStack(plan.planes_um, stacks, plan.z_step_um, pixel_um, stack_duration_s(plan.n_planes, cycle_s))
+
+
+def stack_memory_mb(stack: ZStack) -> float:
+    """Memory held by a recorded stack's frames (0.5 MB per 512 x 512 frame)."""
+    return sum(frames.nbytes for frames in stack.frames_adu.values()) / 1e6
+
+
+def stacks_to_keep(stacks: list[ZStack], max_count: int, budget_mb: float) -> int:
+    """How many of the newest stacks (last in `stacks`) to keep in the Results tab: at most
+    `max_count`, and only as many as fit in `budget_mb` together, but always the newest."""
+    kept, used_mb = 0, 0.0
+    for stack in reversed(stacks[-max_count:]):
+        used_mb += stack_memory_mb(stack)
+        if kept and used_mb > budget_mb:
+            break
+        kept += 1
+    return kept
 
 
 def max_intensity_projection(frames_adu: np.ndarray) -> np.ndarray:
