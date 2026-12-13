@@ -269,6 +269,8 @@ py -3.13 -m venv .venv
 .venv\Scripts\python -m pytest
 ```
 
+`uv.lock` pins the exact version of every package (GitHub Actions installs from it). To get exactly these versions locally, run `.venv\Scripts\uv sync --extra dev` (it replaces the packages in `.venv`). After changing the dependencies in `pyproject.toml`, run `.venv\Scripts\uv lock` and commit `uv.lock`. The browser version's own versions (marimo, Pyodide and the numpy, scipy and pillow that come with Pyodide) are written to `site/build-info.json` by every build.
+
 Start the interactive microscope locally (opens in your web browser):
 
 ```

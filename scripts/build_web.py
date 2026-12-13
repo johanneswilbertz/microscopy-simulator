@@ -11,11 +11,18 @@ browser installs it from the site itself. A "Microscope starting up" screen
 (boot_screen.html) is added to the page for the ~30 s download at startup. site/ can be served by any static
 web host (e.g. GitHub Pages); students need nothing but a browser.
 
+site/build-info.json records what runs in the browser: the marimo version
+(pinned in uv.lock), the Pyodide version it loads, and the package versions
+installed there (numpy, scipy and pillow come with Pyodide, so they can differ
+from the versions the tests run with).
+
 Preview locally:  .venv\Scripts\python -m http.server -d site 8000
 then open http://localhost:8000
 """
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +41,45 @@ def add_boot_screen(index_html: Path) -> None:
     index_html.write_text(page.replace("</body>", boot + "</body>", 1), encoding="utf-8")
 
 
+def pyodide_versions(asset_texts: list[str]) -> list[str]:
+    """Pyodide versions the exported JavaScript loads (from its CDN path, e.g. "pyodide/v0.27.7")."""
+    return sorted({v for text in asset_texts for v in re.findall(r"pyodide/v([0-9][0-9A-Za-z.]*)", text)})
+
+
+def browser_packages(index_html: str) -> dict[str, str]:
+    """Pinned packages of the exported notebook header ("dependencies = [...]"), name -> version."""
+    match = re.search(r"dependencies = \[([^\]]*)\]", index_html)
+    return dict(re.findall(r"([A-Za-z0-9_.-]+)==([0-9][^\\\"',\s]*)", match.group(1))) if match else {}
+
+
+def git_commit() -> str | None:
+    """The commit the site was built from (None outside a git checkout)."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    except FileNotFoundError:  # git not installed
+        return None
+    return result.stdout.strip() or None
+
+
+def write_build_info(site_dir: Path) -> dict:
+    """site/build-info.json: the versions that decide how the browser version behaves."""
+    import marimo
+
+    sys.path.insert(0, str(ROOT / "src"))
+    from microscope_sim import __version__
+
+    assets = [p.read_text(encoding="utf-8", errors="ignore") for p in (site_dir / "assets").glob("*.js")]
+    info = {
+        "app_version": __version__,
+        "git_commit": git_commit(),
+        "marimo": marimo.__version__,
+        "pyodide": pyodide_versions(assets),
+        "browser_packages": browser_packages((site_dir / "index.html").read_text(encoding="utf-8")),
+    }
+    (site_dir / "build-info.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    return info
+
+
 def main() -> None:
     if SITE_DIR.exists():
         shutil.rmtree(SITE_DIR)
@@ -48,6 +94,8 @@ def main() -> None:
         sys.exit(f"Engine wheel missing from the export (found: {wheels})")
     add_boot_screen(SITE_DIR / "index.html")
     (SITE_DIR / ".nojekyll").touch()  # GitHub Pages: serve files exactly as they are
+    info = write_build_info(SITE_DIR)
+    print(f"marimo {info['marimo']}, Pyodide {', '.join(info['pyodide']) or 'unknown'}")
     print(f"Done: {SITE_DIR} (bundled wheels: {', '.join(wheels)})")
 
 
