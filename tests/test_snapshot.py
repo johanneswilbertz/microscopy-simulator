@@ -14,8 +14,10 @@ from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisit
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import field_of_view_um
 from microscope_sim.snapshot import (
-    SnapshotContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip, tiff_bytes, tiff_name,
+    SnapshotContext, StackContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
+    stack_tiff_bytes, tiff_bytes, tiff_name, zstack_metadata, zstack_zip,
 )
+from microscope_sim.zstack import ZStack, ZStackCost, ZStackPlan, record_zstack, stack_cost
 
 CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
 CREATED = "2026-12-13T14:05:09"
@@ -149,3 +151,68 @@ def test_names_are_safe_for_files():
     assert tiff_name("Cy5 / far red") == "Cy5_far_red.tif"
     assert snapshot_filename("Live cells (Hoechst, EGFP, mito-mCherry)", CREATED) == (
         "snapshot_Live_cells_Hoechst_EGFP_mito-mCherry_2026-12-13_1405.zip")
+
+
+# --- Z-stack export -------------------------------------------------------------------------------
+
+def _stack_context(**changes):
+    return replace(StackContext(CREATED, False, SEQUENTIAL, True, {"EGFP": 0.9}, "Plane 2 of 3 (focus +1.00 um)"),
+                   **changes)
+
+
+def test_stack_tiff_has_every_plane_in_order_and_the_z_spacing_for_fiji():
+    frames = np.stack([_frame(64, seed=i) for i in range(5)])
+    image = Image.open(io.BytesIO(stack_tiff_bytes(frames, 0.1625, 0.25)))
+    assert image.n_frames == 5
+    for i in range(5):
+        image.seek(i)
+        assert np.array_equal(np.array(image), frames[i]) and np.array(image).dtype == np.uint16
+    image.seek(0)
+    header = image.tag_v2[270]
+    assert "images=5" in header and "slices=5" in header and "spacing=0.25" in header and "unit=micron" in header
+    assert float(image.tag_v2[282]) == pytest.approx(1 / 0.1625, rel=1e-6)
+
+
+def test_recorded_stack_exports_its_plan_cost_and_raw_planes():
+    microscope = VirtualMicroscope(seed=0)
+    settings = _laser(objective_name="10x / 0.30 Dry")
+    acquisitions, schedule = {"Camera": settings}, [(settings, 1.0)]
+    plan = ZStackPlan(0.0, 4.0, 2.0)
+    cost = stack_cost(microscope, plan, acquisitions, schedule, 0.12)
+    stack = record_zstack(microscope, plan, acquisitions, schedule, 0.12)
+    metadata = zstack_metadata(microscope, acquisitions, stack, cost, _stack_context())
+    json.dumps(metadata)
+    z = metadata["zstack"]
+    assert metadata["format"] == "microscope-sim Z-stack" and metadata["objective"]["name"] == "10x / 0.30 Dry"
+    assert z["planes"] == 3 and z["focus_positions_um"] == [0.0, 2.0, 4.0] and z["z_step_um"] == 2.0
+    assert z["z_step_in_sample_um"] == pytest.approx(2.0 * microscope.axial_scale(settings), abs=1e-3)
+    assert z["nyquist_step_um"] == pytest.approx(cost.nyquist_step_um, abs=1e-3)
+    assert z["fluorescence_remaining_after_percent"] == {"EGFP": 90.0}
+    channel = metadata["channels"]["Camera"]
+    assert channel["file"] == "Camera_stack.tif" and channel["exposure_ms"] == 120.0
+    assert channel["light"]["power_mw"] == {"488 nm": 0.8}
+    assert channel["pixel_size_at_sample_um"] == pytest.approx(0.65, rel=1e-4)
+    assert channel["brightest_pixel_adu"] == int(stack.frames_adu["Camera"].max())
+
+    archive = zipfile.ZipFile(io.BytesIO(zstack_zip(b"png", stack, metadata)))
+    assert sorted(archive.namelist()) == ["Camera_stack.tif", "image.png", "metadata.json"]
+    assert archive.getinfo("Camera_stack.tif").compress_type == zipfile.ZIP_STORED
+    tiff = Image.open(io.BytesIO(archive.read("Camera_stack.tif")))
+    tiff.seek(2)
+    assert np.array_equal(np.array(tiff), stack.frames_adu["Camera"][2])  # top plane last
+    assert json.loads(archive.read("metadata.json"))["image_png_shows"] == "Plane 2 of 3 (focus +1.00 um)"
+
+
+def test_multichannel_stack_has_one_tiff_per_channel():
+    microscope = VirtualMicroscope(seed=0)
+    channels = [ChannelSetting("DAPI", 0.5, 50.0), ChannelSetting("GFP", 1.0, 100.0)]
+    acquisitions = channel_acquisitions(_laser(), channels, SEQUENTIAL)
+    frames = {name: np.stack([_frame(64, seed=i) for i in range(2)]) for name in acquisitions}
+    stack = ZStack(np.array([0.0, 0.5]), frames, 0.5, 0.1625, 2.6)
+    cost = ZStackCost(2, 2.6, 0.3, {}, None, 0.4, True, False)
+    metadata = zstack_metadata(microscope, acquisitions, stack, cost, _stack_context(multi_channel=True))
+    assert metadata["zstack"]["mode"] == "Multi-channel" and metadata["zstack"]["undersampled"]
+    assert metadata["zstack"]["light_dose_added_j_per_cm2_488nm_equivalent"] is None
+    names = zipfile.ZipFile(io.BytesIO(zstack_zip(b"png", stack, metadata))).namelist()
+    assert sorted(names) == ["DAPI_stack.tif", "GFP_stack.tif", "image.png", "metadata.json"]
+    assert snapshot_filename(CELLS, CREATED, "zstack").startswith("zstack_Fixed_cells")

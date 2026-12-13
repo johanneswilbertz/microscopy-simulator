@@ -1,4 +1,4 @@
-"""Snapshot export: the picture on screen, the raw camera data and every setting, in one ZIP.
+"""Snapshot and Z-stack export: the picture on screen, the raw camera data and every setting, in one ZIP.
 
 A snapshot holds three kinds of files, because they answer different questions:
 
@@ -10,6 +10,10 @@ A snapshot holds three kinds of files, because they answer different questions:
   way ImageJ / Fiji reads it, so their measurements and scale bars come out in micrometers.
 - `metadata.json`: the microscope, objective, light, camera and position that made the
   frames, and what the frames show (brightest pixel, saturation, bleaching, light dose).
+
+A recorded Z-stack is exported the same way, with one multi-page TIFF per channel that
+ImageJ / Fiji opens as a calibrated stack (pixel size and Z step), the Results picture as
+shown, and the stack's plan and cost in the metadata.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from .microscope import AcquisitionSettings, PhototoxicityStatus, VirtualMicrosc
 from .optics import field_of_view_um
 from .photon_budget import per_line
 from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVES, Camera, microscope_of
+from .zstack import ZStack, ZStackCost
 
 SNAPSHOT_FORMAT_VERSION = 1
 
@@ -147,28 +152,35 @@ def _phototoxicity_info(status: PhototoxicityStatus | None) -> dict | None:
     }
 
 
+def _setup_info(microscope: VirtualMicroscope, first: AcquisitionSettings, kind: str, created: str) -> dict:
+    """What every export shares: format, app version, specimen, microscope, objective, camera, field."""
+    camera = microscope.camera_for(first)
+    magnification = OBJECTIVES[first.objective_name].magnification
+    return {
+        "format": f"microscope-sim {kind}", "format_version": SNAPSHOT_FORMAT_VERSION,
+        "app_version": __version__, "created": created,
+        "specimen": first.specimen_name,
+        "microscope": microscope_of(first.objective_name).name,
+        "objective": _objective_info(microscope, first),
+        "camera": _camera_info(camera),
+        "field_of_view_um": round(field_of_view_um(IMAGE_SIZE_PX, camera.pixel_size_um, magnification), 2),
+    }
+
+
 def snapshot_metadata(
     microscope: VirtualMicroscope, acquisitions: dict[str, AcquisitionSettings], frames_adu: dict[str, np.ndarray],
     display_limits: dict[str, tuple[float, float]], context: SnapshotContext,
 ) -> dict:
     """Every setting and readout of the frames on screen, as JSON-ready plain data."""
     first = next(iter(acquisitions.values()))
-    camera = microscope.camera_for(first)
-    magnification = OBJECTIVES[first.objective_name].magnification
     return {
-        "format": "microscope-sim snapshot", "format_version": SNAPSHOT_FORMAT_VERSION,
-        "app_version": __version__, "created": context.created,
-        "specimen": first.specimen_name,
-        "microscope": microscope_of(first.objective_name).name,
-        "objective": _objective_info(microscope, first),
-        "camera": _camera_info(camera),
+        **_setup_info(microscope, first, "snapshot", context.created),
         "position": {
             "stage_xy_um": [round(v, 2) for v in first.stage_xy_um],
             "focus_um": round(first.focus_um, 3),
             "focal_plane_above_coverslip_um": round(microscope.focal_plane_um(first), 3),
             "lens_coverslip_gap_um": round(microscope.lens_gap_um(first), 1),
         },
-        "field_of_view_um": round(field_of_view_um(IMAGE_SIZE_PX, camera.pixel_size_um, magnification), 2),
         "acquisition": {
             "mode": "Multi-channel" if context.multi_channel else "Single channel",
             "illumination": first.illumination,
@@ -247,7 +259,116 @@ def snapshot_zip(png: bytes, frames_adu: dict[str, np.ndarray], metadata: dict) 
     return buffer.getvalue()
 
 
-def snapshot_filename(specimen_name: str, created: str) -> str:
-    """e.g. "snapshot_HeLa_cells_2026-12-13_1405.zip" (created: ISO date and time)."""
+def snapshot_filename(specimen_name: str, created: str, kind: str = "snapshot") -> str:
+    """e.g. "snapshot_HeLa_cells_2026-12-13_1405.zip" (created: ISO date and time; kind: "zstack" for stacks)."""
     stamp = created[:16].replace("T", "_").replace(":", "")
-    return f"snapshot_{re.sub(r'[^A-Za-z0-9-]+', '_', specimen_name).strip('_')}_{stamp}.zip"
+    return f"{kind}_{re.sub(r'[^A-Za-z0-9-]+', '_', specimen_name).strip('_')}_{stamp}.zip"
+
+
+@dataclass(frozen=True)
+class StackContext:
+    """What the app kept with a recorded stack besides its frames and plan."""
+
+    created: str  # export date and time, ISO 8601
+    multi_channel: bool
+    excitation_mode: str
+    photobleaching_on: bool
+    fluorescence_remaining_after: dict[str, float]  # fraction per dye after the stack
+    view: str  # what image.png shows, e.g. "Plane 12 of 40 (focus +1.20 um)"
+
+
+def stack_tiff_name(channel_name: str) -> str:
+    """"GFP" -> "GFP_stack.tif"."""
+    return tiff_name(channel_name).removesuffix(".tif") + "_stack.tif"
+
+
+def stack_tiff_bytes(frames_adu: np.ndarray, pixel_size_um: float, z_step_um: float) -> bytes:
+    """A multi-page 16-bit TIFF (bottom plane first) that ImageJ / Fiji opens as a Z-stack.
+
+    ImageJ reads the plane count ("images", "slices"), the unit and the Z spacing
+    from its ImageDescription header, and the pixel size from X/YResolution.
+    """
+    n_planes = frames_adu.shape[0]
+    pages = [Image.fromarray(np.ascontiguousarray(plane, dtype=np.uint16)) for plane in frames_adu]
+    description = (f"ImageJ=1.54f\nimages={n_planes}\nslices={n_planes}\nunit=micron\n"
+                   f"spacing={z_step_um:g}\nloop=false\n")
+    pixels_per_um = 1.0 / pixel_size_um
+    buffer = io.BytesIO()
+    pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:], tiffinfo={
+        270: description, 282: pixels_per_um, 283: pixels_per_um, 296: 1,
+    })
+    return buffer.getvalue()
+
+
+def _stack_channel_info(
+    microscope: VirtualMicroscope, name: str, settings: AcquisitionSettings, frames_adu: np.ndarray,
+    pixel_size_um: float,
+) -> dict:
+    """One channel of a stack: its light and exposure, and the brightest / saturated pixels of all planes."""
+    camera = microscope.camera_for(settings)
+    return {
+        "file": stack_tiff_name(name),
+        "light": light_source_info(microscope, settings),
+        "exposure_ms": settings.exposure_ms,
+        "binning": settings.binning,
+        "pixels": [int(frames_adu.shape[2]), int(frames_adu.shape[1])],
+        "pixel_size_at_sample_um": round(pixel_size_um, 5),
+        "brightest_pixel_adu": int(frames_adu.max()),
+        "saturated_percent": round(100.0 * float(np.mean(is_saturated(frames_adu, camera))), 3),
+    }
+
+
+def zstack_metadata(
+    microscope: VirtualMicroscope, acquisitions: dict[str, AcquisitionSettings], stack: ZStack, cost: ZStackCost,
+    context: StackContext,
+) -> dict:
+    """A recorded stack's settings, plan and cost as JSON-ready plain data.
+
+    The Z step is the focus-drive step (as in a real microscope's file). With a
+    refractive-index mismatch the focal plane moves step x axial_scale in the sample.
+    """
+    first = next(iter(acquisitions.values()))
+    axial_scale = microscope.axial_scale(first)
+    return {
+        **_setup_info(microscope, first, "Z-stack", context.created),
+        "stage_xy_um": [round(v, 2) for v in first.stage_xy_um],
+        "zstack": {
+            "planes": len(stack.planes_um),
+            "focus_positions_um": [round(float(z), 3) for z in stack.planes_um],
+            "z_step_um": stack.z_step_um,
+            "axial_scale": round(axial_scale, 4),
+            "z_step_in_sample_um": round(stack.z_step_um * axial_scale, 4),
+            "nyquist_step_um": round(cost.nyquist_step_um, 3),
+            "undersampled": cost.undersampled,
+            "duration_s": round(stack.duration_s, 2),
+            "light_on_s": round(cost.light_on_s, 2),
+            "mode": "Multi-channel" if context.multi_channel else "Single channel",
+            "illumination": first.illumination,
+            "excitation_mode": context.excitation_mode if context.multi_channel else None,
+            "photobleaching_simulated": context.photobleaching_on,
+            "fluorescence_remaining_after_percent": {
+                dye: round(100.0 * r, 1) for dye, r in context.fluorescence_remaining_after.items()},
+            "light_dose_added_j_per_cm2_488nm_equivalent": (
+                None if cost.dose_j_per_cm2 is None else round(cost.dose_j_per_cm2, 2)),
+        },
+        "image_png_shows": context.view,
+        "channels": {name: _stack_channel_info(microscope, name, acquisitions[name], adu, stack.pixel_size_um)
+                     for name, adu in stack.frames_adu.items()},
+    }
+
+
+def zstack_zip(png: bytes, stack: ZStack, metadata: dict) -> bytes:
+    """One ZIP: image.png, one multi-page TIFF per channel and metadata.json.
+
+    The TIFFs are stored uncompressed: camera noise barely compresses, and deflating
+    tens of megabytes would take seconds in the browser.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("image.png", png)
+        for name, frames in stack.frames_adu.items():
+            data = stack_tiff_bytes(frames, stack.pixel_size_um, stack.z_step_um)
+            archive.writestr(metadata["channels"][name]["file"], data, compress_type=zipfile.ZIP_STORED)
+            del data  # one channel's TIFF in memory at a time
+        archive.writestr("metadata.json", json.dumps(metadata, indent=2, ensure_ascii=False))
+    return buffer.getvalue()

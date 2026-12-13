@@ -37,6 +37,29 @@ def _():
 
 
 @app.cell
+def _(in_browser):
+    _links = {}
+
+    def download_link(data, mimetype):
+        """What a lazy mo.download returns. In the browser: a blob: link to the bytes, made in one
+        copy; returned bytes would cross to the page as base64 text, ~0.35 s per MB (a 128 MB
+        Z-stack took ~45 s). The previous link is released, so at most one file stays in memory."""
+        if not in_browser:
+            return data
+        import js
+        from pyodide.ffi import to_js
+
+        if "url" in _links:
+            js.URL.revokeObjectURL(_links["url"])
+        options = to_js({"type": mimetype}, dict_converter=js.Object.fromEntries)
+        blob = js.Blob.new(js.Array.of(to_js(memoryview(data))), options)
+        _links["url"] = js.URL.createObjectURL(blob)
+        return _links["url"]
+
+    return (download_link,)
+
+
+@app.cell
 def _():
     import base64
     import datetime
@@ -76,7 +99,8 @@ def _():
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
-        SnapshotContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
+        SnapshotContext, StackContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
+        zstack_metadata, zstack_zip,
     )
     from microscope_sim.zstack import (
         ZStackPlan, brightest_row_px, max_intensity_projection, record_zstack, stack_cost, stacks_to_keep,
@@ -99,6 +123,7 @@ def _():
         RESULTS_MEMORY_NOTE, stacks_to_keep,
         FIXED_CUBE_NOTE, LED_SEQUENTIAL, LED_SEQUENTIAL_NOTE,
         SnapshotContext, datetime, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
+        StackContext, zstack_metadata, zstack_zip,
     )
 
 
@@ -776,6 +801,36 @@ def _(
 
 
 @app.cell
+def _(
+    HELP, StackContext, datetime, download_link, microscope, mo, png_with_scale_bar, selected_result,
+    shown_frames, snapshot_filename, zstack_metadata, zstack_zip,
+):
+    # Download of the chosen stack: built only on click, with the Results picture shown at that moment.
+    def _now():
+        return datetime.datetime.now().isoformat(timespec="seconds")
+
+    def _stack_zip():
+        record, picture = selected_result, shown_frames["results_picture"]
+        context = StackContext(
+            created=_now(), multi_channel=record["multi_channel"], excitation_mode=record["excitation_mode"],
+            photobleaching_on=record["bleaching_on"], fluorescence_remaining_after=record["remaining_after"],
+            view=picture["view"],
+        )
+        metadata = zstack_metadata(microscope, record["acquisitions"], record["stack"], record["cost"], context)
+        png = png_with_scale_bar(picture["rgb"], picture["bar_um"], picture["fov_um"], picture["label"])
+        return download_link(zstack_zip(png, record["stack"], metadata), "application/zip")
+
+    def _stack_name():
+        return snapshot_filename(next(iter(selected_result["acquisitions"].values())).specimen_name, _now(), "zstack")
+
+    zstack_download = mo.download(
+        data=_stack_zip, filename=_stack_name, mimetype="application/zip", label=HELP["zstack_download"].label,
+        disabled=selected_result is None,
+    )
+    return (zstack_download,)
+
+
+@app.cell
 def _(HELP, get_results, mo, results_stack):
     # Which channels the merged Results picture shows (multi-channel stacks only).
     _record = next((r for r in get_results() if r["title"] == results_stack.value), None)
@@ -1391,7 +1446,7 @@ def _(
 def _(
     hints_on, live_results, mo, presets, results_channels, results_display, results_levels, results_plane,
     results_stack, results_view, results_xz_row,
-    selected_result, with_help,
+    selected_result, with_help, zstack_download,
 ):
     # Results tab controls around the picture (live_results).
     _items = [with_help("results_stack", results_stack, hints_on)]
@@ -1403,6 +1458,7 @@ def _(
             _items.append(with_help("results_xz_row", results_xz_row, hints_on))
     _items.append(live_results)
     if selected_result is not None:
+        _items.append(with_help("zstack_download", zstack_download, hints_on))
         _boxes = []
         for _name in results_channels:
             _r, _g, _b = (int(255 * c) for c in presets.channel_color_rgb(_name))
@@ -1434,7 +1490,7 @@ def _(
     field_of_view_um, histogram_html,
     live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
     results_metadata, results_plane, results_xz_row,
-    results_view, scale_bar_label, scale_bar_length_um, selected_result, side_view_html,
+    results_view, scale_bar_label, scale_bar_length_um, selected_result, shown_frames, side_view_html,
 ):
     # The Results picture: one plane or the projection, with its own contrast,
     # a scale bar, the histogram and what the stack was recorded with. A plain
@@ -1470,6 +1526,9 @@ def _(
         _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
                     if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm")
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
+        shown_frames["results_picture"] = {  # for "Download Z-stack"
+            "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
+        }
         if results_view.value == "XZ side view":
             _row = results_xz_row.value - 1
             _rows = next(iter(_frames.values())).shape[0]
@@ -1615,8 +1674,8 @@ def _(
 
 @app.cell
 def _(
-    HELP, SnapshotContext, datetime, microscope, mo, png_with_scale_bar, shown_frames, snapshot_filename,
-    snapshot_metadata, snapshot_zip,
+    HELP, SnapshotContext, datetime, download_link, microscope, mo, png_with_scale_bar, shown_frames,
+    snapshot_filename, snapshot_metadata, snapshot_zip,
 ):
     # Built once; the ZIP is made on click from the frame on screen at that moment.
     def _now():
@@ -1627,7 +1686,7 @@ def _(
         context = SnapshotContext(created=_now(), **shot["context"])
         metadata = snapshot_metadata(microscope, shot["acquisitions"], shot["frames_adu"], shot["display_limits"], context)
         png = png_with_scale_bar(picture["rgb"], picture["bar_um"], metadata["field_of_view_um"], picture["label"])
-        return snapshot_zip(png, shot["frames_adu"], metadata)
+        return download_link(snapshot_zip(png, shot["frames_adu"], metadata), "application/zip")
 
     def _snapshot_name():
         return snapshot_filename(next(iter(shown_frames["snapshot"]["acquisitions"].values())).specimen_name, _now())
