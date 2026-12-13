@@ -30,6 +30,15 @@ def _settings(objective_name, immersion_name, specimen=CELLS):
     return settings
 
 
+def test_every_microscope_camera_has_the_simulated_pixel_size():
+    """The engine sizes images, optics caches and stage steps with one camera pixel (6.5 um); a
+    camera with other pixels (e.g. a 13 or 16 um EMCCD) would need that generalized first."""
+    from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM
+
+    for model in MICROSCOPES.values():
+        assert model.camera.pixel_size_um == CAMERA_PIXEL_SIZE_UM, model.name
+
+
 def test_every_objective_sits_on_exactly_one_microscope():
     turrets = [name for model in MICROSCOPES.values() for name in model.objective_names]
     assert sorted(turrets) == sorted(OBJECTIVES)
