@@ -62,7 +62,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] *Arabidopsis* cotyledon: membrane GFP, nuclear mCherry, chlorophyll and cell-wall autofluorescence
 - [x] Two microscopes: the teaching set, and a Zeiss AxioObserver Z1 with its own lenses, Colibri 7 LEDs, filter set 90 HE and an ORCA-Flash4.0 LT camera (datasheet values until measured)
 - [ ] Slide mini-map
-- [ ] Snapshot + metadata export
+- [x] Snapshot + metadata export (PNG as shown, raw 16-bit TIFF per channel for Fiji, settings as JSON)
 - [ ] Guided challenges
 - [ ] End-to-end browser tests
 
@@ -173,6 +173,14 @@ The *Microscope* choice (Settings tab) switches between the teaching microscope 
 - **Cost before recording:** time (all exposures, filter and light-path changes, 0.05 s focus settling per plane), the light on the sample, and the fluorescence left after the stack. Widefield light passes through the whole sample at every plane, so bleaching accumulates and the last planes are dimmer. Live cells collect the stack's dose (phototoxicity).
 - **Limits:** a warning above 200 frames (planes x channels) and no recording above 600, to keep school laptops responsive.
 - **Results tab:** live view stops after recording (as in ZEN), so stacks can be studied without more light. Plane browser, maximum intensity projection, XZ side view, and a table of the settings used. The last 5 stacks are kept. A note explains why a maximum projection does not suit transmitted light.
+
+### Snapshot export *(implemented)*
+
+*Download snapshot* (below the display controls) saves the frame on screen as one ZIP, built only when clicked:
+
+- `image.png`: the picture as displayed (contrast, false colors) with a scale bar. For reports, not for measuring: its 8-bit values depend on the display levels.
+- One 16-bit TIFF per channel (`Camera.tif`, or `DAPI.tif`, `GFP.tif`, ...): the raw camera values in ADU, camera offset included. The pixel size at the sample is stored the way ImageJ / Fiji reads it, so measurements come out in µm.
+- `metadata.json`: microscope, objective (NA, immersion, working distance, usable NA, aberration), camera (read noise, gain, offset, QE, full well), focus and stage position, field of view, acquisition mode and time per image, shutter state; per channel the light (lasers in mW or LEDs in %, cube, irradiance; or lamp and condenser), exposure, binning, pixel size, brightest pixel, saturation, display levels, photons per molecule and fluorescence remaining; and for live cells the light dose and stressed cells.
 
 ### Transmitted light: brightfield, phase contrast, DIC *(implemented)*
 

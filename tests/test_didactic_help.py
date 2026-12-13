@@ -13,11 +13,13 @@ DISPLAY_ONLY = {"live_notes", "live_details", "live_readout", "live_results", "l
 
 
 def _is_mo_ui_call(node: ast.AST) -> bool:
-    """True for calls like mo.ui.slider(...)."""
+    """True for calls like mo.ui.slider(...), and for mo.download(...) (a button too)."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        return False
+    if isinstance(node.func.value, ast.Name):
+        return node.func.value.id == "mo" and node.func.attr == "download"
     return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Attribute)
+        isinstance(node.func.value, ast.Attribute)
         and node.func.value.attr == "ui"
         and isinstance(node.func.value.value, ast.Name)
         and node.func.value.value.id == "mo"

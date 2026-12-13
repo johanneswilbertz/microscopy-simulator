@@ -39,6 +39,7 @@ def _():
 @app.cell
 def _():
     import base64
+    import datetime
     import html
     import io
     import time
@@ -74,6 +75,9 @@ def _():
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
+    from microscope_sim.snapshot import (
+        SnapshotContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
+    )
     from microscope_sim.zstack import (
         ZStackPlan, brightest_row_px, max_intensity_projection, record_zstack, stack_cost, stacks_to_keep,
         xz_aspect_ratio, xz_section,
@@ -94,6 +98,7 @@ def _():
         excitation_band_edges_nm, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
         RESULTS_MEMORY_NOTE, stacks_to_keep,
         FIXED_CUBE_NOTE, LED_SEQUENTIAL, LED_SEQUENTIAL_NOTE,
+        SnapshotContext, datetime, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
     )
 
 
@@ -935,6 +940,7 @@ def _(
     _bar_um = scale_bar_length_um(field_of_view_um(presets.IMAGE_SIZE_PX, camera.pixel_size_um, _magnification))
     stage_view.widget.scale_bar_um = _bar_um
     stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
+    shown_frames["picture"] = {"rgb": _rgb, "bar_um": _bar_um, "label": scale_bar_label(_bar_um)}  # for snapshots
     # The frame carries the stage position it was recorded at (see StageView).
     stage_view.widget.frame = {
         "src": png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
@@ -1590,8 +1596,53 @@ def _(mo):
 
 @app.cell
 def _(
+    acquisitions, bleaching_on, display_limits, excitation_mode, frames_adu, live_setup, multi_channel,
+    phototox_status, preview_reasons, settings, shown_frames, shutter_open,
+):
+    # What "Download snapshot" saves: the frames on screen and how they were made.
+    # Only references are kept here; the ZIP is built when the button is clicked.
+    shown_frames["snapshot"] = {
+        "acquisitions": acquisitions or {"Camera": settings},  # no channel on: the settings still count
+        "frames_adu": frames_adu, "display_limits": display_limits,
+        "context": dict(
+            multi_channel=multi_channel, excitation_mode=excitation_mode, time_per_image_s=live_setup["cycle_s"],
+            shutter_open=shutter_open, photobleaching_on=bleaching_on, preview_names=tuple(preview_reasons),
+            phototoxicity=phototox_status,
+        ),
+    }
+    return
+
+
+@app.cell
+def _(
+    HELP, SnapshotContext, datetime, microscope, mo, png_with_scale_bar, shown_frames, snapshot_filename,
+    snapshot_metadata, snapshot_zip,
+):
+    # Built once; the ZIP is made on click from the frame on screen at that moment.
+    def _now():
+        return datetime.datetime.now().isoformat(timespec="seconds")
+
+    def _snapshot_zip():
+        shot, picture = shown_frames["snapshot"], shown_frames["picture"]
+        context = SnapshotContext(created=_now(), **shot["context"])
+        metadata = snapshot_metadata(microscope, shot["acquisitions"], shot["frames_adu"], shot["display_limits"], context)
+        png = png_with_scale_bar(picture["rgb"], picture["bar_um"], metadata["field_of_view_um"], picture["label"])
+        return snapshot_zip(png, shot["frames_adu"], metadata)
+
+    def _snapshot_name():
+        return snapshot_filename(next(iter(shown_frames["snapshot"]["acquisitions"].values())).specimen_name, _now())
+
+    snapshot_download = mo.download(
+        data=_snapshot_zip, filename=_snapshot_name, mimetype="application/zip",
+        label=HELP["snapshot_download"].label,
+    )
+    return (snapshot_download,)
+
+
+@app.cell
+def _(
     display_panel, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo, panel,
-    results_panel, stage_view, view_tab, with_help,
+    results_panel, snapshot_download, stage_view, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
     # Image column: a fixed one-line hint, the image and its notes stay pinned to
@@ -1615,6 +1666,7 @@ def _(
         + live_details.text
         + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
         + "Display (changes only how the data are shown)</div>" + display_panel.text + "</div>"
+        + '<div style="margin-top:10px">' + with_help("snapshot_download", snapshot_download, hints_on).text + "</div>"
         + live_readout.text
     )
     view_tabs = mo.ui.tabs(
