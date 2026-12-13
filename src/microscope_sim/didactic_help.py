@@ -566,8 +566,8 @@ SPECIMEN_NOTES: dict[str, str] = {
     "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)": (
         "**Live embryo, ~3 mm long and ~160 µm thick,** in low-melt agarose with tricaine; PTU keeps it free "
         "of pigment. At 10x one field shows a tenth of it: move the stage. **GFP** (*fli1a*) lines the vessels: "
-        "the left and right intersegmental vessels lie on top of each other, ~35 µm apart in depth. **mCherry** "
-        "fills the fast muscle of each chevron-shaped somite. The **yolk autofluoresces** strongly with "
+        "hollow tubes, two bright walls in focus; the left and right intersegmental vessels lie ~35 µm apart in "
+        "depth. **mCherry** fills the fast-muscle fibres of each chevron-shaped somite. The **yolk autofluoresces** strongly with "
         "405 and 488 nm and still faintly with 561 nm: its haze covers whatever lies near it. The 63x oil "
         "lens reaches only ~120 µm deep (0.14 mm working distance; in water the focus moves 0.88 µm per µm)."
     ),

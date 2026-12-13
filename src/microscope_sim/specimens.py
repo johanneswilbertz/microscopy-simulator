@@ -276,6 +276,10 @@ class TissueLayer(Protocol):
     each a 2D array over the covered box (empty intervals have z_high <= z_low).
     Tissues made of many separate parts (TubeLayer) give `column_boxes` instead:
     the same per part, each over its own small box (rows, columns, [one interval]).
+    A density that is costly to compute (a fine cell pattern) may be given as a
+    function instead: density(meets) gets a boolean array over the box, the pixels
+    whose interval meets the planes being drawn, and returns the density array,
+    which then only has to be right there (rasterize draws a few planes at a time).
     """
 
     label: str
@@ -875,8 +879,15 @@ def _deposit_layer(volume: np.ndarray, layer: TissueLayer, grid: _Grid) -> None:
         parts = layer.column_boxes(coords_um, coords_um)
     else:
         parts = [layer.columns(coords_um, coords_um)]
+    low_um = grid.z0_um - grid.dz_um / 2
+    high_um = low_um + grid.n_z * grid.dz_um
     for rows, cols, intervals in parts:
         for z_low_um, z_high_um, density_per_um3 in intervals:
+            if callable(density_per_um3):  # computed on request, only where the planes are
+                meets = (z_high_um > z_low_um) & (z_high_um > low_um) & (z_low_um < high_um)
+                if not meets.any():
+                    continue
+                density_per_um3 = density_per_um3(meets)
             _deposit_columns(volume[:, rows, cols], z_low_um, z_high_um, density_per_um3 * grid.pixel_um**2, grid)
 
 

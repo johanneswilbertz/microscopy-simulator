@@ -12,7 +12,8 @@ from microscope_sim.slab_imaging import SlabImager
 from microscope_sim.specimens import Specimen, rasterize
 from microscope_sim.zebrafish import (
     AUTOFLUORESCENCE, CENTER_S_UM, CHEVRON_SLOPE, EYE_UM, HALF_HEIGHT_PROFILE_UM, HALF_WIDTH_PROFILE_UM, LENGTH_UM,
-    NOTOCHORD_PROFILE_UM, SOMITE_COUNT, Z_MID_UM, EmbryoBody, zebrafish_embryo,
+    FIBER_LAYERS, FIBER_WIDTH_UM, NOTOCHORD_PROFILE_UM, SOMITE_COUNT, VESSEL_WALL_UM, Z_MID_UM, EmbryoBody, _endothelium,
+    _fibers, zebrafish_embryo,
 )
 
 CUBES = {"DAPI": ("DAPI (405 / 450-50)", (405.0,)), "GFP": ("GFP (488 / 525-50)", (488.0,)),
@@ -38,12 +39,18 @@ def _body_coordinates(body: EmbryoBody, x_um, y_um):
     return s_um, -np.asarray(y_um) - body.axis_d_um(s_um)
 
 
+def _evaluated(intervals):
+    """Intervals with every density as an array (a costly pattern comes as a function, computed when drawn)."""
+    return [(low, high, density(high > low) if callable(density) else density) for low, high, density in intervals]
+
+
 def test_same_seed_same_embryo(embryo):
     again, other = zebrafish_embryo(seed=1), zebrafish_embryo(seed=2)
     body = _layer(embryo, "body").body
     assert np.array_equal(body.somite_edges_um, _layer(again, "body").body.somite_edges_um)
     assert all(np.array_equal(a, b) for a, b in zip(_vessels(embryo).paths_um, _vessels(again).paths_um))
     assert not np.array_equal(body.somite_edges_um, _layer(other, "body").body.somite_edges_um)
+    assert np.array_equal(body.cells.fiber_brightness, _layer(again, "body").body.cells.fiber_brightness)
     assert embryo.labels == ("EGFP", AUTOFLUORESCENCE, "mCherry")
     assert len(body.somite_edges_um) == SOMITE_COUNT + 1
     assert 4 * (SOMITE_COUNT - 1) < len(_vessels(embryo).paths_um) < 200  # two-part ISVs on both sides of each boundary
@@ -89,6 +96,7 @@ def test_muscle_avoids_the_notochord_and_forms_forward_pointing_chevrons(embryo)
     x_um = np.arange(-150.0, 150.0, 0.5)
     y_um = np.array([-40.0, -0.1, 40.0])  # 40 um dorsal, on the axis, 40 um ventral (straight trunk)
     rows, cols, intervals = muscle.columns(x_um, y_um)
+    intervals = _evaluated(intervals)
     noto_um = EmbryoBody.profile(NOTOCHORD_PROFILE_UM, x_um[cols] + CENTER_S_UM)
     for z_low, z_high, density in intervals:
         stained = density > 0
@@ -206,3 +214,70 @@ def test_red_channel_fits_the_browser_budget():
     _prepare(microscope, settings)
     assert np.isfinite(microscope.acquire(settings)).all()
     assert 0.0 < microscope.view_memory_mb([settings]) < 400.0
+
+
+def _somite_patch(body, k=10, step_um=0.25):
+    """(somite index, u, s, d) over the middle of somite k, 10-60 um above the axis (one fibre layer's view)."""
+    low_um, high_um = body.somite_edges_um[k], body.somite_edges_um[k + 1]
+    u_um, d_um = np.meshgrid(np.arange(low_um + 2.0, high_um - 2.0, step_um), np.arange(10.0, 60.0, step_um))
+    return np.full(u_um.shape, k), u_um, u_um + 0.7 * d_um, d_um
+
+
+@pytest.mark.parametrize("pixel_um", [0.25, 1.0, 4.0])
+def test_muscle_fibres_average_one_at_any_pixel_size(embryo, pixel_um):
+    """Fibre lines, brightness and nuclei only redistribute the mCherry: averaged over the somites,
+    1 (on fine and coarse grids alike, where the fine detail fades)."""
+    body = _layer(embryo, "body").body
+    means = []
+    for k in range(2, SOMITE_COUNT - 2):  # each patch holds only ~7 fibres of random brightness: average many
+        index, u_um, s_um, d_um = _somite_patch(body, k, step_um=0.5)
+        means += [_fibers(body, index.ravel(), band, u_um.ravel(), s_um.ravel(), d_um.ravel(), pixel_um).mean()
+                  for band in (-4, -3, -2, 4, 5, 6)]
+    assert np.mean(means) == pytest.approx(1.0, abs=0.03)
+
+
+def test_muscle_shows_fibres_along_the_body_with_dark_nuclei(embryo):
+    """Across the body the fibres alternate every ~FIBER_WIDTH_UM with dim lines between them;
+    along a fibre the mCherry is smooth apart from a few dark nuclei."""
+    body = _layer(embryo, "body").body
+    k, u_um, s_um, d_um = _somite_patch(body, step_um=0.1)
+    fibers = _fibers(body, k.ravel(), FIBER_LAYERS + 1, u_um.ravel(), s_um.ravel(), d_um.ravel(), 0.1).reshape(u_um.shape)
+    across = fibers[:, fibers.shape[1] // 2]
+    dips = np.flatnonzero((across[1:-1] < across[:-2]) & (across[1:-1] < across[2:]) & (across[1:-1] < 0.6 * np.median(across)))
+    spacing_um = np.diff(0.1 * dips)
+    assert np.median(spacing_um[spacing_um > 2.0]) == pytest.approx(FIBER_WIDTH_UM, rel=0.15)
+    along = fibers / np.median(fibers, axis=1, keepdims=True)
+    assert (along < 0.6).mean() > 0.02  # boundaries and nuclei: dark spots and lines
+    assert np.percentile(fibers.std(axis=1) / fibers.mean(axis=1), 50) < 0.5  # rows mostly within one fibre
+
+
+def test_vessels_are_hollow_with_a_bright_wall(embryo):
+    """Through the middle of a vessel the EGFP lies only in the wall: a near and a far interval with
+    the dark lumen between them; at the edge, one interval through the wall seen edge-on."""
+    tubes = _vessels(embryo)
+    i = int(np.argmax(tubes.radii_um))  # the heart: the widest tube
+    path, z_um, r_um = tubes.paths_um[i], float(tubes.z_um[i]), float(tubes.radii_um[i])
+    middle = (path[len(path) // 2] + path[len(path) // 2 - 1]) / 2
+    grid = np.arange(-0.25, 0.26, 0.5)
+    for rows, cols, intervals in tubes.translated(-middle[0], -middle[1]).column_boxes(grid, grid):
+        intervals = _evaluated(intervals)
+        lows = [float(np.max(np.where(dens > 0, low, -np.inf))) for low, _, dens in intervals]
+        highs = [float(np.max(np.where(dens > 0, high, -np.inf))) for _, high, dens in intervals]
+        if np.isfinite(lows).all() and lows[0] > z_um:
+            assert lows[0] - z_um == pytest.approx(r_um - VESSEL_WALL_UM, abs=0.5)
+            assert highs[0] - lows[0] < VESSEL_WALL_UM + 0.5
+            return
+    raise AssertionError("no column through the middle of the heart tube")
+
+
+@pytest.mark.parametrize("pixel_um", [0.2, 4.0])
+def test_endothelial_cells_average_one_and_show_nuclei(embryo, pixel_um):
+    """The endothelial mosaic (cell brightness, junctions, nuclear bulges) averages 1 over the vessels
+    (one vessel holds only a few dozen cells of random brightness: average 30)."""
+    table = _layer(embryo, "body").body.cells
+    along_um, angle = np.meshgrid(np.arange(0.0, 300.0, 0.2), np.linspace(-np.pi, np.pi, 100, endpoint=False))
+    for radius_um in (2.0, 5.5):
+        cells = [_endothelium(table, tube, along_um.ravel(), angle.ravel(), radius_um, pixel_um) for tube in range(30)]
+        assert np.mean(cells) == pytest.approx(1.0, abs=0.03)
+        if pixel_um < 1.0:
+            assert cells[0].max() > 1.8 * np.median(cells[0])  # nuclei bulge out bright
