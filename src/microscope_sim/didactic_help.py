@@ -574,7 +574,8 @@ SPECIMEN_NOTES: dict[str, str] = {
     "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)": (
         "**Live seedling leaf, ~110 µm thick,** in water under a coverslip, top side down. Jigsaw-shaped "
         "**epidermis** cells with **stomata**, then columnar palisade and round spongy cells. **GFP** marks the "
-        "plasma membranes, **mCherry** the nuclei. **Chlorophyll** in lens-shaped chloroplasts glows deep red "
+        "plasma membranes (two touching membranes look brighter), **mCherry** histones: zoom in to see bright "
+        "chromocenters and a dark nucleolus. **Chlorophyll** in lens-shaped chloroplasts glows deep red "
         "with every laser (it bleeds into the mCherry channel) and blurs deep layers into haze. **Cell walls** "
         "autofluoresce blue with 405 nm. The epidermis holds few chloroplasts (guard cells only): the "
         "chloroplasts start in the palisade below."

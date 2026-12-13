@@ -12,7 +12,9 @@ sharper here than they would on a real microscope.
 Layers (from the coverslip up; approximate values for a young cotyledon)
 -----------------------------------------------------------------------
 - Adaxial epidermis (0-12 um): jigsaw-shaped pavement cells (~55 um across)
-  and stomata, each a pair of kidney-shaped guard cells around a pore.
+  and stomata: two kidney-shaped guard cells (~20 x 6 um each) bent around a
+  lens-shaped pore and joined at both poles by a septum; size, aperture and the
+  two cells' widths vary from stoma to stoma.
 - Palisade mesophyll (13-50 um): one layer of upright cylindrical cells.
 - Spongy mesophyll (52-96 um): two layers of rounded cells with air spaces.
 - Abaxial epidermis (97-108 um): pavement cells and stomata again.
@@ -20,10 +22,18 @@ Layers (from the coverslip up; approximate values for a young cotyledon)
 Labels
 ------
 - 35S::GFP-LTI6b: GFP in every plasma membrane. Seen from above, the membranes
-  of neighbouring epidermal cells draw the jigsaw outline; the flat membranes
-  above and below each cell add an even glow.
-- UBQ10::H2B-mCherry: every nucleus (large ones in pavement cells, small ones in
-  guard cells and mesophyll).
+  of neighbouring epidermal cells draw the jigsaw outline (two membranes and
+  the wall between them: one bright band); the flat membranes above and below
+  each cell add a glow. The central vacuole fills each cell, so inside the
+  outline there is no label at all. Brightness varies a little from wall to wall
+  (and along each wall) and from cell to cell (MEMBRANE_TONE).
+- UBQ10::H2B-mCherry: every nucleus. Each holds a pale base of chromatin, bright
+  chromocenters (heterochromatin, mostly at the nuclear periphery), fainter
+  euchromatin speckles and a dark nucleolus; the histone per nucleus is fixed
+  (the nucleolus is a sphere of negative density that cancels the base there).
+  Pavement cell nuclei are large (endoreduplicated) and flattened, pressed
+  against the cell's inner wall beside the vacuole; guard cell and mesophyll
+  nuclei are smaller and round, the mesophyll ones at the cell wall.
 - Chlorophyll (presets.CHLOROPHYLL): lens-shaped chloroplasts, 4-6 um across,
   lining the walls of the mesophyll cells (the vacuole fills the cell's middle),
   and a few small ones in the guard cells. Pavement cells are drawn without
@@ -36,12 +46,19 @@ Drawing: epidermis and mesophyll are layers of exact Z intervals per pixel, from
 maps of which cell each pixel belongs to (kept in tiles fixed to the leaf, see MapTiles);
 nuclei are spheres and chloroplasts oblate spheroids (specimens.LensSet). The
 jigsaw shape comes from a Voronoi pattern of cell centers in a gently warped
-plane; each wall then gets its own sine-wave lobes (wavelength and phase set by
-the pair of cells it separates, fading out near the three-cell junctions).
+plane; each wall then gets its own lobes, a sine wave plus its second harmonic
+(rounded lobes, narrower necks), with wavelength, phase, depth and brightness
+set by the pair of cells it separates, fading out near the three-cell junctions.
+Guard cells are kidney shapes: in a stoma's frame (u along the pore, w out from
+it) a cell is ((w - w_c(u)) / h)^2 + (u / a)^4 < 1 around a centerline w_c(u)
+that bends from the pore's edge at the middle in towards the axis at the poles,
+where the two cells' blunt ends overlap the axis: a septum joins them there.
 
 Simplifications: no scattering or refraction at air spaces; no veins,
 trichomes, hydathodes or pavement-cell chloroplasts; mesophyll cells are ideal
-cylinders and spheres; the abaxial epidermis has no autofluorescence; the
+cylinders and spheres; guard cells have no wall thickenings of their own (only
+brighter wall autofluorescence) and no subsidiary-cell pattern beyond sitting
+where three pavement cells meet; chromatin texture is spheres of a few sizes; the abaxial epidermis has no autofluorescence; the
 chlorophyll excitation spectrum is one broad band (real: two).
 """
 
@@ -79,11 +96,17 @@ WARP_WAVES_UM = ((40.0, 2.0), (25.0, 1.2))
 # ... and each wall gets its own lobes: a sine along it (wavelength, amplitude), fading out
 # within LOBE_TAPER_UM of a junction of three cells. Neighbouring lobes interlock (jigsaw).
 LOBE_WAVELENGTH_UM = (18.0, 26.0)
-LOBE_AMPLITUDE_UM = 5.0
+LOBE_AMPLITUDE_UM = 6.0
+LOBE_DEPTH_SPREAD = (0.7, 1.25)  # each wall's lobes are this much deeper or shallower
+LOBE_HARMONIC = 0.3  # second harmonic: rounded lobes with narrower necks
 LOBE_TAPER_UM = 12.0
-# Stomata: guard cell pair (half-length, half-width) and the pore's.
-STOMA_SEMI_AXES_UM = (10.0, 7.5)
-PORE_SEMI_AXES_UM = (5.0, 0.9)
+# Stomata: two kidney-shaped guard cells (see the module notes).
+GUARD_HALF_LENGTH_UM = 10.5  # a: half the pair's length
+GUARD_HALF_WIDTH_UM = 3.2  # h: half a guard cell's width at its middle
+GUARD_TIP_UM = 1.4  # w_c at the poles: the cells' blunt ends meet in a septum, a small notch outside
+PORE_HALF_WIDTH_UM = (0.6, 1.6)  # aperture: half the pore's width at its middle (open, in water)
+STOMA_SCALE = (0.85, 1.15)
+GUARD_ASYMMETRY = 0.06  # the two guard cells' widths differ by up to this fraction
 MAP_STEP_UM = 0.15  # cell maps are computed at least this finely (finer only at low magnification)
 MAP_TILE = 128  # cell maps are kept in square tiles of this many map pixels, fixed to the leaf
 MAP_CACHE_MB = 24.0  # tiles kept per cell layer (~1.5 views at 10x): a stage move reuses what it still sees
@@ -91,13 +114,23 @@ MAP_CACHE_MB = 24.0  # tiles kept per cell layer (~1.5 views at 10x): a stage mo
 MEMBRANE_HALF_UM = 0.35  # two plasma membranes and the wall between them, seen as one band
 SHEET_UM = 0.6  # the flat membranes above and below a cell (one membrane each, but blurred to one band)
 MEMBRANE_GFP_PER_UM3 = 1200.0
+MEMBRANE_TONE = 0.25  # membrane brightness varies by +/- this from wall to wall and cell to cell (mean 1)
 OUTER_WALL_UM = 1.0  # outer periclinal wall and cuticle against the coverslip
 WALL_HALF_UM = 0.25
 WALL_PER_UM3 = 4000.0
 GUARD_WALL_FACTOR = 2.0  # thick, strongly autofluorescent guard cell walls
 # Nuclei (H2B-mCherry) and chloroplasts.
 HISTONE_MCHERRY_PER_UM3 = 3000.0
-NUCLEUS_RADIUS_UM = {"pavement": 3.5, "guard": 1.6, "palisade": 2.4, "spongy": 2.4}
+NUCLEUS_RADIUS_UM = {"pavement": 3.8, "guard": 1.6, "palisade": 2.4, "spongy": 2.4}
+NUCLEUS_SIZE_SPREAD = (0.85, 1.15)
+PAVEMENT_NUCLEUS_THICKNESS = 0.55  # half-thickness / radius: flattened against the inner wall
+NUCLEOLUS_FRACTION = {"pavement": 0.3, "guard": 0.22, "palisade": 0.3, "spongy": 0.3}  # x radius
+CHROMATIN_BASE_FRACTION = 0.65  # of the histone, spread evenly; the rest in chromocenters and speckles
+CHROMOCENTER_SHARE = 0.12  # of the histone, in the chromocenters
+CHROMOCENTERS = (6, 10)  # per nucleus (Arabidopsis: up to 10, one per centromere)
+CHROMOCENTER_RADIUS = 0.13  # x nucleus radius
+SPECKLES_PER_UM3 = 0.15  # euchromatin granularity
+SPECKLE_RADIUS = 0.08  # x nucleus radius
 CHLOROPLASTS_PER_CELL = {"palisade": 36, "spongy": 24, "guard": 6}
 CHLOROPLAST_RADIUS_UM = (2.0, 2.9)  # equatorial radius: 4-6 um across
 GUARD_CHLOROPLAST_RADIUS_UM = 1.2
@@ -178,7 +211,7 @@ class Epidermis:
 
     seeds_um: np.ndarray  # (n, 2) cell centers in warped coordinates
     waves: np.ndarray  # (m, 5): wave vector (2), phase, amplitude in X, amplitude in Y
-    stomata_um: np.ndarray  # (s, 3): x, y, angle (rad) of each stoma
+    stomata_um: np.ndarray  # (s, 6): x, y, angle (rad), scale, aperture (um) and asymmetry of each stoma
     z_um: tuple[float, float]
 
     @cached_property
@@ -198,31 +231,42 @@ class Epidermis:
             wy += ay * arg
         return wx, wy
 
-    def maps(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Per pixel (rows y, columns x): distance to the nearest wall (um) and what is there
-        (0 pavement cell, 1 guard cell, 2 stomatal pore). Kept in tiles (MapTiles)."""
+    def maps(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Per pixel (rows y, columns x): distance to the nearest wall (um), what is there
+        (0 pavement cell, 1 guard cell, 2 stomatal pore) and the membrane's tone (0-255: the
+        wall's near a wall, else the cell's). Kept in tiles (MapTiles)."""
         return self._tiles.maps(x_um, y_um)
 
-    def _compute_maps(self, xs, ys) -> tuple[np.ndarray, np.ndarray]:
+    def _compute_maps(self, xs, ys) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         gx, gy = np.meshgrid(xs, ys)
         wx, wy = self.warp(gx, gy)
         points = np.column_stack((wx.ravel(), wy.ravel()))
         dist, index = self._tree.query(points, k=3)
-        wall = _lobed_wall_distance(self.seeds_um, points, dist, index).reshape(gx.shape)
+        wall, wall_tone = _lobed_wall_distance(self.seeds_um, points, dist, index)
+        wall = wall.reshape(gx.shape)
+        tone = np.where(wall.ravel() < MEMBRANE_HALF_UM, wall_tone, _hash(index[:, 0] * 1.618))
+        tone = np.round(255 * tone).astype(np.uint8).reshape(gx.shape)
         code = np.zeros(gx.shape, dtype=np.int8)
-        reach_um = STOMA_SEMI_AXES_UM[0] + 2.0
+        reach_um = GUARD_HALF_LENGTH_UM * STOMA_SCALE[1] + 2.0
         sx, sy = self.stomata_um[:, 0], self.stomata_um[:, 1]
         near = (sx > xs[0] - reach_um) & (sx < xs[-1] + reach_um) & (sy > ys[0] - reach_um) & (sy < ys[-1] + reach_um)
-        for x_um, y_um, angle in self.stomata_um[near]:
-            _add_stoma(wall, code, gx, gy, x_um, y_um, angle, xs, ys)
-        return wall, code
+        for stoma in self.stomata_um[near]:
+            _add_stoma(wall, code, gx, gy, stoma, xs, ys)
+        return wall, code, tone
 
 
-def _lobed_wall_distance(seeds_um, points, dist, index) -> np.ndarray:
-    """Distance of each point to the wall between its two nearest cells. The wall is their
-    bisector moved sideways by a sine along it, L(t) = A sin(2 pi t / wavelength + phase),
-    with wavelength and phase fixed for each pair of cells; A fades to 0 near the third
-    cell. Distances to the sine are divided by sqrt(1 + L'^2) (the wall's slope)."""
+def _hash(values) -> np.ndarray:
+    """A fixed pseudo-random number 0-1 for each value (cell or pair index)."""
+    h = np.sin(np.asarray(values, dtype=float) * 12.9898 + 4.1414) * 43758.5453
+    return h - np.floor(h)
+
+
+def _lobed_wall_distance(seeds_um, points, dist, index) -> tuple[np.ndarray, np.ndarray]:
+    """Distance of each point to the wall between its two nearest cells, and that wall's tone
+    (0-1). The wall is their bisector moved sideways along it by
+    L(t) = A [sin(phi) + LOBE_HARMONIC sin(2 phi + psi)], phi = 2 pi t / wavelength + phase,
+    with wavelength, phase, psi, depth A and tone fixed for each pair of cells; A fades to 0
+    near the third cell. Distances to L are divided by sqrt(1 + L'^2) (the wall's slope)."""
     low, high = np.minimum(index[:, 0], index[:, 1]), np.maximum(index[:, 0], index[:, 1])
     s_low, s_high = seeds_um[low], seeds_um[high]
     gap_um = np.linalg.norm(s_high - s_low, axis=1)
@@ -230,21 +274,46 @@ def _lobed_wall_distance(seeds_um, points, dist, index) -> np.ndarray:
     middle = (s_low + s_high) / 2
     u_um = np.einsum("ij,ij->i", points - middle, toward)  # signed distance from the bisector
     t_um = (points - middle)[:, 0] * -toward[:, 1] + (points - middle)[:, 1] * toward[:, 0]  # along it
-    pair = np.sin(low * 12.9898 + high * 78.233) * 43758.5453
-    pair -= np.floor(pair)  # a fixed pseudo-random number per pair of cells
+    pair = _hash(low + high * 6.2832)  # a fixed pseudo-random number per pair of cells
     wavelength_um = LOBE_WAVELENGTH_UM[0] + (LOBE_WAVELENGTH_UM[1] - LOBE_WAVELENGTH_UM[0]) * pair
-    taper = np.clip((dist[:, 2] - dist[:, 1]) / LOBE_TAPER_UM, 0.0, 1.0)
+    depth = LOBE_DEPTH_SPREAD[0] + (LOBE_DEPTH_SPREAD[1] - LOBE_DEPTH_SPREAD[0]) * _hash(pair * 91.7)
+    amplitude_um = LOBE_AMPLITUDE_UM * depth * np.clip((dist[:, 2] - dist[:, 1]) / LOBE_TAPER_UM, 0.0, 1.0)
     phase = 2 * np.pi * (t_um / wavelength_um + pair * 7.0)
-    lobe_um = LOBE_AMPLITUDE_UM * taper * np.sin(phase)
-    slope = LOBE_AMPLITUDE_UM * taper * 2 * np.pi / wavelength_um * np.cos(phase)
-    return (np.abs(u_um - lobe_um) / np.sqrt(1.0 + slope**2)).astype(np.float32)
+    psi = 2 * np.pi * _hash(pair * 37.1)
+    lobe_um = amplitude_um * (np.sin(phase) + LOBE_HARMONIC * np.sin(2 * phase + psi))
+    slope = amplitude_um * 2 * np.pi / wavelength_um * (np.cos(phase) + 2 * LOBE_HARMONIC * np.cos(2 * phase + psi))
+    tone = np.clip(_hash(pair * 13.3) + 0.15 * np.sin(2 * np.pi * t_um / 9.0 + 20.0 * pair), 0.0, 1.0)
+    return (np.abs(u_um - lobe_um) / np.sqrt(1.0 + slope**2)).astype(np.float32), tone
 
 
-def _add_stoma(wall, code, gx, gy, sx, sy, angle, xs, ys) -> None:
-    """Paint one stoma into the maps: guard cells (code 1) over the pavement walls, the pore
-    (code 2), and walls along the pair's outline, the pore's rim and between the two cells."""
-    a_um, b_um = STOMA_SEMI_AXES_UM
-    pa_um, pb_um = PORE_SEMI_AXES_UM
+def guard_shape(scale: float, aperture_um: float, asymmetry: float) -> tuple[float, np.ndarray, np.ndarray]:
+    """A stoma's half-length a, and per guard cell (the +w and -w side) its half-width h and
+    its centerline's distance from the pore's axis at the middle, c0 = aperture + h."""
+    a_um = GUARD_HALF_LENGTH_UM * scale
+    h_um = GUARD_HALF_WIDTH_UM * scale * np.array([1.0 + asymmetry, 1.0 - asymmetry])
+    return a_um, h_um, aperture_um + h_um
+
+
+def _kidney(u_um, w_um, a_um, h_um, c0_um):
+    """One guard cell in its stoma's frame: F = ((w - w_c(u)) / h)^2 + (u / a)^4 (< 1 inside: a
+    bean with blunt ends), its centerline w_c(u) = c0 - (c0 - GUARD_TIP_UM) (u / a)^2, and the
+    distance to its outline, |sqrt(F) - 1| / |grad sqrt(F)| (exact on the outline, close near it)."""
+    bend_um = c0_um - GUARD_TIP_UM
+    center_um = c0_um - bend_um * (u_um / a_um) ** 2
+    q = (w_um - center_um) / h_um
+    f = q**2 + (u_um / a_um) ** 4
+    df_du = 2 * q / h_um * 2 * bend_um * u_um / a_um**2 + 4 * u_um**3 / a_um**4
+    df_dw = 2 * q / h_um
+    root = np.sqrt(f)
+    return f, center_um, np.abs(root - 1.0) * 2 * root / np.maximum(np.hypot(df_du, df_dw), 1e-6)
+
+
+def _add_stoma(wall, code, gx, gy, stoma, xs, ys) -> None:
+    """Paint one stoma into the maps: two kidney-shaped guard cells (code 1) over the pavement
+    walls, the pore between them (code 2), and walls along each cell's outline (the pore's
+    rim included) and the septum where the cells meet at the poles."""
+    sx, sy, angle, scale, aperture_um, asymmetry = stoma
+    a_um, h_um, c0_um = guard_shape(scale, aperture_um, asymmetry)
     reach_um = a_um + 2.0
     c0, c1 = np.searchsorted(xs, (sx - reach_um, sx + reach_um))
     r0, r1 = np.searchsorted(ys, (sy - reach_um, sy + reach_um))
@@ -253,14 +322,14 @@ def _add_stoma(wall, code, gx, gy, sx, sy, angle, xs, ys) -> None:
     box = (slice(r0, r1), slice(c0, c1))
     dx, dy = gx[box] - sx, gy[box] - sy
     u, v = np.cos(angle) * dx + np.sin(angle) * dy, -np.sin(angle) * dx + np.cos(angle) * dy
-    outline = np.hypot(u / a_um, v / b_um)
-    pore = np.hypot(u / pa_um, v / pb_um)
-    edge_um = np.abs(outline - 1.0) * b_um  # approximate distance to the outline
-    rim_um = np.abs(pore - 1.0) * pb_um
-    middle_um = np.where(np.abs(u) > pa_um, np.abs(v), np.inf)  # the wall between the guard cells
-    inside = outline < 1.0
-    wall[box] = np.where(inside, np.minimum(np.minimum(edge_um, rim_um), middle_um), np.minimum(wall[box], edge_um))
-    code[box] = np.where(pore < 1.0, 2, np.where(inside, 1, code[box]))
+    side = (v < 0).astype(np.intp)  # 0: the +w cell, 1: the -w cell
+    f, center_um, edge_um = _kidney(u, np.abs(v), a_um, h_um[side], c0_um[side])
+    f_axis, _, _ = _kidney(u, 0.0, a_um, h_um[side], c0_um[side])
+    inside = f < 1.0
+    pore = ~inside & (np.abs(u) < a_um) & (np.abs(v) < center_um)  # between the two cells
+    septum_um = np.where(f_axis < 1.0, np.abs(v), np.inf)  # where both cells reach the axis
+    wall[box] = np.where(inside, np.minimum(edge_um, septum_um), np.where(pore, edge_um, np.minimum(wall[box], edge_um)))
+    code[box] = np.where(pore, 2, np.where(inside, 1, code[box]))
 
 
 @dataclass(frozen=True, eq=False)
@@ -327,16 +396,18 @@ class LeafLayer:
         x_um, y_um = x_um[cols], y_um[rows]
         if isinstance(self.cells, MesophyllCells):
             return rows, cols, _mesophyll_intervals(self, *self.cells.maps(x_um, y_um))
-        wall_um, code = self.cells.maps(x_um, y_um)
-        intervals = _membrane_intervals if self.kind == "membrane" else _wall_intervals
-        return rows, cols, intervals(self, wall_um, code)
+        wall_um, code, tone = self.cells.maps(x_um, y_um)
+        if self.kind == "membrane":
+            return rows, cols, _membrane_intervals(self, wall_um, code, tone)
+        return rows, cols, _wall_intervals(self, wall_um, code)
 
 
-def _membrane_intervals(layer: LeafLayer, wall_um: np.ndarray, code: np.ndarray) -> list:
+def _membrane_intervals(layer: LeafLayer, wall_um: np.ndarray, code: np.ndarray, tone: np.ndarray) -> list:
     """Epidermal membranes: upright bands along every wall (full cell height) and the flat
-    membranes at the top and bottom of every cell (none over the pore)."""
+    membranes at the top and bottom of every cell (none over the pore), each a little
+    brighter or dimmer (its tone; mean 1)."""
     z_low, z_high = layer.cells.z_um
-    rho = layer.density_per_um3
+    rho = layer.density_per_um3 * (1.0 + MEMBRANE_TONE * (tone * (2.0 / 255.0) - 1.0))
     upright = np.where(wall_um < MEMBRANE_HALF_UM, rho, 0.0)
     flat = np.where((code != 2) & (wall_um >= MEMBRANE_HALF_UM), rho, 0.0)
     low, high = np.full(wall_um.shape, z_low), np.full(wall_um.shape, z_high)
@@ -387,8 +458,10 @@ def epidermis(rng: np.random.Generator, z_um: tuple[float, float]) -> Epidermis:
     _, nearest = cKDTree(seeds).query(stomata, k=3)
     stomata = seeds[nearest].mean(axis=1)  # where three pavement cells meet (no warp: close enough)
     stomata = stomata[np.all(np.abs(stomata) < LEAF_HALF_UM, axis=1)]
-    angles = rng.uniform(0, np.pi, len(stomata))
-    return Epidermis(seeds, np.array(waves), np.column_stack((stomata, angles)), z_um)
+    n = len(stomata)
+    shape = (rng.uniform(0, np.pi, n), rng.uniform(*STOMA_SCALE, n), rng.uniform(*PORE_HALF_WIDTH_UM, n),
+             rng.uniform(-GUARD_ASYMMETRY, GUARD_ASYMMETRY, n))
+    return Epidermis(seeds, np.array(waves), np.column_stack((stomata, *shape)), z_um)
 
 
 def mesophyll(rng) -> tuple[MesophyllCells, ...]:
@@ -420,7 +493,8 @@ def _mesophyll_contents(rng, cells: MesophyllCells) -> tuple[np.ndarray, ...]:
     cell = np.repeat(np.arange(n), count)
     radius = rng.uniform(*CHLOROPLAST_RADIUS_UM, len(cell))
     depth = cells.radii_um[cell] - 2 * MEMBRANE_HALF_UM - CHLOROPLAST_THICKNESS * radius - 0.2  # from the axis
-    nucleus_depth = (cells.radii_um - NUCLEUS_RADIUS_UM[kind] - 1.0)[:, None]
+    nucleus_r = NUCLEUS_RADIUS_UM[kind] * rng.uniform(*NUCLEUS_SIZE_SPREAD, n)
+    nucleus_depth = (cells.radii_um - nucleus_r - 1.0)[:, None]
     if cells.cylinder:  # on the side wall, at any height
         phi = rng.uniform(0, 2 * np.pi, len(cell))
         normals = np.column_stack((np.cos(phi), np.sin(phi), np.zeros_like(phi)))
@@ -434,56 +508,126 @@ def _mesophyll_contents(rng, cells: MesophyllCells) -> tuple[np.ndarray, ...]:
         middle = np.column_stack((cells.centers_um, cells.z_um[:, 0]))
         centers = middle[cell] + normals * depth[:, None]
         nuclei = middle + _unit(rng, n) * nucleus_depth
-    return centers, normals, radius, nuclei, np.full(n, NUCLEUS_RADIUS_UM[kind])
+    return centers, normals, radius, nuclei, nucleus_r
 
 
-def _epidermis_contents(rng, cells: Epidermis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Nuclei of pavement cells (not under stomata) and guard cells, and guard cell chloroplasts:
-    (nuclei centers, nuclei radii, chloroplast centers)."""
-    z_mid = sum(cells.z_um) / 2
+def _pavement_nuclei(rng, cells: Epidermis) -> tuple[np.ndarray, np.ndarray]:
+    """One flattened nucleus per pavement cell (none where a stoma sits): near the cell's middle,
+    pressed against its inner wall (towards the mesophyll), the vacuole filling the rest."""
     seeds = cells.seeds_um - np.column_stack(cells.warp(*cells.seeds_um.T)) + cells.seeds_um  # ~unwarped
     seeds = seeds[np.all(np.abs(seeds) < LEAF_HALF_UM, axis=1)]
-    near = cKDTree(cells.stomata_um[:, :2]).query(seeds)[0] < STOMA_SEMI_AXES_UM[0] + 4.0
-    pavement = seeds[~near]
-    sx, sy, angle = cells.stomata_um.T
-    b_um, pb_um = STOMA_SEMI_AXES_UM[1], PORE_SEMI_AXES_UM[1]
-    guard_v = (b_um + pb_um) / 2
-    guard = np.concatenate([np.column_stack((sx - side * guard_v * np.sin(angle), sy + side * guard_v * np.cos(angle)))
-                            for side in (1, -1)])
-    nuclei = np.column_stack((np.concatenate((pavement, guard)), np.full(len(pavement) + len(guard), z_mid)))
-    radii = np.concatenate((np.full(len(pavement), NUCLEUS_RADIUS_UM["pavement"]),
-                            np.full(len(guard), NUCLEUS_RADIUS_UM["guard"])))
+    near = cKDTree(cells.stomata_um[:, :2]).query(seeds)[0] < GUARD_HALF_LENGTH_UM * STOMA_SCALE[1] + 4.0
+    seeds = seeds[~near]
+    n = len(seeds)
+    radius = NUCLEUS_RADIUS_UM["pavement"] * rng.uniform(*NUCLEUS_SIZE_SPREAD, n)
+    phi = rng.uniform(0, 2 * np.pi, n)
+    xy = seeds + rng.uniform(0.0, 6.0, (n, 1)) * np.column_stack((np.cos(phi), np.sin(phi)))
+    half_um = PAVEMENT_NUCLEUS_THICKNESS * radius + 0.6
+    upper = cells.z_um[0] < PALISADE_Z_UM[0]  # the upper epidermis: its inner wall is its top
+    z = cells.z_um[1] - half_um if upper else cells.z_um[0] + half_um
+    return np.column_stack((xy, z)), radius
+
+
+def _guard_contents(rng, cells: Epidermis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Guard cell nuclei (in each cell's middle) and chloroplasts (along each cell's curved
+    centerline): (nuclei centers, nuclei radii, chloroplast centers)."""
+    z_mid = sum(cells.z_um) / 2
+    sx, sy, angle, scale, aperture_um, asymmetry = cells.stomata_um.T
+    along_axis, out_axis = np.column_stack((np.cos(angle), np.sin(angle))), np.column_stack((-np.sin(angle), np.cos(angle)))
+    nuclei, plastids = [], []
     count = CHLOROPLASTS_PER_CELL["guard"]
-    along = rng.uniform(-0.7, 0.7, (len(guard), count)) * STOMA_SEMI_AXES_UM[0]
-    owner_angle = np.tile(angle, 2)
-    plastids = np.stack((guard[:, 0, None] + along * np.cos(owner_angle)[:, None],
-                         guard[:, 1, None] + along * np.sin(owner_angle)[:, None]), axis=-1).reshape(-1, 2)
+    for side in (1.0, -1.0):
+        a_um = GUARD_HALF_LENGTH_UM * scale
+        h_um = GUARD_HALF_WIDTH_UM * scale * (1.0 + side * asymmetry)
+        c0_um = aperture_um + h_um
+        nuclei.append(np.column_stack((sx, sy)) + side * c0_um[:, None] * out_axis)
+        u = rng.uniform(-0.6, 0.6, (len(sx), count)) * a_um[:, None]
+        x = u / a_um[:, None]
+        w = c0_um[:, None] - (c0_um[:, None] - GUARD_TIP_UM) * x**2
+        w += rng.uniform(-0.35, 0.35, u.shape) * h_um[:, None] * np.sqrt(1.0 - x**4)
+        xy = np.column_stack((sx, sy))[:, None, :] + u[..., None] * along_axis[:, None, :] \
+            + side * w[..., None] * out_axis[:, None, :]
+        plastids.append(xy.reshape(-1, 2))
+    nuclei, plastids = np.concatenate(nuclei), np.concatenate(plastids)
+    radius = NUCLEUS_RADIUS_UM["guard"] * rng.uniform(*NUCLEUS_SIZE_SPREAD, len(nuclei))
     z = z_mid + rng.uniform(-2.0, 2.0, len(plastids))
-    return nuclei, radii, np.column_stack((plastids, z))
+    return np.column_stack((nuclei, np.full(len(nuclei), z_mid))), radius, np.column_stack((plastids, z))
 
 
-def leaf_contents(rng, epidermes, mesophyll_layers) -> tuple[SphereSet, LensSet]:
-    """All nuclei (H2B-mCherry) and all chloroplasts, within the leaf."""
-    plastids, normals, radii, nuclei, nucleus_r = [], [], [], [], []
-    for cells in mesophyll_layers:
-        for out, values in zip((plastids, normals, radii, nuclei, nucleus_r), _mesophyll_contents(rng, cells)):
-            out.append(values)
-    for cells in epidermes:
-        centers, nuc_r, guard_plastids = _epidermis_contents(rng, cells)
+def _offsets_inside(rng, axes_um: np.ndarray, radius_um: np.ndarray, reach: np.ndarray) -> np.ndarray:
+    """Offsets of spheres (radius) from their nucleus's center (semi-axes), at fractions `reach`
+    of the semi-axes in random directions, kept inside the nucleus."""
+    reach = np.minimum(reach, 1.0 - radius_um / axes_um.min(axis=1))
+    return _unit(rng, len(radius_um)) * np.maximum(reach, 0.0)[:, None] * axes_um
+
+
+def chromatin(rng, centers_um, radius_um, thickness, nucleolus_fraction) -> tuple[np.ndarray, SphereSet, SphereSet]:
+    """Nuclear texture: per nucleus a base density (CHROMATIN_BASE_FRACTION of the histone),
+    chromocenters (CHROMOCENTER_SHARE, mostly at the periphery) and euchromatin speckles (the
+    rest) as SphereSets, and a nucleolus (a sphere of -base: no chromatin there). The nucleus
+    (semi-axes r, r, thickness x r) holds exactly HISTONE_MCHERRY_PER_UM3 x its volume."""
+    n = len(radius_um)
+    axes = radius_um[:, None] * np.column_stack((np.ones(n), np.ones(n), thickness))
+    volume = 4.0 / 3.0 * np.pi * np.prod(axes, axis=1)
+    base = np.full(n, CHROMATIN_BASE_FRACTION * HISTONE_MCHERRY_PER_UM3)
+    nucleolus_um = nucleolus_fraction * radius_um
+    nucleolus_at = _unit(rng, n) * rng.uniform(0.0, 0.2, (n, 1)) * axes
+    parts = []
+    for owner, size, reach in (
+            (np.repeat(np.arange(n), rng.integers(CHROMOCENTERS[0], CHROMOCENTERS[1] + 1, n).astype(np.intp)),
+             CHROMOCENTER_RADIUS, lambda m: rng.uniform(0.55, 0.85, m)),
+            (np.repeat(np.arange(n), rng.poisson(SPECKLES_PER_UM3 * volume).astype(np.intp)),
+             SPECKLE_RADIUS, lambda m: 0.9 * np.cbrt(rng.uniform(size=m)))):
+        r_um = size * radius_um[owner] * rng.uniform(0.8, 1.2, len(owner))
+        offset = _offsets_inside(rng, axes[owner], r_um, reach(len(owner)))
+        clear = np.linalg.norm(offset - nucleolus_at[owner], axis=1) > r_um + nucleolus_um[owner]
+        parts.append((owner[clear], offset[clear], r_um[clear]))
+    histone = HISTONE_MCHERRY_PER_UM3 * volume
+    clumps_total = histone - base * (volume - 4.0 / 3.0 * np.pi * nucleolus_um**3)
+    held = [np.bincount(owner, 4.0 / 3.0 * np.pi * r_um**3, minlength=n) for owner, _, r_um in parts]
+    share = np.where(held[1] > 0, np.minimum(CHROMOCENTER_SHARE * histone, clumps_total), clumps_total)
+    densities = (share / np.maximum(held[0], 1e-12), (clumps_total - share) / np.maximum(held[1], 1e-12))
+    clumps = SphereSet(np.concatenate([centers_um[o] + off for o, off, _ in parts]),
+                       np.concatenate([r for _, _, r in parts]),
+                       np.concatenate([d[o] for (o, _, _), d in zip(parts, densities)]), "mCherry")
+    return base, clumps, SphereSet(centers_um + nucleolus_at, nucleolus_um, -base, "mCherry")
+
+
+def leaf_contents(rng, epidermes, mesophyll_layers) -> tuple[tuple, LensSet]:
+    """All nuclei (H2B-mCherry: round ones, flattened pavement ones, chromatin clumps and
+    nucleoli) and all chloroplasts, within the leaf."""
+    plastids, normals, radii = [], [], []
+    nuclei, nucleus_r, thickness, nucleolus = [], [], [], []
+
+    def add_nuclei(centers, r_um, kind):
         nuclei.append(centers)
-        nucleus_r.append(nuc_r)
-        plastids.append(guard_plastids)
-        normals.append(_unit(rng, len(guard_plastids)))
+        nucleus_r.append(r_um)
+        thickness.append(np.full(len(r_um), PAVEMENT_NUCLEUS_THICKNESS if kind == "pavement" else 1.0))
+        nucleolus.append(np.full(len(r_um), NUCLEOLUS_FRACTION[kind]))
+    for cells in mesophyll_layers:
+        p, nrm, r, centers, r_um = _mesophyll_contents(rng, cells)
+        plastids.append(p), normals.append(nrm), radii.append(r)
+        add_nuclei(centers, r_um, "palisade" if cells.cylinder else "spongy")
+    for cells in epidermes:
+        add_nuclei(*_pavement_nuclei(rng, cells), "pavement")
+        centers, r_um, guard_plastids = _guard_contents(rng, cells)
+        add_nuclei(centers, r_um, "guard")
+        plastids.append(guard_plastids), normals.append(_unit(rng, len(guard_plastids)))
         radii.append(np.full(len(guard_plastids), GUARD_CHLOROPLAST_RADIUS_UM))
-    plastids, nuclei = np.concatenate(plastids), np.concatenate(nuclei)
+    plastids = np.concatenate(plastids)
     inside = np.all(np.abs(plastids[:, :2]) < LEAF_HALF_UM, axis=1)
     radii = np.concatenate(radii)[inside].astype(np.float32)
     lenses = LensSet(plastids[inside].astype(np.float32), radii, np.full(len(radii), CHLOROPHYLL_PER_UM3, np.float32),
                      CHLOROPHYLL_LABEL, np.concatenate(normals)[inside].astype(np.float32), CHLOROPLAST_THICKNESS)
+    nuclei, nucleus_r, thickness, nucleolus = (np.concatenate(v) for v in (nuclei, nucleus_r, thickness, nucleolus))
     keep = np.all(np.abs(nuclei[:, :2]) < LEAF_HALF_UM, axis=1)
-    spheres = SphereSet(nuclei[keep], np.concatenate(nucleus_r)[keep], np.full(int(keep.sum()), HISTONE_MCHERRY_PER_UM3),
-                        "mCherry")
-    return spheres, lenses
+    nuclei, nucleus_r, thickness, nucleolus = nuclei[keep], nucleus_r[keep], thickness[keep], nucleolus[keep]
+    base, clumps, nucleoli = chromatin(rng, nuclei, nucleus_r, thickness, nucleolus)
+    flat = thickness < 1.0
+    round_ = SphereSet(nuclei[~flat], nucleus_r[~flat], base[~flat], "mCherry")
+    pavement = LensSet(nuclei[flat], nucleus_r[flat], base[flat], "mCherry",
+                       np.tile([0.0, 0.0, 1.0], (int(flat.sum()), 1)), PAVEMENT_NUCLEUS_THICKNESS)
+    return (round_, pavement, clumps, nucleoli), lenses
 
 
 def arabidopsis_cotyledon(seed: int = 1) -> Specimen:
@@ -491,9 +635,9 @@ def arabidopsis_cotyledon(seed: int = 1) -> Specimen:
     rng = np.random.default_rng(seed)
     adaxial, abaxial = epidermis(rng, ADAXIAL_Z_UM), epidermis(rng, ABAXIAL_Z_UM)
     inner = mesophyll(rng)
-    nuclei, chloroplasts = leaf_contents(rng, (adaxial, abaxial), inner)
+    nuclear_sets, chloroplasts = leaf_contents(rng, (adaxial, abaxial), inner)
     layers = (LeafLayer(adaxial, "membrane", "EGFP", MEMBRANE_GFP_PER_UM3),
               LeafLayer(abaxial, "membrane", "EGFP", MEMBRANE_GFP_PER_UM3),
               LeafLayer(adaxial, "wall", WALL_LABEL, WALL_PER_UM3),
               *(LeafLayer(cells, "membrane", "EGFP", MEMBRANE_GFP_PER_UM3) for cells in inner))
-    return Specimen(NAME, spheres=(nuclei, chloroplasts), layers=layers, medium=WATER)
+    return Specimen(NAME, spheres=(*nuclear_sets, chloroplasts), layers=layers, medium=WATER)
