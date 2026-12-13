@@ -555,8 +555,9 @@ MEMORY_HEAVY_NOTE = (
 # Keys are specimen names (microscope.SPECIMEN_FACTORIES).
 SPECIMEN_NOTES: dict[str, str] = {
     "C. elegans, live adult (muscle GFP, nuclear mCherry)": (
-        "**Live worm, ~60 µm thick.** Levamisole paralyses it (its muscles contract), so it lies still on an "
-        "agarose pad without fixation. **GFP** (*myo-3* promoter) fills four muscle bands just under the "
+        "**Live worm, ~50 µm thick.** Levamisole paralyses it (its muscles contract), so it lies still on an "
+        "agarose pad without fixation; the coverslip flattens it a little, so more of the muscle next to the "
+        "glass is in focus at once. **GFP** (*myo-3* promoter) fills four muscle bands just under the "
         "cuticle: sharp near the top and bottom surface, while the bands of the far side add haze. "
         "**mCherry** marks all 959 somatic nuclei. **Gut granules autofluoresce** in several channels: "
         "brightest with 405 nm, clear with 488 nm, faint in red. Everything in the DAPI channel is "
