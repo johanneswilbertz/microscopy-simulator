@@ -1,7 +1,8 @@
 # Tests the simulator and builds the browser (WebAssembly) version.
 #
 # - Every pull request and every push to main: run pytest, then build site/
-#   and keep it as a downloadable artifact (Actions run page -> Artifacts).
+#   and keep it as a downloadable artifact (Actions run page -> Artifacts);
+#   then a second job runs the end-to-end browser tests on that site.
 # - Push to main with the repository variable DEPLOY_PAGES = true: also publish
 #   site/ to GitHub Pages (Settings -> Pages -> Source: GitHub Actions).
 name: Build and deploy
@@ -42,8 +43,41 @@ jobs:
         with:
           path: site
 
-  deploy:
+  # End-to-end tests (tests/browser): the site built above, in headless Chrome
+  # (preinstalled on the runner), driven like a student. Catches failures that
+  # only happen in the browser's 32-bit Python. On failure, screenshots are kept
+  # as an artifact (Actions run page -> Artifacts -> e2e-screenshots).
+  browser-tests:
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install the project (locked versions)
+        run: |
+          python -m pip install "uv==0.13.15"
+          uv sync --locked --extra dev
+      - name: Get the site built by the build job
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+      - name: Unpack the site
+        run: mkdir site && tar -xf artifact.tar -C site
+      - name: Run the browser tests
+        run: uv run --locked python -m pytest tests/browser --browser --site site -q
+      - name: Keep screenshots of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: e2e-screenshots
+          if-no-files-found: ignore
+
+  deploy:
+    needs: [build, browser-tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_PAGES == 'true'
     runs-on: ubuntu-latest
     permissions:

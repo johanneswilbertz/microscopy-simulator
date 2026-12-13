@@ -1,0 +1,137 @@
+"""End-to-end tests: the real browser (WebAssembly) version of the app, driven like a student.
+
+Native tests run the engine as 64-bit Python; the browser runs it as 32-bit Pyodide, where
+some numpy calls fail that pass natively (e.g. int64 repeat counts). Such a failure is
+silent on the page: the image just does not change. These tests load every specimen
+and use the main controls in a headless browser; each test also fails if Python in the
+browser reported any error (see conftest.no_browser_errors).
+
+The tests share one page and run in file order, like one student session.
+Run them with:  .venv\\Scripts\\python -m pytest tests/browser --browser
+"""
+
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from microscope_sim import presets
+from microscope_sim.microscope import SPECIMEN_FACTORIES
+
+pytestmark = pytest.mark.browser
+
+PREPARE_S = 300.0  # longest wait for a specimen or objective to be ready in the browser
+CHANGE_S = 120.0  # longest wait for a new image after a simple change
+QUICK_SPECIMEN = "Fixed cells (DAPI, EGFP, mCherry)"
+
+
+def _choose(app, label: str, option: str, timeout_s: float = CHANGE_S) -> None:
+    """Pick a dropdown option and wait until its image is shown (no wait if already chosen)."""
+    before = None if app.selected(label) == option else app.image_signature()
+    app.select(label, option)
+    app.settle(before, timeout_s, f"{label} = {option}")
+
+
+def _shows_a_picture(app) -> bool:
+    """The live image is not one flat grey level (an empty or failed frame would be)."""
+    return float(app.image().std()) > 0.0
+
+
+def test_the_app_starts_with_a_live_image(app):
+    app.settle(None, PREPARE_S, "the first specimen")
+    assert _shows_a_picture(app)
+
+
+@pytest.mark.parametrize("specimen", list(SPECIMEN_FACTORIES))
+def test_every_specimen_loads(app, specimen):
+    app.tab("Settings")
+    _choose(app, "Specimen", specimen, PREPARE_S)
+    assert _shows_a_picture(app)
+
+
+def test_every_objective_gives_an_image(app):
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.tab("Objective")
+    first = app.selected("Objective")
+    for objective in app.options("Objective"):
+        _choose(app, "Objective", objective, PREPARE_S)
+        assert _shows_a_picture(app), objective
+    _choose(app, "Objective", first, PREPARE_S)
+
+
+def test_every_filter_cube_gives_an_image(app):
+    app.tab("Light")
+    first = app.selected("Filter cube")
+    assert set(app.options("Filter cube")) == set(presets.FILTER_CUBES)
+    for cube in app.options("Filter cube"):
+        _choose(app, "Filter cube", cube)
+        assert _shows_a_picture(app), cube
+    _choose(app, "Filter cube", first)
+
+
+def test_multi_channel_shows_a_color_overlay(app):
+    app.tab("Light")
+    before = app.image_signature()
+    app.radio("Acquisition", "Multi-channel")
+    app.settle(before, PREPARE_S, "multi-channel")
+    picture = app.image()
+    assert picture.ndim == 3 and picture.std(axis=-1).max() > 0  # channels in different colors
+    before = app.image_signature()
+    app.radio("Acquisition", "Single channel")
+    app.settle(before, CHANGE_S, "single channel")
+
+
+def test_transmitted_light_in_every_condenser_position(app):
+    before = app.image_signature()
+    app.radio("Illumination", "Transmitted light")
+    app.settle(before, PREPARE_S, "transmitted light")
+    app.tab("Light")
+    for position in presets.CONDENSER_POSITIONS:
+        _choose(app, "Condenser turret", position, PREPARE_S)
+        assert _shows_a_picture(app), position
+    _choose(app, "Condenser turret", presets.CONDENSER_POSITIONS[0], PREPARE_S)
+    before = app.image_signature()
+    app.radio("Illumination", "Fluorescence")
+    app.settle(before, CHANGE_S, "fluorescence")
+
+
+def test_arrow_keys_move_the_fine_focus(app):
+    start_um = app.focus_um()
+    app.fine_focus(+3)
+    app.wait(lambda: app.focus_um() > start_um, 10, "the focus to move up")
+    app.fine_focus(-3)
+    app.wait(lambda: app.focus_um() == pytest.approx(start_um), 10, "the focus to come back")
+
+
+def test_a_z_stack_is_recorded_and_shown_in_results(app):
+    app.tab("Z-stack")
+    app.button("Set bottom")
+    app.fine_focus(+4)
+    time.sleep(1.0)  # let the new focus reach Python
+    app.button("Set top")
+    app.wait(lambda: app.js("control('Record Z-stack', 'button')[0]?.disabled === false"), CHANGE_S,
+             "the record button to be enabled")
+    app.button("Record Z-stack")
+    app.tab("Results")
+    app.wait(lambda: app.selected("Z-stack") != "(none yet)", PREPARE_S, "the recorded Z-stack in Results")
+    for view in ("Max intensity projection", "XZ side view", "Single plane"):
+        before = app.image_signature()
+        app.radio("View", view)
+        app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, f"the {view}")
+    assert app.has_text_button("Download Z-stack")
+    app.tab("Live")
+    app.fine_focus(-4)
+
+
+def test_the_snapshot_downloads_image_raw_data_and_settings(app, browser, tmp_path):
+    app.tab("Live")
+    browser.call("Browser.setDownloadBehavior", session=None, behavior="allow", downloadPath=str(tmp_path))
+    app.click_text("Download snapshot")
+    app.wait(lambda: any(tmp_path.glob("*.zip")), CHANGE_S, "the snapshot download")
+    time.sleep(1.0)  # let the browser finish writing the file
+    names = zipfile.ZipFile(next(Path(tmp_path).glob("*.zip"))).namelist()
+    assert any(n.endswith(".png") for n in names)
+    assert any(n.endswith((".tif", ".tiff")) for n in names)
+    assert any(n.endswith(".json") for n in names)

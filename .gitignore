@@ -74,3 +74,6 @@ site/
 
 # Validation figures (validation/make_figures.py)
 validation/figures/
+
+# End-to-end browser test screenshots of failures (tests/browser)
+e2e-screenshots/

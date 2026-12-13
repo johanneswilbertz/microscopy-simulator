@@ -1,0 +1,149 @@
+"""Drive the microscope app like a student: pick from dropdowns, click tabs, radios and
+buttons by their visible labels, press the arrow keys, and read the live image."""
+
+import base64
+import io
+import json
+import time
+
+import numpy as np
+from PIL import Image
+
+from cdp import Browser
+
+READY_TEXT = "Drag the image to move the stage"  # shown by the app once ready (see boot_screen.html)
+PREVIEW_TEXT = "Preview:"  # shown while the exact optics are still being computed
+
+# Finds a visible marimo control by the label text it starts with (controls live in shadow DOMs).
+_CONTROL_JS = """
+function visible(el) { return el && el.getClientRects().length > 0; }
+function control(label, selector) {
+  for (const host of deepAll('marimo-ui-element')) {
+    const el = host.firstElementChild, root = el && el.shadowRoot;
+    if (!root || !(root.textContent || '').trim().startsWith(label)) continue;
+    const found = deepAll(selector, root).filter(visible);
+    if (found.length) return found;
+  }
+  return [];
+}
+"""
+
+
+class App:
+    def __init__(self, browser: Browser):
+        self.browser = browser
+
+    # --- waiting and reading -------------------------------------------------------
+    def js(self, expression: str):
+        return self.browser.js(_CONTROL_JS + expression)
+
+    def text(self) -> str:
+        return self.js("deepText()") or ""
+
+    def wait(self, condition, timeout_s: float, what: str, poll_s: float = 0.5):
+        """Poll until `condition()` is true; fail with `what` (and any browser errors) after the timeout."""
+        deadline, errors_before = time.monotonic() + timeout_s, len(self.browser.errors)
+        while time.monotonic() < deadline:
+            if len(self.browser.errors) > errors_before:  # Python failed: no need to wait any longer
+                raise AssertionError(f"error in the browser while waiting for {what}:\n\n"
+                                     + "\n\n".join(self.browser.errors[errors_before:]))
+            if condition():
+                return
+            time.sleep(poll_s)
+        raise AssertionError(f"timed out after {timeout_s:.0f} s waiting for {what}")
+
+    def open(self, url: str, timeout_s: float = 600.0) -> None:
+        """Load the page and wait until Python in the browser has drawn the first image."""
+        self.browser.call("Page.enable")
+        self.browser.call("Page.navigate", url=url)
+        self.wait(lambda: READY_TEXT in self.text() and self.image_signature(), timeout_s, "the app to start")
+
+    def image_signature(self) -> str:
+        """A short fingerprint of the images shown (it changes whenever a new frame is shown)."""
+        return self.js("deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))"
+                       ".map(i=>i.src.length + ':' + i.src.slice(-48)).join('|')") or ""
+
+    def image(self) -> np.ndarray:
+        """The live image as the student sees it (grey levels or RGB)."""
+        src = self.js("deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))[0].src")
+        return np.asarray(Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))))
+
+    def settle(self, before: str | None, timeout_s: float, what: str) -> None:
+        """After a change: wait for a new image (unless `before` is None), then for the exact one."""
+        if before is not None:
+            self.wait(lambda: self.image_signature() not in ("", before), timeout_s, f"a new image ({what})")
+        self.wait(lambda: PREVIEW_TEXT not in self.text(), timeout_s, f"the exact image ({what})")
+
+    # --- acting ----------------------------------------------------------------------
+    def _click_at(self, finder: str, what: str) -> None:
+        """Real mouse click (press and release) in the middle of the element `finder` returns.
+        The mouse first leaves the page, so no help card (shown on hover) covers the target."""
+        self.browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+        time.sleep(0.4)
+        box = self.js(f"(()=>{{const e={finder}; if(!e) return null; e.scrollIntoView({{block:'center'}});"
+                      "const r=e.getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]})()")
+        assert box, f"could not find {what}"
+        for kind in ("mousePressed", "mouseReleased"):
+            self.browser.call("Input.dispatchMouseEvent", type=kind, x=box[0], y=box[1], button="left", clickCount=1)
+
+    def tab(self, name: str) -> None:
+        """Open a tab of the control panel or of the image (Live / Results)."""
+        finder = f"deepAll('[role=tab]').filter(visible).find(t=>t.innerText.trim()==={json.dumps(name)})"
+        self._click_at(finder, f"the tab {name!r}")
+        self.wait(lambda: self.js(f"{finder}.getAttribute('aria-selected')") == "true", 10, f"tab {name!r}")
+
+    def _control(self, label: str, selector: str) -> str:
+        """JavaScript for the control; waits until it is shown (a new tab renders a moment later)."""
+        found = f"control({json.dumps(label)}, {json.dumps(selector)})"
+        self.wait(lambda: self.js(f"{found}.length > 0"), 15, f"the control {label!r}")
+        return found
+
+    def options(self, label: str) -> list[str]:
+        self._control(label, "select")
+        return self.js(f"[...control({json.dumps(label)}, 'select')[0].options].map(o=>o.text)")
+
+    def selected(self, label: str) -> str:
+        self._control(label, "select")
+        return self.js(f"(()=>{{const s=control({json.dumps(label)}, 'select')[0]; return s.options[s.selectedIndex].text}})()")
+
+    def select(self, label: str, option: str) -> None:
+        """Choose `option` in the dropdown labelled `label`."""
+        self._control(label, "select")
+        done = self.js(f"""(()=>{{const s=control({json.dumps(label)}, 'select')[0]; if(!s) return 'no dropdown';
+            const o=[...s.options].find(o=>o.text==={json.dumps(option)}); if(!o) return 'no option';
+            s.value=o.value; s.dispatchEvent(new Event('change',{{bubbles:true}})); return 'ok'}})()""")
+        assert done == "ok", f"{label!r} -> {option!r}: {done}"
+
+    def radio(self, label: str, option: str) -> None:
+        self._control(label, "[role=radio]")
+        finder = (f"control({json.dumps(label)}, '[role=radio]')"
+                  f".find(r=>(r.getAttribute('aria-label')||r.value||r.parentElement.innerText).trim()==={json.dumps(option)})")
+        self._click_at(finder, f"{option!r} in {label!r}")
+        self.wait(lambda: self.js(f"{finder}.getAttribute('aria-checked')") == "true", 10, f"{label!r} = {option!r}")
+
+    def button(self, label: str) -> None:
+        self._control(label, "button")
+        self._click_at(f"control({json.dumps(label)}, 'button')[0]", f"the button {label!r}")
+
+    def click_text(self, text: str) -> None:
+        """Click a visible button or link whose text starts with `text` (e.g. a download button)."""
+        self._click_at(f"deepAll('button, a').filter(visible).find(e=>(e.innerText||'').trim().startsWith({json.dumps(text)}))",
+                       f"a button {text!r}")
+
+    def has_text_button(self, text: str) -> bool:
+        return bool(self.js(f"deepAll('button, a').filter(visible).some(e=>(e.innerText||'').trim().startsWith({json.dumps(text)}))"))
+
+    def focus_um(self) -> float:
+        """The focus position the focus drive shows (e.g. "+1.50 µm")."""
+        shown = self.js("(()=>{const m=deepText().match(/([+-−]?\\d+\\.\\d+)\\s*µm\\s*focus position/); return m ? m[1] : null})()")
+        return float(shown.replace("−", "-"))
+
+    def fine_focus(self, steps: int) -> None:
+        """Right / left arrow keys: fine focus up / down by one step each (the app's own shortcut)."""
+        self.js("document.activeElement && document.activeElement.blur()")
+        key = ("ArrowRight", 39) if steps > 0 else ("ArrowLeft", 37)
+        for _ in range(abs(steps)):
+            for kind in ("keyDown", "keyUp"):
+                self.browser.call("Input.dispatchKeyEvent", type=kind, key=key[0], code=key[0],
+                                  windowsVirtualKeyCode=key[1])
+            time.sleep(0.2)
