@@ -31,23 +31,38 @@ Anatomy (WormAtlas; numbers approximate)
 Labels
 ------
 - myo-3p::GFP: cytosolic GFP in the body-wall muscle cells (cell-to-cell
-  brightness varies, as in multicopy transgenic lines).
+  brightness varies, as in multicopy transgenic lines). Each quadrant's two
+  staggered rows of rhomboid cells (ends running obliquely across the row) show
+  dim junctions between cells, a dark void where each cell's nucleus excludes
+  the GFP, and the myofilament lattice as fine stripes: obliquely striated
+  muscle, A- and I-band rows ~1.2-1.5 um apart running nearly along the body
+  axis (~6 deg off it), wavering slightly. Quadrant edges waver along the body.
 - Histone-mCherry from a ubiquitous somatic promoter: all 959 somatic nuclei
   (NUCLEI_PER_TISSUE). Multicopy transgenes are silenced in the germline, so
-  the gonad stays dark apart from its somatic nuclei.
+  the gonad stays dark apart from its somatic nuclei. Each nucleus has a pale
+  base, chromatin clumps (more at the nuclear periphery, as heterochromatin at
+  the lamina) and a dark nucleolus; neuronal nuclei are small and dense, the 34
+  polyploid intestinal nuclei large, elongated along the body, with a
+  prominent nucleolus.
 - Gut granule autofluorescence (presets.GUT_AUTOFLUORESCENCE, broad: seen in
-  several channels) and a dim diffuse autofluorescence of the intestinal
-  cytoplasm, which shows the lumen as a dark line.
+  several channels): ~14,000 granules 1-2.5 um across, of varied brightness,
+  some with a brighter core, packed in the intestinal cells but not in the
+  granule-free zone along the lumen; and a dim diffuse autofluorescence of the
+  intestinal cytoplasm, which shows the lumen as a dark line.
 
 Drawing: muscle and the diffuse gut are WormLayers (the exact stained Z
-intervals through each pixel, computed in body coordinates); nuclei and
-granules are SphereSets. All 959 nuclei and ~8,000 granules are drawn
-vectorized, and only those near the planes being drawn (Specimen.within_z).
+intervals through each pixel, computed in body coordinates); nuclei, chromatin
+clumps, nucleoli and granules are SphereSets (intestinal nuclei: Ellipsoids),
+drawn vectorized, and only those near the planes being drawn (Specimen.within_z).
+A nucleolus is a sphere of negative density that cancels the nuclear base
+there (drawing is linear), so each nucleus holds exactly its histone. Muscle
+stripes finer than the drawing grid lose their contrast as a pixel's average
+would (no moire at low magnification; the optics then decide what is seen).
 
 Simplifications: circular cross-section (no flattening under the coverslip);
-no germline, embryos, cuticle autofluorescence, sarcomere striation or
-pharyngeal muscle; nuclei are spheres; muscle cells are rectangular patches
-on the body wall (real ones are spindle-shaped).
+no germline, embryos, cuticle autofluorescence, dense bodies or pharyngeal
+muscle; small nuclei are spheres; the stripes are one shell-wide pattern per
+pixel (their depth within the 2.5 um muscle is not resolved).
 """
 
 from dataclasses import dataclass, field, replace
@@ -57,7 +72,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .presets import GUT_AUTOFLUORESCENCE, WATER
-from .specimens import SphereSet, Specimen
+from .specimens import Ellipsoid, SphereSet, Specimen
 
 NAME = "C. elegans, live adult"
 AUTOFLUORESCENCE = GUT_AUTOFLUORESCENCE.name
@@ -86,12 +101,38 @@ MUSCLE_CELLS_PER_QUADRANT = (24, 24, 24, 23)  # dorsal-right, dorsal-left, ventr
 MUSCLE_ANGLES_DEG = (8.0, 43.0, 78.0)
 MUSCLE_GFP_PER_UM3 = 2000.0  # ~3 uM: strong muscle promoter, multicopy array
 MUSCLE_GFP_LOG_SIGMA = 0.3
+MUSCLE_EDGE_WOBBLE_DEG = (1.5, 0.8, 1.5)  # quadrant edges and the row junction waver this much along s
+MUSCLE_EDGE_WAVELENGTHS_UM = (23.0, 47.0, 97.0)
+MUSCLE_END_SLANT_UM = 14.0  # a cell's end crosses its row obliquely, shifting this far along s
+MUSCLE_JUNCTION_UM = 0.5  # 1/e half-width of the dim gap between neighbouring cells
+MUSCLE_JUNCTION_DEPTH = 0.6
+MUSCLE_NUCLEUS_ANGLES_DEG = (25.5, 60.5)  # nucleus of a medial / lateral row cell (middle of the row)
+MUSCLE_NUCLEUS_VOID_UM = (2.4, 1.9)  # semi-axes along s and around the body of the GFP-free nucleus region
+MUSCLE_NUCLEUS_VOID_DEPTH = 0.85
+STRIATION_PERIOD_UM = (1.2, 1.5)  # per cell
+STRIATION_DEPTH = 0.35  # stripe contrast (+/- of the mean)
+STRIATION_OBLIQUE_DEG = 6.0
+MUSCLE_TEXTURE = 0.12  # smooth brightness variation within a cell
 HISTONE_MCHERRY_PER_UM3 = 3000.0
-INTESTINE_NUCLEUS_FACTOR = 1.6  # polyploid intestinal nuclei carry more histone
-GRANULE_COUNT = 8000  # hundreds per intestinal cell
-GRANULE_RADIUS_UM = (0.5, 1.5)
+NUCLEUS_DENSITY_FACTOR = {  # neuronal chromatin is compact; polyploid intestinal nuclei carry more histone
+    "head neurons (nerve ring, ganglia)": 1.3, "ventral nerve cord": 1.3, "tail neurons": 1.3, "intestine": 1.6,
+}
+CHROMATIN_BASE_FRACTION = 0.65  # of a nucleus's mean density spread evenly; the rest in clumps
+CLUMPS_PER_UM2 = 12.0  # chromatin clumps per nucleus: this x (mean radius)^2, at least 4
+CLUMP_RADIUS_UM = (0.15, 0.28)  # x (mean nuclear radius / um)^0.6
+PERIPHERAL_CLUMP_FRACTION = 0.6  # heterochromatin at the nuclear lamina
+NUCLEOLUS_FRACTION = {"intestine": 0.3, "head neurons (nerve ring, ganglia)": 0.18, "ventral nerve cord": 0.18,
+                      "tail neurons": 0.18}  # of the smallest semi-axis; others NUCLEOLUS_DEFAULT_FRACTION
+NUCLEOLUS_DEFAULT_FRACTION = 0.22
+INTESTINE_NUCLEUS_AXES = (1.3, 0.88, 0.88)  # x radius: elongated along the body, same volume
+GRANULE_COUNT = 14_000  # hundreds per intestinal cell, ~10 % of its volume
+GRANULE_RADIUS_UM = (0.5, 1.25)
 GRANULE_PER_UM3 = 20_000.0  # emitter equivalents (presets.GUT_AUTOFLUORESCENCE)
-GRANULE_LOG_SIGMA = 0.4
+GRANULE_LOG_SIGMA = 0.5
+GRANULE_CORE_SHARE = 0.4  # of granules wider than GRANULE_CORE_MIN_UM get a brighter core
+GRANULE_CORE_MIN_UM = 0.7
+GRANULE_CORE_RADIUS = 0.45  # x the granule's radius
+GRANULE_CORE_BOOST = 0.8  # extra density of the core, x the granule's density
 GUT_DIFFUSE_PER_UM3 = 1500.0
 
 # The 959 somatic nuclei of the adult hermaphrodite, by tissue (WormAtlas; grouped).
@@ -194,20 +235,88 @@ class WormBody:
 
 @dataclass(frozen=True, eq=False)
 class MuscleCells:
-    """Body-wall muscle cells: per quadrant and row, cell edges along s and GFP brightness."""
+    """Body-wall muscle cells: per quadrant and row, cell edges along s (at the row's middle),
+    GFP brightness and stripe period; per quadrant the angles of its edges along the body."""
 
     edges_um: tuple[tuple[np.ndarray, np.ndarray], ...]  # [quadrant][row]: (n_cells + 1,)
     density_per_um3: tuple[tuple[np.ndarray, np.ndarray], ...]  # [quadrant][row]: (n_cells,)
+    period_um: tuple[tuple[np.ndarray, np.ndarray], ...]  # [quadrant][row]: (n_cells,)
+    angle_bounds_rad: np.ndarray  # (4, n_s, 3): medial edge, row junction, lateral edge from the midline
+    phases: np.ndarray  # (4, 4): random phases of each quadrant's stripe wobble and texture
 
-    def density(self, quadrant: np.ndarray, row: int, s_um: np.ndarray) -> np.ndarray:
-        """GFP density of the cell at (quadrant, row, s); 0 beyond the muscle."""
-        out = np.zeros(np.shape(s_um))
-        for q in range(len(self.edges_um)):
-            here = quadrant == q
-            edges, values = self.edges_um[q][row], self.density_per_um3[q][row]
-            k = np.searchsorted(edges, s_um[here]) - 1
-            out[here] = np.where((k >= 0) & (k < len(values)), values[np.clip(k, 0, len(values) - 1)], 0.0)
-        return out
+    QUADRANT_SHIFT_UM = 10_000.0  # quadrants side by side on one axis, for one search per row
+
+    @cached_property
+    def _rows(self) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], ...]:
+        """Per row: the four quadrants' edges on one axis (quadrant q shifted by q x QUADRANT_SHIFT_UM),
+        and per edge the density and stripe period of the cell starting there (0 after the last)."""
+        rows = []
+        for row in (0, 1):
+            quadrants = range(len(self.edges_um))
+            rows.append((np.concatenate([self.edges_um[q][row] + q * self.QUADRANT_SHIFT_UM for q in quadrants]),
+                         np.concatenate([np.append(self.density_per_um3[q][row], 0.0) for q in quadrants]),
+                         np.concatenate([np.append(self.period_um[q][row], 1.0) for q in quadrants])))
+        return tuple(rows)
+
+    def cells(self, quadrant, row: int, s_um, u, row_width_um):
+        """Per point (u: 0-1 across the row from its medial side): the cell's GFP density (0
+        beyond the muscle) and stripe period, the offset along s from the cell's middle, and the
+        distance to its nearer end (the ends cross the row obliquely, MUSCLE_END_SLANT_UM)."""
+        edges, density, period = self._rows[row]
+        s_um = s_um - MUSCLE_END_SLANT_UM * (u - 0.5) * (1.0 if row == 0 else -1.0)
+        g_um = s_um + quadrant * self.QUADRANT_SHIFT_UM
+        k = np.searchsorted(edges, g_um) - 1
+        before = k < 0
+        k = np.clip(k, 0, len(edges) - 2)
+        low_um, high_um = edges[k], edges[k + 1]
+        end_um = np.minimum(g_um - low_um, high_um - g_um) * row_width_um / np.hypot(row_width_um, MUSCLE_END_SLANT_UM)
+        return np.where(before, 0.0, density[k]), period[k], g_um - (low_um + high_um) / 2, end_um
+
+    def density(self, quadrant, row: int, s_um, angle_rad, rho_um, u, row_width_um):
+        """GFP density at a point of the shell (the cell's brightness, dimmed at its junctions and
+        its nucleus, with a smooth texture) and the cell's stripe period."""
+        density, period, ds_um, end_um = self.cells(quadrant, row, s_um, u, row_width_um)
+        side_um = np.minimum(u, 1.0 - u) * row_width_um
+        gap = np.maximum(np.exp(-(end_um / MUSCLE_JUNCTION_UM) ** 2), np.exp(-(side_um / MUSCLE_JUNCTION_UM) ** 2))
+        dc_um = rho_um * (angle_rad - np.radians(MUSCLE_NUCLEUS_ANGLES_DEG[row]))
+        semi_s_um, semi_c_um = MUSCLE_NUCLEUS_VOID_UM
+        void = np.exp(-(((ds_um / semi_s_um) ** 2 + (dc_um / semi_c_um) ** 2) ** 2))
+        p = self.phases[quadrant]
+        bend = 1.7 * np.sin(2 * np.pi * rho_um * angle_rad / 13.0 + p[..., 3])  # wavy, not a checkerboard
+        texture = 1.0 + MUSCLE_TEXTURE * np.sin(2 * np.pi * s_um / 23.0 + p[..., 2] + bend)
+        return density * (1.0 - MUSCLE_JUNCTION_DEPTH * gap) * (1.0 - MUSCLE_NUCLEUS_VOID_DEPTH * void) * texture, period
+
+    def striation_phase(self, quadrant, s_um, c_um, period_um) -> np.ndarray:
+        """Phase (rad) of the stripes at (s, c = distance around the body): bands along the body,
+        slightly oblique (STRIATION_OBLIQUE_DEG, mirrored between left and right quadrants), wavering."""
+        p = self.phases[quadrant]
+        oblique = np.tan(np.radians(STRIATION_OBLIQUE_DEG)) * np.where(quadrant % 2 == 0, 1.0, -1.0)
+        wobble = 1.5 * np.sin(2 * np.pi * s_um / 27.0 + p[..., 0])
+        wobble += 0.8 * np.sin(2 * np.pi * (c_um / 9.0 + s_um / 61.0) + p[..., 1])
+        return 2 * np.pi * (c_um + oblique * s_um) / period_um + wobble
+
+    def striation_contrast(self, quadrant, s_um, c_um) -> np.ndarray:
+        """Stripe contrast varying smoothly within cells (between 0.6 and 1 x STRIATION_DEPTH)."""
+        p = self.phases[quadrant]
+        return STRIATION_DEPTH * (0.8 + 0.2 * np.sin(2 * np.pi * (s_um / 7.3 + c_um / 4.1) + p[..., 0] - p[..., 3]))
+
+    def shell_density(self, quadrant, row: int, s_um, a_um, h_um, bounds_rad, rho_um, pixel_um: float):
+        """GFP density of a row's cells seen through pixels at |d| = a whose column meets the row's
+        middle at height h (1D arrays of the pixels that show this row), stripes included.
+
+        Seen from below, the shell is foreshortened across the body: a distance c around it spans
+        c x h / rho in the image, so stripes of period p repeat every p x h / rho there (along
+        the body, every p / tan(STRIATION_OBLIQUE_DEG)); their contrast is what a pixel keeps."""
+        low_rad, high_rad = bounds_rad[:, row], bounds_rad[:, row + 1]
+        angle_rad = np.arctan2(h_um, a_um)
+        u = np.clip((angle_rad - low_rad) / (high_rad - low_rad), 0.0, 1.0)
+        density, period_um = self.density(quadrant, row, s_um, angle_rad, rho_um, u, rho_um * (high_rad - low_rad))
+        c_um = rho_um * angle_rad
+        phase = self.striation_phase(quadrant, s_um, c_um, period_um)
+        across = rho_um / np.maximum(h_um, 1e-3) / period_um
+        cycles_per_px = pixel_um * np.hypot(across, np.tan(np.radians(STRIATION_OBLIQUE_DEG)) / period_um)
+        contrast = self.striation_contrast(quadrant, s_um, c_um) * pixel_average(cycles_per_px)
+        return density * (1.0 + contrast * np.cos(phase))
 
     def centers(self) -> list[tuple[int, int, float]]:
         """(quadrant, row, s) of every cell's middle."""
@@ -235,31 +344,56 @@ class WormLayer:
 
     def columns(self, x_um: np.ndarray, y_um: np.ndarray) -> tuple[slice, slice, list]:
         rows, cols, index, d_um = self.body.coordinates(x_um - self.offset_um[0], y_um - self.offset_um[1])
-        intervals = _muscle_intervals if self.kind == "muscle" else _gut_intervals
-        return rows, cols, intervals(self, index, d_um)
+        if self.kind == "gut":
+            return rows, cols, _gut_intervals(self, index, d_um)
+        pixel_um = float(x_um[1] - x_um[0]) if len(x_um) > 1 else 1.0
+        return rows, cols, _muscle_intervals(self, index, d_um, pixel_um)
 
 
-def _muscle_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray) -> list:
+def _muscle_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray, pixel_um: float) -> list:
     """Four quadrants of the muscle shell [r - cuticle - thickness, r - cuticle], two cell rows
-    each, limited to angles MUSCLE_ANGLES_DEG from the dorsal/ventral midline: per pixel at
-    offset d, a shell of radius rho at angle a from the midline lies at |h| = sqrt(rho^2 - d^2),
-    with tan(a) = |h| / |d|, so each row is one Z interval above and one below the axis."""
-    body, inside = layer.body, index >= 0
-    i = np.where(inside, index, 0)
+    each, between the wavering angles MuscleCells.angle_bounds_rad from the dorsal/ventral
+    midline: per pixel at offset d, a shell of radius rho at angle a from the midline lies at
+    |h| = sqrt(rho^2 - d^2), with tan(a) = |h| / |d|, so each row is one Z interval above and
+    one below the axis. Computed only for pixels inside the body, its density
+    (MuscleCells.shell_density) only where the row shows."""
+    body, muscle = layer.body, layer.muscle
+    inside = np.flatnonzero(index.reshape(-1) >= 0)
+    i, d_um = index.reshape(-1)[inside], d_um.reshape(-1)[inside]
     r_um, a_um = body.radius_um[i], np.abs(d_um)
     outer_um = r_um - CUTICLE_UM
     shell_low_um = np.sqrt(np.clip((outer_um - MUSCLE_THICKNESS_UM) ** 2 - a_um**2, 0.0, None))
     shell_high_um = np.sqrt(np.clip(outer_um**2 - a_um**2, 0.0, None))
     intervals = []
-    for row, (low_deg, high_deg) in enumerate(zip(MUSCLE_ANGLES_DEG[:-1], MUSCLE_ANGLES_DEG[1:])):
-        low_um = np.maximum(shell_low_um, a_um * np.tan(np.radians(low_deg)))
-        high_um = np.where(inside, np.minimum(shell_high_um, a_um * np.tan(np.radians(high_deg))), 0.0)
-        for side in (1, -1):  # right (above the axis), left (below)
-            quadrant = np.where(d_um > 0, 0, 2) + (side < 0)
-            density = layer.muscle.density(quadrant, row, i * STEP_UM) * (high_um > low_um)
+    for side in (1, -1):  # right (above the axis), left (below)
+        quadrant = np.where(d_um > 0, 0, 2) + (side < 0)
+        bounds_rad = muscle.angle_bounds_rad[quadrant, i]
+        for row in (0, 1):
+            low_um = np.maximum(shell_low_um, a_um * np.tan(bounds_rad[:, row]))
+            high_um = np.minimum(shell_high_um, a_um * np.tan(bounds_rad[:, row + 1]))
+            shown = np.flatnonzero(high_um > low_um)
+            density = np.zeros(len(i))
+            density[shown] = muscle.shell_density(
+                quadrant[shown], row, i[shown] * STEP_UM, a_um[shown], (low_um[shown] + high_um[shown]) / 2,
+                bounds_rad[shown], outer_um[shown] - MUSCLE_THICKNESS_UM / 2, pixel_um)
             z_low_um, z_high_um = (r_um + low_um, r_um + high_um) if side > 0 else (r_um - high_um, r_um - low_um)
-            intervals.append((z_low_um, z_high_um, density))
+            intervals.append(tuple(_on_grid(v * (high_um > low_um), inside, index.shape)
+                                   for v in (z_low_um, z_high_um, density)))
     return intervals
+
+
+def _on_grid(values: np.ndarray, flat_index: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
+    """Values of some pixels (flat indices) on the full grid, 0 elsewhere."""
+    grid = np.zeros(shape)
+    grid.reshape(-1)[flat_index] = values
+    return grid
+
+
+def pixel_average(cycles_per_px: np.ndarray) -> np.ndarray:
+    """Contrast left of a stripe pattern of f cycles per pixel averaged over each pixel of the
+    grid: sinc(f) (a pixel-wide box average), faded out between f = 0.3 and 0.45: near f = 0.5,
+    the finest pattern the grid can hold, stripes would alias into moire."""
+    return np.sinc(cycles_per_px) * np.clip((0.45 - cycles_per_px) / 0.15, 0.0, 1.0)
 
 
 def _gut_intervals(layer: WormLayer, index: np.ndarray, d_um: np.ndarray) -> list:
@@ -316,19 +450,27 @@ def worm_body(rng: np.random.Generator) -> WormBody:
 
 
 def _muscle_cells(rng: np.random.Generator) -> MuscleCells:
-    """95 cells: per quadrant two rows, staggered by half a cell, edges jittered by 15 %."""
+    """95 cells: per quadrant two rows, staggered by half a cell, edges jittered by 15 %; each
+    cell's brightness and stripe period; quadrant edges wavering along the body."""
     start_um, stop_um = MUSCLE_RANGE_UM
-    edges, densities = [], []
+    edges, densities, periods = [], [], []
     for count in MUSCLE_CELLS_PER_QUADRANT:
-        rows_e, rows_d = [], []
+        rows_e, rows_d, rows_p = [], [], []
         for row, n in enumerate((count - count // 2, count // 2)):
             length_um = (stop_um - start_um) / (n + 0.5 * row)
             inner = start_um + length_um * (np.arange(1, n) + 0.5 * row + rng.uniform(-0.15, 0.15, n - 1))
             rows_e.append(np.concatenate(([start_um], inner, [stop_um])))
             rows_d.append(MUSCLE_GFP_PER_UM3 * rng.lognormal(0.0, MUSCLE_GFP_LOG_SIGMA, n))
+            rows_p.append(rng.uniform(*STRIATION_PERIOD_UM, n))
         edges.append(tuple(rows_e))
         densities.append(tuple(rows_d))
-    return MuscleCells(tuple(edges), tuple(densities))
+        periods.append(tuple(rows_p))
+    s_um = np.arange(0.0, LENGTH_UM + STEP_UM / 2, STEP_UM)
+    bounds = np.stack([np.stack([np.radians(base + wobble * _smooth_noise(rng, s_um, MUSCLE_EDGE_WAVELENGTHS_UM))
+                                 for base, wobble in zip(MUSCLE_ANGLES_DEG, MUSCLE_EDGE_WOBBLE_DEG)], axis=-1)
+                       for _ in MUSCLE_CELLS_PER_QUADRANT])
+    return MuscleCells(tuple(edges), tuple(densities), tuple(periods), bounds,
+                       rng.uniform(0.0, 2 * np.pi, (len(MUSCLE_CELLS_PER_QUADRANT), 4)))
 
 
 def _polar(rng, n, low, high):
@@ -382,7 +524,7 @@ def _gonad_region_nuclei(rng, body: WormBody, n: int) -> np.ndarray:
 def _muscle_and_gut_nuclei(rng, body: WormBody, muscle: MuscleCells) -> dict[str, np.ndarray]:
     """One nucleus in the middle of each muscle cell; intestinal nuclei in 9 rings (int1-int9)."""
     q, row, s = (np.array(v) for v in zip(*muscle.centers()))
-    angle = np.radians(np.where(row == 0, 25.5, 60.5))  # middle of the medial / lateral row
+    angle = np.radians(np.where(row == 0, *MUSCLE_NUCLEUS_ANGLES_DEG))  # middle of the medial / lateral row
     angle = np.where(q < 2, angle, np.pi - angle) * np.where(q % 2 == 0, 1.0, -1.0)  # ventral; left side
     rho = body.radius_um[body.index(s)] - CUTICLE_UM - MUSCLE_THICKNESS_UM / 2
     muscle_nuclei = np.column_stack((s, rho * np.cos(angle), rho * np.sin(angle)))
@@ -395,28 +537,110 @@ def _muscle_and_gut_nuclei(rng, body: WormBody, muscle: MuscleCells) -> dict[str
     return {"body-wall muscle": muscle_nuclei, "intestine": gut}
 
 
-def worm_nuclei(rng, body: WormBody, muscle: MuscleCells) -> tuple[SphereSet, np.ndarray]:
-    """All 959 somatic nuclei (histone-mCherry) and the intestinal nuclei's (center, radius) rows."""
+@dataclass(frozen=True)
+class Nuclei:
+    """All somatic nuclei as plain arrays: centers, semi-axes (along their own x, y, z), rotation
+    about Z, mean histone density, nucleolus size (x smallest semi-axis) and tissue index."""
+
+    centers_um: np.ndarray  # (n, 3)
+    axes_um: np.ndarray  # (n, 3)
+    angle_rad: np.ndarray  # (n,)
+    density_per_um3: np.ndarray  # (n,)
+    nucleolus_fraction: np.ndarray  # (n,)
+    intestinal: np.ndarray  # (n,) bool
+
+    @property
+    def volumes_um3(self) -> np.ndarray:
+        return 4.0 / 3.0 * np.pi * np.prod(self.axes_um, axis=1)
+
+
+def worm_nuclei(rng, body: WormBody, muscle: MuscleCells) -> Nuclei:
+    """All 959 somatic nuclei (histone-mCherry): spheres, except the elongated intestinal ones."""
     fixed = _muscle_and_gut_nuclei(rng, body, muscle)
-    centers, radii, densities = [], [], []
+    parts = []
     for tissue, count in NUCLEI_PER_TISSUE.items():
         sdh = fixed[tissue] if tissue in fixed else _tissue_nuclei(rng, body, tissue, count)
-        radii.append(NUCLEUS_RADIUS_UM[tissue] * rng.uniform(0.9, 1.1, count))
+        radius = NUCLEUS_RADIUS_UM[tissue] * rng.uniform(0.9, 1.1, count)
+        gut = tissue == "intestine"
+        axes = radius[:, None] * (INTESTINE_NUCLEUS_AXES if gut else (1.0, 1.0, 1.0))
         xyz = body.xyz(*sdh.T)
-        xyz[:, 2] = np.maximum(xyz[:, 2], radii[-1] + 0.2)  # no nucleus pokes through the cuticle into the glass
-        centers.append(xyz)
-        factor = INTESTINE_NUCLEUS_FACTOR if tissue == "intestine" else 1.0
-        densities.append(np.full(count, HISTONE_MCHERRY_PER_UM3 * factor))
-    gut = list(NUCLEI_PER_TISSUE).index("intestine")
-    nuclei = SphereSet(np.concatenate(centers), np.concatenate(radii), np.concatenate(densities), "mCherry")
-    return nuclei, np.column_stack((centers[gut], radii[gut]))
+        xyz[:, 2] = np.maximum(xyz[:, 2], axes[:, 2] + 0.2)  # no nucleus pokes through the cuticle into the glass
+        tangent = body.tangent[body.index(sdh[:, 0])]
+        parts.append((xyz, axes, np.arctan2(tangent[:, 1], tangent[:, 0]),
+                      np.full(count, HISTONE_MCHERRY_PER_UM3 * NUCLEUS_DENSITY_FACTOR.get(tissue, 1.0)),
+                      np.full(count, NUCLEOLUS_FRACTION.get(tissue, NUCLEOLUS_DEFAULT_FRACTION)), np.full(count, gut)))
+    return Nuclei(*(np.concatenate(column) for column in zip(*parts)))
+
+
+def _rotate_xy(offsets_um: np.ndarray, angle_rad: np.ndarray) -> np.ndarray:
+    """Offsets (n, 3) in an object's frame turned by angle_rad about Z into stage axes."""
+    cos_a, sin_a = np.cos(angle_rad), np.sin(angle_rad)
+    x_um, y_um = offsets_um[:, 0], offsets_um[:, 1]
+    return np.column_stack((cos_a * x_um - sin_a * y_um, sin_a * x_um + cos_a * y_um, offsets_um[:, 2]))
+
+
+def _unit_vectors(rng, n: int) -> np.ndarray:
+    v = rng.normal(size=(n, 3))
+    return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
+def _nucleoli(rng, nuclei: Nuclei) -> tuple[np.ndarray, np.ndarray]:
+    """One nucleolus per nucleus, slightly off center: its offset in the nucleus's frame and radius."""
+    radius_um = nuclei.nucleolus_fraction * nuclei.axes_um.min(axis=1)
+    offset_um = _unit_vectors(rng, len(radius_um)) * rng.uniform(0.0, 0.25, (len(radius_um), 1)) * nuclei.axes_um
+    return offset_um, radius_um
+
+
+def _clumps(rng, nuclei: Nuclei) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Chromatin clumps (owner nucleus, offset in its frame, radius): CLUMPS_PER_UM2 x r^2 per
+    nucleus, PERIPHERAL_CLUMP_FRACTION of them near the envelope, the rest inside."""
+    r_mean_um = np.cbrt(np.prod(nuclei.axes_um, axis=1))
+    counts = np.maximum(4, np.rint(CLUMPS_PER_UM2 * r_mean_um**2)).astype(np.intp)
+    owner = np.repeat(np.arange(len(counts)), counts)
+    radius_um = rng.uniform(*CLUMP_RADIUS_UM, owner.size) * r_mean_um[owner] ** 0.6
+    peripheral = rng.uniform(size=owner.size) < PERIPHERAL_CLUMP_FRACTION
+    reach = np.where(peripheral, rng.uniform(0.78, 0.92, owner.size), 0.65 * np.cbrt(rng.uniform(size=owner.size)))
+    reach = np.minimum(reach, 1.0 - radius_um / nuclei.axes_um[owner].min(axis=1))
+    return owner, _unit_vectors(rng, owner.size) * reach[:, None] * nuclei.axes_um[owner], radius_um
+
+
+def nuclear_chromatin(rng, nuclei: Nuclei) -> tuple[np.ndarray, SphereSet, SphereSet]:
+    """Each nucleus's texture, holding exactly its histone (density x volume): an even base
+    (CHROMATIN_BASE_FRACTION of the density, returned per nucleus), clumps outside the
+    nucleolus carrying the rest, and the nucleolus as a sphere of minus the base density."""
+    nucleolus_um, nucleolus_r_um = _nucleoli(rng, nuclei)
+    owner, offset_um, radius_um = _clumps(rng, nuclei)
+    clear = np.linalg.norm(offset_um - nucleolus_um[owner], axis=1) > radius_um + nucleolus_r_um[owner]
+    owner, offset_um, radius_um = owner[clear], offset_um[clear], radius_um[clear]
+    n = len(nuclei.density_per_um3)
+    clump_um3 = np.bincount(owner, 4.0 / 3.0 * np.pi * radius_um**3, minlength=n)
+    nucleolus_um3 = 4.0 / 3.0 * np.pi * nucleolus_r_um**3
+    base = np.where(clump_um3 > 0, CHROMATIN_BASE_FRACTION, 1.0) * nuclei.density_per_um3
+    base *= np.where(clump_um3 > 0, 1.0, nuclei.volumes_um3 / (nuclei.volumes_um3 - nucleolus_um3))
+    rest = nuclei.density_per_um3 * nuclei.volumes_um3 - base * (nuclei.volumes_um3 - nucleolus_um3)
+    clump_density = rest / np.where(clump_um3 > 0, clump_um3, 1.0)
+    clumps = SphereSet(nuclei.centers_um[owner] + _rotate_xy(offset_um, nuclei.angle_rad[owner]), radius_um,
+                       clump_density[owner], "mCherry")
+    nucleoli = SphereSet(nuclei.centers_um + _rotate_xy(nucleolus_um, nuclei.angle_rad), nucleolus_r_um, -base,
+                         "mCherry")
+    return base, clumps, nucleoli
+
+
+def _outside_nuclei(xyz_um: np.ndarray, radius_um: np.ndarray, gut_nuclei: np.ndarray) -> np.ndarray:
+    """Spheres clear of every intestinal nucleus (rows: center, largest semi-axis), one nucleus
+    at a time (no n x 34 x 3 temporary)."""
+    clear = np.ones(len(radius_um), dtype=bool)
+    for x_um, y_um, z_um, reach_um in gut_nuclei:
+        clear &= np.linalg.norm(xyz_um - (x_um, y_um, z_um), axis=1) > reach_um + radius_um
+    return clear
 
 
 def gut_granules(rng, body: WormBody, gut_nuclei: np.ndarray, count: int = GRANULE_COUNT) -> SphereSet:
-    """Autofluorescent granules filling the intestinal cells: spread by volume, outside the lumen
-    and the intestinal nuclei; radii log-uniform in GRANULE_RADIUS_UM."""
+    """Autofluorescent granules filling the intestinal cells: spread by volume, outside the lumen's
+    granule-free zone and the intestinal nuclei; radii log-uniform in GRANULE_RADIUS_UM, brightness
+    log-normal; GRANULE_CORE_SHARE of the larger ones with a brighter core (extra spheres at the end)."""
     weights = body.intestine_radius_um**2
-    n = 3 * count
+    n = 2 * count
     s = rng.choice(len(weights), n, p=weights / weights.sum()) * STEP_UM + rng.uniform(-0.25, 0.25, n)
     i = body.index(s)
     radius = np.exp(rng.uniform(*np.log(GRANULE_RADIUS_UM), n))
@@ -424,10 +648,27 @@ def gut_granules(rng, body: WormBody, gut_nuclei: np.ndarray, count: int = GRANU
     high_um = body.intestine_radius_um[i] - radius
     rho, psi = _polar(rng, n, low_um, np.maximum(high_um, low_um))
     xyz = body.xyz(s, rho * np.cos(psi) - body.intestine_shift_um[i], rho * np.sin(psi))
-    gap_um = np.linalg.norm(xyz[:, None, :] - gut_nuclei[None, :, :3], axis=2) - gut_nuclei[None, :, 3]
-    keep = np.flatnonzero((high_um > low_um) & np.all(gap_um > radius[:, None], axis=1))[:count]
-    densities = GRANULE_PER_UM3 * rng.lognormal(0.0, GRANULE_LOG_SIGMA, len(keep))
-    return SphereSet(xyz[keep], radius[keep], densities, AUTOFLUORESCENCE)
+    keep = np.flatnonzero((high_um > low_um) & _outside_nuclei(xyz, radius, gut_nuclei))[:count]
+    xyz, radius = xyz[keep], radius[keep]
+    density = GRANULE_PER_UM3 * rng.lognormal(0.0, GRANULE_LOG_SIGMA, len(keep))
+    cored = np.flatnonzero((radius > GRANULE_CORE_MIN_UM) & (rng.uniform(size=len(keep)) < GRANULE_CORE_SHARE))
+    core_xyz = xyz[cored] + _unit_vectors(rng, len(cored)) * rng.uniform(0.0, 0.25, (len(cored), 1)) * radius[cored, None]
+    return SphereSet(np.concatenate((xyz, core_xyz)), np.concatenate((radius, GRANULE_CORE_RADIUS * radius[cored])),
+                     np.concatenate((density, GRANULE_CORE_BOOST * density[cored])), AUTOFLUORESCENCE)
+
+
+def _nuclear_objects(rng, nuclei: Nuclei) -> tuple[tuple[SphereSet, ...], tuple[Ellipsoid, ...]]:
+    """Nuclear bases (round ones as one SphereSet, intestinal ones as Ellipsoids), chromatin clumps
+    and nucleoli."""
+    base, clumps, nucleoli = nuclear_chromatin(rng, nuclei)
+    round_ = ~nuclei.intestinal
+    spheres = SphereSet(nuclei.centers_um[round_], nuclei.axes_um[round_, 0], base[round_], "mCherry")
+    ellipsoids = tuple(
+        Ellipsoid(tuple(map(float, c)), tuple(map(float, a)), float(rho), float(np.degrees(angle)), label="mCherry")
+        for c, a, rho, angle in zip(nuclei.centers_um[~round_], nuclei.axes_um[~round_], base[~round_],
+                                    nuclei.angle_rad[~round_])
+    )
+    return (spheres, clumps, nucleoli), ellipsoids
 
 
 def c_elegans(seed: int = 1) -> Specimen:
@@ -435,7 +676,11 @@ def c_elegans(seed: int = 1) -> Specimen:
     rng = np.random.default_rng(seed)
     body = worm_body(rng)
     muscle = _muscle_cells(rng)
-    nuclei, gut_nuclei = worm_nuclei(rng, body, muscle)
+    nuclei = worm_nuclei(rng, body, muscle)
+    nuclear_spheres, nuclear_ellipsoids = _nuclear_objects(rng, nuclei)
+    gut = nuclei.intestinal
+    gut_nuclei = np.column_stack((nuclei.centers_um[gut], nuclei.axes_um[gut].max(axis=1)))
     layers = (WormLayer(body, "muscle", "EGFP", MUSCLE_GFP_PER_UM3, muscle),
               WormLayer(body, "gut", AUTOFLUORESCENCE, GUT_DIFFUSE_PER_UM3))
-    return Specimen(NAME, spheres=(nuclei, gut_granules(rng, body, gut_nuclei)), layers=layers, medium=WATER)
+    return Specimen(NAME, ellipsoids=nuclear_ellipsoids, spheres=(*nuclear_spheres, gut_granules(rng, body, gut_nuclei)),
+                    layers=layers, medium=WATER)

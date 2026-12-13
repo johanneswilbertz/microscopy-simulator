@@ -12,8 +12,9 @@ from microscope_sim.presets import QUAD_CUBE_NAME
 from microscope_sim.slab_imaging import SlabImager
 from microscope_sim.specimens import Specimen, rasterize
 from microscope_sim.worm import (
-    AUTOFLUORESCENCE, CUTICLE_UM, GRANULE_COUNT, GRANULE_FREE_APICAL_UM, MUSCLE_ANGLES_DEG, MUSCLE_THICKNESS_UM,
-    NUCLEI_PER_TISSUE, STEP_UM, c_elegans,
+    AUTOFLUORESCENCE, CUTICLE_UM, GRANULE_COUNT, GRANULE_FREE_APICAL_UM, MUSCLE_ANGLES_DEG, MUSCLE_EDGE_WOBBLE_DEG,
+    MUSCLE_NUCLEUS_ANGLES_DEG, MUSCLE_THICKNESS_UM, NUCLEI_PER_TISSUE, STEP_UM, STRIATION_DEPTH, STRIATION_PERIOD_UM,
+    _muscle_cells, c_elegans, pixel_average, worm_body, worm_nuclei,
 )
 
 CUBES = {"DAPI": ("DAPI (405 / 450-50)", (405.0,)), "GFP": ("GFP (488 / 525-50)", (488.0,)),
@@ -38,10 +39,14 @@ def test_same_seed_same_worm_and_counts(worm):
     for a, b in zip(worm.spheres, again.spheres):
         assert np.array_equal(a.centers_um, b.centers_um) and np.array_equal(a.fluorophores_per_um3, b.fluorophores_per_um3)
     assert not np.array_equal(worm.spheres[0].centers_um, other.spheres[0].centers_um)
-    nuclei, granules = worm.spheres
-    assert sum(NUCLEI_PER_TISSUE.values()) == 959 == len(nuclei.radii_um)
-    assert nuclei.label == "mCherry" and np.all((nuclei.radii_um >= 0.9) & (nuclei.radii_um <= 3.7))
-    assert granules.label == AUTOFLUORESCENCE and len(granules.radii_um) == GRANULE_COUNT
+    nuclei, clumps, nucleoli, granules = worm.spheres
+    gut_nuclei = worm.ellipsoids
+    assert sum(NUCLEI_PER_TISSUE.values()) == 959 == len(nuclei.radii_um) + len(gut_nuclei) == len(nucleoli.radii_um)
+    assert len(gut_nuclei) == NUCLEI_PER_TISSUE["intestine"]
+    assert nuclei.label == clumps.label == nucleoli.label == "mCherry" and all(e.label == "mCherry" for e in gut_nuclei)
+    assert np.all((nuclei.radii_um >= 0.9) & (nuclei.radii_um <= 1.9))
+    assert len(clumps.radii_um) > 10 * 959  # chromatin texture in every nucleus
+    assert granules.label == AUTOFLUORESCENCE and GRANULE_COUNT < len(granules.radii_um) < 1.5 * GRANULE_COUNT
     assert worm.labels == ("EGFP", "Gut autofluorescence", "mCherry")
 
 
@@ -57,14 +62,53 @@ def test_worm_lies_on_the_glass_within_reach_of_the_stage(worm):
 
 def test_nuclei_lie_inside_the_cuticle(worm):
     nuclei = worm.spheres[0]
-    i, d_um, h_um = _body_coordinates(worm, nuclei.centers_um)
+    centers = np.concatenate((nuclei.centers_um, [e.center_um for e in worm.ellipsoids]))
+    reach = np.concatenate((nuclei.radii_um, [max(e.semi_axes_um) for e in worm.ellipsoids]))
+    i, d_um, h_um = _body_coordinates(worm, centers)
     radius_um = worm.layers[0].body.radius_um[i]
-    assert np.all(np.hypot(d_um, h_um) + nuclei.radii_um <= radius_um + 0.5)
-    assert np.all(nuclei.centers_um[:, 2] - nuclei.radii_um >= 0.0)
+    assert np.all(np.hypot(d_um, h_um) + reach <= radius_um + 0.5)
+    assert np.all(centers[:, 2] - np.concatenate((nuclei.radii_um, [e.semi_axes_um[2] for e in worm.ellipsoids])) >= 0.0)
+
+
+def _nuclei(seed=1):
+    rng = np.random.default_rng(seed)
+    body = worm_body(rng)
+    return body, worm_nuclei(rng, body, _muscle_cells(rng))
+
+
+def test_each_nucleus_holds_exactly_its_histone(worm):
+    """Base + chromatin clumps + nucleolus (negative: it cancels the base) = density x volume."""
+    _, nuclei = _nuclei()
+    expected = float(np.sum(nuclei.density_per_um3 * nuclei.volumes_um3))
+    drawn = sum(s.total_fluorophores for s in worm.spheres[:3]) + sum(e.total_fluorophores for e in worm.ellipsoids)
+    assert drawn == pytest.approx(expected, rel=1e-9)
+    nucleoli = worm.spheres[2]
+    assert np.all(nucleoli.fluorophores_per_um3 < 0)  # a dark nucleolus in every nucleus
+
+
+def test_chromatin_clumps_and_nucleoli_stay_inside_their_nucleus(worm):
+    _, nuclei = _nuclei()
+    clumps, nucleoli = worm.spheres[1], worm.spheres[2]
+    for spheres in (clumps, nucleoli):
+        gap = np.linalg.norm(spheres.centers_um[:, None, :] - nuclei.centers_um[None, ::7, :], axis=2)
+        owner = np.argmin(gap, axis=1)  # nearest of every 7th nucleus: check those spheres only
+        mine = gap[np.arange(len(owner)), owner] < 0.5 * nuclei.axes_um[::7].min(axis=1)[owner]
+        reach = nuclei.axes_um[::7].max(axis=1)[owner[mine]]
+        assert np.all(gap[np.arange(len(owner)), owner][mine] + spheres.radii_um[mine] <= reach + 1e-6)
+
+
+def test_intestinal_nuclei_are_large_and_elongated_along_the_body(worm):
+    body = worm.layers[0].body
+    for nucleus in worm.ellipsoids:
+        a, b, c = nucleus.semi_axes_um
+        assert a > 1.4 * b and b == c and a > 3.5  # long axis ~8 um, vs ~2-3 um for other nuclei
+        _, k = body._tree.query(nucleus.center_um[:2])
+        heading_deg = np.degrees(np.arctan2(body.tangent[k, 1], body.tangent[k, 0]))
+        assert abs((nucleus.angle_deg - heading_deg + 90.0) % 180.0 - 90.0) < 5.0
 
 
 def test_granules_fill_the_gut_but_leave_the_lumen_free(worm):
-    granules, body = worm.spheres[1], worm.layers[0].body
+    granules, body = worm.spheres[3], worm.layers[0].body
     i, d_um, h_um = _body_coordinates(worm, granules.centers_um)
     rho_um = np.hypot(d_um + body.intestine_shift_um[i], h_um)  # from the intestine's center
     assert np.all(rho_um + granules.radii_um <= body.intestine_radius_um[i] + 0.3)
@@ -100,7 +144,8 @@ def test_muscle_stays_in_four_quadrants_under_the_cuticle(worm):
     outer_um = body.radius_um[i] - CUTICLE_UM
     assert np.all((rho_um > outer_um - MUSCLE_THICKNESS_UM - 0.6) & (rho_um < outer_um + 0.6))
     angle_deg = np.degrees(np.arctan2(np.abs(h_um), np.abs(d_um)))  # from the dorsal/ventral midline
-    assert np.all((angle_deg > MUSCLE_ANGLES_DEG[0] - 3.0) & (angle_deg < MUSCLE_ANGLES_DEG[-1] + 3.0))
+    wobble_deg = max(MUSCLE_EDGE_WOBBLE_DEG)
+    assert np.all((angle_deg > MUSCLE_ANGLES_DEG[0] - wobble_deg - 3.0) & (angle_deg < MUSCLE_ANGLES_DEG[-1] + wobble_deg + 3.0))
     for low, high in ((0, 60), (-60, 0)):  # all four quadrants are stained
         for sign in (1, -1):
             assert np.any((d_um * sign > 0) & (h_um > low) & (h_um < high))
@@ -203,3 +248,67 @@ def test_body_map_prepass_is_exact(worm, monkeypatch):
     assert fast[:2] == full[:2] and np.array_equal(fast[2], full[2])
     inside = full[2] >= 0
     assert inside.mean() > 0.05 and np.array_equal(fast[3][inside], full[3][inside])
+
+
+def _face_on(worm, s_um, row=1, quadrant=1, n=4000, pixel_um=0.01):
+    """Muscle GFP density along a line around the body (rho x angle), at s, in one row: the shell
+    seen face-on (h = rho), drawn with tiny pixels."""
+    muscle, body = worm.layers[0].muscle, worm.layers[0].body
+    k = body.index(s_um)
+    bounds = muscle.angle_bounds_rad[quadrant, k]
+    rho_um = body.radius_um[k] - CUTICLE_UM - MUSCLE_THICKNESS_UM / 2
+    angle = np.linspace(bounds[row] + 0.02, bounds[row + 1] - 0.02, n)
+    q, s = np.full(n, quadrant), np.full(n, float(s_um))
+    density = muscle.shell_density(q, row, s, rho_um * np.cos(angle), rho_um * np.sin(angle), np.tile(bounds, (n, 1)),
+                                   np.full(n, rho_um), pixel_um)
+    return rho_um * angle, density
+
+
+def test_muscle_shows_striations_with_the_sarcomere_spacing(worm):
+    """Around the body (face-on, fine pixels) the GFP is striped every 1.2-1.5 um, +/- ~STRIATION_DEPTH."""
+    c_um, density = _face_on(worm, 400.0)
+    detrended = density / np.convolve(density, np.ones(301) / 301, mode="same")
+    middle = slice(400, -400)
+    spectrum = np.abs(np.fft.rfft(detrended[middle] - detrended[middle].mean()))
+    freq = np.fft.rfftfreq(len(detrended[middle]), c_um[1] - c_um[0])
+    period_um = 1.0 / freq[np.argmax(spectrum[1:]) + 1]
+    assert STRIATION_PERIOD_UM[0] * 0.9 < period_um < STRIATION_PERIOD_UM[1] * 1.1
+    swing = (np.percentile(detrended[middle], 95) - np.percentile(detrended[middle], 5)) / 2
+    assert 0.5 * STRIATION_DEPTH < swing < 1.5 * STRIATION_DEPTH
+
+
+def test_stripes_finer_than_the_grid_are_averaged_away():
+    """No moire: the stripe contrast a pixel keeps is sinc(f) for coarse stripes and 0 near the grid limit."""
+    assert pixel_average(np.array([0.0]))[0] == pytest.approx(1.0)
+    assert pixel_average(np.array([0.2]))[0] == pytest.approx(np.sinc(0.2))
+    assert np.all(pixel_average(np.array([0.45, 0.5, 2.0])) == 0.0)
+
+
+def test_muscle_dims_at_cell_junctions_and_nuclei(worm):
+    """A muscle nucleus excludes the cytosolic GFP; a cell's end is a dim line."""
+    muscle, body = worm.layers[0].muscle, worm.layers[0].body
+    q, row, s_um = next((q, r, s) for q, r, s in muscle.centers() if 380.0 < s < 620.0 and r == 0)
+    k = body.index(s_um)
+    bounds = muscle.angle_bounds_rad[q, k]
+    rho_um = body.radius_um[k] - CUTICLE_UM - MUSCLE_THICKNESS_UM / 2
+    width_um = rho_um * (bounds[row + 1] - bounds[row])
+
+    def gfp(s, angle):
+        u = np.clip((angle - bounds[row]) / (bounds[row + 1] - bounds[row]), 0, 1)
+        return muscle.density(np.array([q]), row, np.array([s]), np.array([angle]), rho_um, np.array([u]), width_um)[0][0]
+
+    nucleus = np.radians(MUSCLE_NUCLEUS_ANGLES_DEG[row])
+    assert gfp(s_um, nucleus) < 0.3 * gfp(s_um + 6.0, nucleus)
+    middle = (bounds[row] + bounds[row + 1]) / 2
+    edges = muscle.edges_um[q][row]
+    end_um = edges[np.argmin(np.abs(edges - s_um)) + 1]  # the next cell end at the row's middle
+    assert gfp(end_um, middle) < 0.6 * gfp(end_um - 5.0, middle)
+
+
+def test_granules_have_cores_inside_them(worm):
+    """Granules beyond GRANULE_COUNT are brighter cores, each inside its granule."""
+    granules = worm.spheres[3]
+    shells, cores = slice(0, GRANULE_COUNT), slice(GRANULE_COUNT, None)
+    gap = np.linalg.norm(granules.centers_um[cores, None, :] - granules.centers_um[None, shells, :], axis=2)
+    host = np.argmin(gap - granules.radii_um[None, shells], axis=1)
+    assert np.all(gap[np.arange(len(host)), host] + granules.radii_um[cores] <= granules.radii_um[shells][host] + 1e-6)
