@@ -418,6 +418,16 @@ HELP: dict[str, HelpEntry] = {
         image="Results never changes when you change the microscope: recorded data stay as recorded.",
         trade_offs="Only the 5 most recent stacks are kept, and all are lost when the page reloads.",
     ),
+    "zstack_download": HelpEntry(
+        label="Download Z-stack (PNG + raw TIFF stacks + settings)",
+        physics=("Saves the chosen stack as one ZIP: the picture shown here (with scale bar), one multi-page 16-bit "
+                 "TIFF per channel with every plane in raw camera values (ADU), calibrated for Fiji in X, Y and Z, "
+                 "and metadata.json with settings, Z range, step, duration and dose."),
+        image="Nothing changes on screen. Fiji opens each TIFF as a Z-stack (Image > Stacks > Z Project redoes the MIP).",
+        trade_offs=("The Z spacing is the focus-drive step. If the immersion and the sample's refractive index differ, "
+                    "the focal plane moves more or less than that in the sample (see z_step_in_sample_um), so Fiji's "
+                    "Z distances are off by that factor. Large stacks take seconds to pack."),
+    ),
     "results_stack": HelpEntry(
         label="Z-stack",
         physics="Chooses which recorded stack is shown. Each name lists specimen, objective, channels "
