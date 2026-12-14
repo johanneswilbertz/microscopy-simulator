@@ -97,8 +97,6 @@ On both, every commit, push, PR and merge still needs the user's approval. After
    tests they were waiting for now exist).
 5. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
    responsiveness, U13 pinned image on small screens, cleanup P5, P7-P9 (all in AUDIT).
-6. **Small fix:** `scripts/build_web.py` line 5 gives a `SyntaxWarning` (`\S` in the docstring;
-   make it a raw string or use forward slashes).
 
 The AUDIT's "Roadmap features, next in line" section still lists Z-stacks and the browser tests as
 upcoming; both are done. Update it with the next AUDIT change.
