@@ -32,10 +32,21 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE_DIR = ROOT / "site"
 
 
+def startup_tips_json() -> str:
+    """didactic_help.STARTUP_TIPS as a JavaScript array literal (help text stays in one place)."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from microscope_sim.didactic_help import STARTUP_TIPS
+
+    return json.dumps([list(tip) for tip in STARTUP_TIPS], ensure_ascii=False).replace("</", "<\\/")
+
+
 def add_boot_screen(index_html: Path) -> None:
-    """Insert the 'Microscope starting up' screen (boot_screen.html) into the page."""
+    """Insert the 'Microscope starting up' screen (boot_screen.html), with the tips, into the page."""
     page = index_html.read_text(encoding="utf-8")
     boot = (Path(__file__).parent / "boot_screen.html").read_text(encoding="utf-8")
+    if "/*STARTUP_TIPS*/[]" not in boot:
+        sys.exit("boot_screen.html has no /*STARTUP_TIPS*/[] placeholder")
+    boot = boot.replace("/*STARTUP_TIPS*/[]", startup_tips_json(), 1)
     if "</body>" not in page:
         sys.exit("Unexpected export: index.html has no </body>")
     index_html.write_text(page.replace("</body>", boot + "</body>", 1), encoding="utf-8")

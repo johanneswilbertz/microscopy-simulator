@@ -2,7 +2,7 @@
 
 A virtual widefield microscope (fluorescence and transmitted light) that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, switch between brightfield, phase contrast and DIC, and see exactly what a real camera would record, including the blur, the noise and the mistakes.
 
-**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads).
+**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads, with short microscopy tips meanwhile).
 
 > **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, photobleaching and phototoxicity, $Z$-stacks, transmitted light (brightfield, phase contrast, DIC), the camera and stage navigation work today; more specimens are next. See the [Roadmap](#project-roadmap).
 

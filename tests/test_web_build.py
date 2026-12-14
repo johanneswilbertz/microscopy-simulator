@@ -47,3 +47,29 @@ def test_lock_file_pins_every_runtime_package():
     runtime = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
     for name in runtime:
         assert re.match(r"[A-Za-z0-9_-]+", name).group(0).lower() in locked
+
+
+def test_startup_tips_are_short_single_sentences_with_a_picture():
+    """B3: ~10-12 tips, one sentence under 120 characters, each with an icon of the boot screen,
+    and none containing the text that tells the boot screen the app is ready."""
+    from microscope_sim.didactic_help import STARTUP_TIPS
+
+    boot = (ROOT / "scripts" / "boot_screen.html").read_text(encoding="utf-8")
+    ready_text = re.search(r'READY_TEXT = "([^"]+)"', boot).group(1)
+    icons = set(re.findall(r"^\s+(\w+): S \+", boot, flags=re.MULTILINE))
+    assert 10 <= len(STARTUP_TIPS) <= 12
+    for icon, text in STARTUP_TIPS:
+        assert icon in icons, icon
+        assert len(text) < 120 and text.endswith(".") and ". " not in text, text
+        assert ready_text not in text
+
+
+def test_build_writes_the_tips_into_the_boot_screen(tmp_path):
+    from microscope_sim.didactic_help import STARTUP_TIPS
+
+    page = tmp_path / "index.html"
+    page.write_text("<html><body><p>app</p></body></html>", encoding="utf-8")
+    _build_web().add_boot_screen(page)
+    html = page.read_text(encoding="utf-8")
+    assert "/*STARTUP_TIPS*/" not in html and STARTUP_TIPS[0][1] in html
+    assert html.index('id="ms-boot"') < html.index("</body>")

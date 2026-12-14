@@ -91,7 +91,8 @@ clears the drop). B9 is fixed (2026-12-14, `fix/b9-microscope-reset`: a microsco
 the imaging settings, keeps specimen, stage and focus). B14 is fixed (2026-12-14,
 `fix/b14-transmitted-saturation`: each microscope's own default lamp setting). B2 is done
 (2026-12-14, `feat/b2-metadata-csv`: `metadata.csv` next to the JSON; still to open once in the
-lab's French Excel). Next B3.
+lab's French Excel). B3 is done (2026-12-14, `feat/b3-startup-tips`: tips on the start-up screen).
+Next the small items B15-B18, then the layout group B1/B4/B5/B6.
 All questions are decided (marked *Decided* there): B7 grey out transmitted light for specimens
 without its model; B9 keep specimen, stage and focus; B2 CSV next to JSON; B10 a closed shutter
 records dark frames; B13 a specimen change clears the immersion drop (an objective change keeps it).
