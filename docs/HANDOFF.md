@@ -6,7 +6,7 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-12 (computer B: P3 merged, M1 OTF mirror symmetry).*
+*Last updated: 2026-12-14 (computer A: caught up with PRs #56-#78).*
 
 ---
 
@@ -14,11 +14,13 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 
 | Branch | State |
 |---|---|
-| `main` (a977b67) | Everything up to PR #54 merged, plus the corrected copyright name in LICENSE files. Tests: **549 passed, 4 skipped**. |
-| `fix/bleed-through-wavelength` | **P3**, merged (PR #56). |
+| `main` (7668b71) | Everything up to PR #78 merged. Tests on computer A: **688 passed, 27 skipped** (the 27 include the browser tests, which plain `pytest` skips); one timing test can fail under load (see §3). |
 | `docs/handoff` | This file. Merge it so `main` carries the notes. |
-| `docs/audit-backlog` (local only, computer A) and `origin/docs/audit-zstack-done` | Old versions of the audit list, superseded by `docs/AUDIT_2026-12.md` on main. Do not merge; can be deleted. |
-| Other remote branches (`feat/...`, `fix/...`) | Already merged; can be deleted on GitHub. |
+| `docs/audit-backlog` (local only, computer A) | Old version of the audit list, superseded by `docs/AUDIT_2026-12.md`. Do not merge; can be deleted once the user agrees. |
+| Remote branches | Only `main`: merged branches are deleted on GitHub. Computer A's merged local branches were deleted 2026-12-14. |
+
+Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
+and is slower.
 
 Pull requests depend on the computer. **Computer B** has the `gh` CLI, logged in: once the user
 approves, Claude opens the PR itself (`gh pr create --body-file ...`) and merges it only when the user
@@ -30,6 +32,36 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **End-to-end browser tests** (PR #78): `tests/browser/` opens the built site in headless Edge or
+  Chrome over the DevTools protocol (`websockets`, comes with marimo; no new package) and uses it
+  like a student: start-up, all 10 specimens, every objective, cube and condenser position,
+  multi-channel, arrow-key focus, a Z-stack with MIP/XZ, the snapshot download. Every test fails on
+  any Python error in the browser. Skipped unless `pytest tests\browser --browser [--site site]`.
+  CI runs them on every PR after the build; deploy waits for them.
+- **Specimen realism** (PRs #74-#77): worm (striated diamond muscle cells, textured nuclei, varied
+  gut granules; flattened under the coverslip, oval cross-section 0.7, same area), zebrafish
+  (fast-muscle fibres with nuclei, hollow vessels with endothelial cells), Arabidopsis
+  (kidney-shaped guard-cell pairs, uneven jigsaw lobes, textured nuclei). Patterns conserve dye
+  totals exactly and fade below the drawing grid (no moiré).
+- **Z-stack export** (PR #73) and **snapshot export** (PR #71): `snapshot.py`; ZIP with PNG as
+  shown, raw 16-bit TIFF per channel (ImageJ-calibrated; stacks calibrated in X, Y, Z) and
+  `metadata.json`. Built only on click; browser downloads via a `blob:` link (128 MB stack 45 s -> 2 s).
+- **R4 lock file** (PR #72): `uv.lock` (61 packages), CI installs with `uv sync --locked`; each web
+  build writes `site/build-info.json`. The browser runs Pyodide's own numpy/scipy/pillow
+  (2.4.3 / 1.17.1 / 12.2.0), older than the tested versions; the browser tests cover this.
+- **Code review batches 1-3** (PRs #68-#70): cached per-frame dye bookkeeping (28 -> 3.4 ms),
+  bounded browser memory for previews (100 MB) and recorded Z-stacks (300 MB, newest kept),
+  README hardware section, shutter help note, pixel-size guard test.
+- **R2 CITATION.cff** (PR #67): version 0.1.0 until R3, no ORCID or DOI; README "How to Cite".
+- **H1-H3 and H4 started** (PRs #63-#66): "Microscope" choice (teaching set or Zeiss AxioObserver
+  Z1, starting at 10x/0.45); Colibri 7 LEDs through set 90 HE, sequential LED switching only;
+  ORCA-Flash4.0 LT camera (datasheet plus assumed gain/offset/QE curve) and
+  `scripts/photon_transfer.py`.
+- **P3, M1, P4, U3 and follow-ups** (PRs #56-#62), details in AUDIT: each dye imaged at its
+  detected wavelength (faint bleed-through borrows its best cube's optics); widefield OTFs stored
+  once per |dz| (63x three colors 562 -> 413 MB); a dye is shown when its peak signal reaches the
+  read noise; a note when no excitation light reaches the sample; faint off-screen bleed-through
+  uses the light preview engine; quick preview without dotted crosses or dark pixels.
 - **R1 licence** (PR #54): BSD-3-Clause for code (`LICENSE`), CC BY 4.0 for help texts, docs and
   figures (`LICENSE-docs.md`). Copyright line chosen by the user:
   "Copyright (c) 2026 Johannes Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)"
@@ -48,71 +80,50 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-1. **P3 (`fix/bleed-through-wavelength`): fixed on computer B (2026-12-12), PR to merge.** Findings:
-   the endless preparation was an older bug, not P3's: it also happened before P3 whenever several
-   frames were prepared without `set_view` (`build_optics` evicted one frame's imager to make room
-   for the next and rebuilt it forever); `build_optics` now keeps every imager of the frames it
-   prepares. Sharing the diffraction integral saves time, not memory (OTFs are per wavelength).
-   Fix chosen by the user: a dye is imaged at its detected wavelength in its own channels (the cube
-   passes >= half of what its best single-band cube passes); faint bleed-through borrows that best
-   cube's wavelength and optics (`spectra.imaging_wavelength_nm`). Fixed cells, DAPI/GFP/mCherry
-   channels at 63x: 3 optics sets, 562 MB (P3 before the fix: 4 sets, 771 MB; before P3: 565 MB).
-2. **M1 memory reduction (`feat/otf-mirror-symmetry`, 2026-12-12).** Done: with the right
-   immersion the PSF at -dz equals the one at +dz, so widefield OTFs are stored once per |dz|
-   (`imaging.psf_mirror_symmetric`, `otf_table_defocus_um`); with a mismatch every signed defocus is
-   kept. Exact (no approximation); image time unchanged, OTFs ~25 % faster to compute. Fixed cells,
-   three channels: 63x 562 -> 413 MB, 10x 256 -> 201 MB. 63x is still just above the 400 MB budget
-   ("Large setup" shows): the rest is the specimen spectra (~75 MB per dye). Rejected, measured:
-   float16 OTFs (each image 2x slower), cropping OTFs to the optical band (at 63x the band fills
-   the grid; even 8 um out of focus no plane is negligible). Open: the user decides whether ~413 MB
-   is acceptable or the warning threshold should change.
-   Measurement: build `frames` for the DAPI, GFP and mCherry cubes, `set_view(frames)`, loop
-   `build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`.
-3. **P4 `fix/visible-dyes-threshold` (2026-12-12).** Done: a dye is imaged when its expected peak
-   signal per pixel reaches 1x the read noise (`VISIBLE_MULTIPLE_OF_READ_NOISE`; peak dye amount per
-   um^2 from `specimens.peak_column_density_per_um2`, cached per specimen and dye). Chosen by the
-   user over 0.1x, which imaged dyes too faint to see at ~2x memory and focus time in thick
-   specimens. Own-channel test uses excitation x emission (`spectra.channel_brightness`), so
-   bleed-through reuses the dye's own optics. Arabidopsis 63x GFP channel: 4 dyes, ~447 MB.
-   Browser cost: the estimate scans the whole stage travel once per specimen and dye, so the first
-   image of a newly chosen specimen comes ~1.1-1.4 s later for live cells (0.9 -> 2.0 s) and the
-   cytoskeleton (1.6 -> 3.0 s); other specimens unchanged. *Possible follow-up* (if the user finds
-   the delay annoying): scan only +/- 400 um for the statistically uniform slides (cell cultures,
-   beads: same result, ~3x faster); keep the full scan for structured specimens (zebrafish yolk
-   would be 0.35x too low in +/- 400 um).
-   *Fixed after merge (`fix/bleed-through-light-imager`):* P4 made a single GFP channel at 63x/100x
-   image DAPI and mCherry bleed-through with full engines (413/467 MB, "Large setup"). Faint
-   bleed-through (<= 2 % of the frame's brightest own-channel dye) whose own channel is not on
-   screen now uses the light preview engine (`VirtualMicroscope.light_dyes`): 178/200 MB, image
-   differs < 0.1 % of the peak. In multi-channel views it still shares the full engines.
-4. **U3 `fix/no-light-warning` (2026-12-12).** Done: when no laser line is on, or none that is on
-   passes the cube's excitation filter (single-channel mode only; channel presets always match),
-   a note under the image (always shown, chosen by the user) names the blocked lines, the cube's
-   band and the line to switch on (`VirtualMicroscope.excitation_reaches_sample`,
-   `didactic_help.NO_EXCITATION_NOTES`). The image stays physical (read noise). No note when the
-   light passes but excites no dye (e.g. Cy5 cube on fixed cells): a real result to learn to read.
-5. **Paper readiness** (no deadline; options already chosen, see AUDIT §Paper readiness):
-   H1 done (2026-12-12, "Microscope" choice, AxioObserver starts at 10x/0.45 (user); its 20x/0.8
-   needs ~285 MB per color, three colors ~800 MB, accepted with "Large setup"; `presets.MicroscopeModel` gets the light source, cubes
-   and camera in H2-H4; light maps and the dye-density scan now cover the 5x field). H2+H3 done
-   (2026-12-12): Colibri 7 LEDs through set 90 HE, sequential LED switching only (AUDIT). H4 started (ORCA-Flash4.0 LT preset from the
-   datasheet plus assumed gain/offset/QE curve; `scripts/photon_transfer.py` for the E3
-   measurement); open: paste the E3 results into presets.py. R2 CITATION.cff done
-   (2026-12-13, no ORCID yet). Next R3 tagged release (no Zenodo), R4 lock file (`uv lock`), R6 teacher guide,
-   R7 load/update timing on student laptops.
-6. **Roadmap:** slide mini-map (with U4 stage travel per specimen, U5 focus-depth gauge);
-   snapshot + metadata export.
-7. **Later:** U8 readouts, U10 accessibility, U11/U12 responsiveness, cleanup P5, P7-P9.
-8. **Postponed until all of the above exist:** guided challenges and end-to-end browser tests
-   (do not start earlier; `pytest-playwright` would need approval).
+1. **Decisions waiting for the user** (ask once, then record in §4):
+   - Is ~413 MB for three colors at 63x acceptable (the "Large setup" note shows), or should the
+     400 MB warning threshold change? (M1 left 63x just above it; the rest is the specimen spectra,
+     ~75 MB per dye. Rejected, measured: float16 OTFs, 2x slower; cropping OTFs to the optical band.)
+   - AUDIT tier-2 questions: specimen refractive indices (cells in medium 1.36? bead slide in
+     mountant 1.52 or water 1.33?) and whether to retune default power and exposure after P1a.
+2. **H4: paste the E3 camera measurements** (gain, read noise, offset, full well from
+   `scripts/photon_transfer.py`) into `presets.ORCA_FLASH4_LT_CAMERA`, then tick H4. Waits for the
+   user's lab measurements.
+3. **Paper readiness, still open:** R3 tagged release (v1.0.0 at submission, built `site/` as an
+   offline copy, no Zenodo), R6 one-page teacher guide (`docs/TEACHERS.md`, linked from the README),
+   R7 load and update times on student laptops (timing readout in "Details" plus a short protocol).
+4. **Roadmap:** slide mini-map with U4 (stage travel per specimen and objective) and U5 (focus-depth
+   gauge, "return to coverslip focus"); guided challenges (specified in SPEC; the end-to-end browser
+   tests they were waiting for now exist).
+5. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
+   responsiveness, U13 pinned image on small screens, cleanup P5, P7-P9 (all in AUDIT).
+6. **Small fix:** `scripts/build_web.py` line 5 gives a `SyntaxWarning` (`\S` in the docstring;
+   make it a raw string or use forward slashes).
+
+The AUDIT's "Roadmap features, next in line" section still lists Z-stacks and the browser tests as
+upcoming; both are done. Update it with the next AUDIT change.
+
+Notes from finished work that are still useful:
+- **Memory measurement (M1):** build `frames` for the DAPI, GFP and mCherry cubes,
+  `set_view(frames)`, loop `build_optics(frames, time_budget_ms=400)` until True, then
+  `view_memory_mb(frames)`.
+- **P4 browser cost:** the dye-density estimate scans the camera's reachable area once per specimen
+  and dye, so the first image of a newly chosen specimen comes ~1.1-1.4 s later for live cells and
+  the cytoskeleton. *Possible follow-up* if the user finds it annoying: scan only +/- 400 um for the
+  statistically uniform slides (cell cultures, beads: same result, ~3x faster); keep the full scan
+  for structured specimens (zebrafish yolk would be 0.35x too low).
+- **Local environment:** `uv sync` keeps only the extras it is given, so use
+  `.venv\Scripts\uv sync --locked --extra dev --extra validation` (without `validation` it removes
+  matplotlib).
 
 **Computer B is slower than computer A** (user, 2026-12-12), and student laptops may be in the same
 speed class, so slow steps there are a real signal for R7 and U11/U12, not just test noise. Do not
-compare its timings with numbers from computer A. Two timing tests fail or are borderline there,
-also on `main`: `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close`
+compare its timings with numbers from computer A. Two timing tests fail or are borderline on
+computer B: `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close`
 (first step of the thick bead block at 63x 1.7-1.9 s CPU, limit 1.0 s) and
-`test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (~1.5 s, limit 1.5 s). Full suite on
-computer B with P3: 552 passed, 2 failed (these two), 4 skipped.
+`test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (~1.5 s, limit 1.5 s). On computer A
+the first one also failed once in the full suite (1.08 s, 2026-12-14) and passed 3 of 3 times alone:
+load-dependent, not a regression.
 
 Possible follow-ups noted but not scheduled: the first 10x view of the leaf has one ~1.5 s
 preparation step in the browser; depth-dependent spherical aberration (oil lens into water);
@@ -164,14 +175,14 @@ widefield preview's crosses and dark pixels only).
   `inert` attribute is stripped (use opacity + `pointer-events: none`); a control that moves up
   after a hidden one can render blank (keep controls in place, hide content); `run_button` can
   re-fire after state changes (test clicks in a real browser).
-- **Browser testing:** before asking the user to test, build the site
-  (`.venv\Scripts\python scripts\build_web.py`), serve it
-  (`.venv\Scripts\python -m http.server --bind 127.0.0.1 -d site 8000`) and drive headless Edge
-  over the DevTools protocol (`msedge --headless=new --remote-debugging-port=9333
-  --user-data-dir=<temp folder>`) with Python + `websockets` (a marimo dependency). Bypass the
-  corporate proxy for localhost (`ProxyHandler({})`, `proxy=None`). marimo widgets live in shadow
-  DOMs. Close only that Edge instance afterwards. The helper scripts were scratch files on
-  computer A and are not in the repo; rewrite small ones as needed.
+- **Browser testing:** before asking the user to test, run the end-to-end tests
+  (`.venv\Scripts\python -m pytest tests\browser --browser`, which builds `site\` first; add
+  `--site site` to reuse a build; a few minutes). They drive headless Edge or Chrome over the
+  DevTools protocol with `websockets` (`tests/browser/cdp.py`, `app_driver.py`); set `BROWSER_PATH`
+  if the browser is installed somewhere unusual. For a new check, extend `app_driver.py` rather
+  than writing scratch scripts. Bypass the corporate proxy for localhost (`ProxyHandler({})`,
+  `proxy=None`). marimo widgets live in shadow DOMs. The browser runs 32-bit Python, where some
+  numpy calls fail silently on the page (e.g. `np.repeat` counts must be `np.intp`).
 - **Benchmarks (browser, computer A, i5-12500H):** thick specimens at one color 215-330 MB, heap
   peak ~1.0-1.07 GB; three colors at 10x ~530 MB (warning shown); fine focus steps 25-130 ms;
   preparation steps ≤ ~1 s (leaf first view at 10x ~1.5 s).
@@ -186,12 +197,14 @@ git status                                   # must be clean before pulling
 git switch main
 git pull
 git fetch --prune
-git branch -a                                # fix/bleed-through-wavelength should be listed
-.venv\Scripts\python -m pip install -e ".[dev]"   # pyproject changed (licence metadata)
-.venv\Scripts\python -m pytest -q            # expect 549 passed, 4 skipped on main
-git switch fix/bleed-through-wavelength       # to continue with P3
-.venv\Scripts\python -m pytest -q            # expect 551 passed, 4 skipped
+git branch -a                                # remote: only main (merged branches are deleted)
+git branch --merged main                     # local branches listed here can be deleted (git branch -d)
+.venv\Scripts\uv sync --locked --extra dev --extra validation   # exact versions of uv.lock
+.venv\Scripts\python -m pytest -q            # expect 688 passed, 27 skipped (timing tests: see §3)
 ```
+
+On a computer whose `.venv` has no `uv` yet: `.venv\Scripts\python -m pip install -e ".[dev]"` once,
+then the `uv sync` line above.
 
 Optional browser check: `.venv\Scripts\python scripts\build_web.py`, then
 `.venv\Scripts\python -m http.server --bind 127.0.0.1 -d site 8000` and open
