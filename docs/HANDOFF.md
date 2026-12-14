@@ -87,7 +87,8 @@ for specimens without its model). B10 is fixed (2026-12-14, `fix/b10-zstack-clos
 closed shutter records dark frames). B8 is fixed (2026-12-14, `fix/b8-auto-contrast-default`:
 Auto contrast by default, Manual while photobleaching is on). B11-B13 are fixed (2026-12-14,
 `fix/b11-b13-immersion`: the note follows the medium, names the lens's own liquid; a new specimen
-clears the drop). Next B9, then B14, B2, B3.
+clears the drop). B9 is fixed (2026-12-14, `fix/b9-microscope-reset`: a microscope change resets
+the imaging settings, keeps specimen, stage and focus). Next B14, then B2, B3.
 All questions are decided (marked *Decided* there): B7 grey out transmitted light for specimens
 without its model; B9 keep specimen, stage and focus; B2 CSV next to JSON; B10 a closed shutter
 records dark frames; B13 a specimen change clears the immersion drop (an objective change keeps it).

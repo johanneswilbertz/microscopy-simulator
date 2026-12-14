@@ -190,6 +190,37 @@ def test_immersion_notes_follow_the_medium_and_a_new_slide_clears_the_drop(app):
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
+def test_changing_the_microscope_resets_imaging_settings_but_keeps_the_spot(app):
+    """B9: a microscope change gives that microscope's default objective, cube and medium;
+    specimen, stage and focus stay. Coming back gives the defaults again."""
+    teaching, axio = presets.TEACHING_MICROSCOPE, "Zeiss AxioObserver Z1"
+    cube, medium = HELP["filter_cube"].label, HELP["immersion"].label
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.tab("Objective")
+    _choose(app, "Objective", "10x / 0.30 Dry", PREPARE_S)
+    _choose(app, medium, "Water", PREPARE_S)
+    app.tab("Light")
+    _choose(app, cube, "mCherry (561 / 610-60)")
+    app.fine_focus(+2)
+    app.settle(None, CHANGE_S, "the new focus")
+    focus_um = app.focus_um()
+    app.tab("Settings")
+    _choose(app, "Microscope", axio, PREPARE_S)
+    assert app.selected("Specimen") == QUICK_SPECIMEN and app.focus_um() == pytest.approx(focus_um)
+    app.tab("Objective")
+    assert app.selected("Objective") == presets.MICROSCOPES[axio].default_objective
+    app.wait(lambda: app.selected(medium) == "None (air)", CHANGE_S, "the drop gone on the other stand")
+    app.tab("Settings")
+    _choose(app, "Microscope", teaching, PREPARE_S)
+    app.tab("Objective")
+    assert app.selected("Objective") == presets.MICROSCOPES[teaching].default_objective
+    app.tab("Light")
+    assert app.selected(cube) == "GFP (488 / 525-50)"
+    assert app.focus_um() == pytest.approx(focus_um)
+    app.fine_focus(-2)
+
+
 def test_arrow_keys_move_the_fine_focus(app):
     start_um = app.focus_um()
     app.fine_focus(+3)

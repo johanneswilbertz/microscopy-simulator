@@ -491,15 +491,10 @@ def _(anywidget, mo, traitlets):
 
 
 @app.cell
-def _(
-    EXCITATION_MODES, FocusDrive, HELP, ILLUMINATIONS, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope,
-    mo, presets, set_bleaching_default, set_display_range, set_immersion, set_manual_levels, shown_frames,
-):
-    # Student controls live in two dictionaries; every key must have an entry in
-    # HELP. mo.ui.dictionary (not a plain dict) is required: marimo only re-runs
-    # dependent cells for controls it can track. `controls` changes what the
-    # camera records; `display_controls` only changes how a recorded frame is
-    # shown, so the frame cell never depends on it (tests/test_app_wiring.py).
+def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope, mo, presets, shown_frames):
+    # Controls that stay when the microscope changes (B9): stage, focus and display.
+    # `display_controls` only changes how a recorded frame is shown, so the frame
+    # cell never depends on it (tests/test_app_wiring.py).
     manual_range_label = "Manual"
 
     def levels_from_image():
@@ -507,6 +502,37 @@ def _(
         shown = {name: auto_contrast_limits(adu) for name, adu in shown_frames["adu"].items()}
         return lambda levels: {**levels, **shown}  # keeps the levels of channels not on screen
 
+    display_controls = mo.ui.dictionary({
+        "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
+        "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
+    })
+    # The camera image doubles as the XY stage control (drag to move).
+    stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0])))
+    # Coarse and fine knobs on one focus drive (a pair of sliders cannot share one value).
+    focus_drive = mo.ui.anywidget(FocusDrive(
+        position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
+        coarse_um=list(presets.COARSE_FOCUS_SENSITIVITY_UM), fine_um=list(presets.FINE_FOCUS_SENSITIVITY_UM),
+    ))
+    def current_focus_um():
+        """Focus position now (read when a button is pressed, without re-running its cell)."""
+        return float(focus_drive.widget.position_um)
+
+    # Not a student control: an invisible timer that lets the app precompute
+    # focus positions while the student is idle (browsers have no threads here).
+    idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
+    return (
+        current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label, stage_view,
+    )
+
+
+@app.cell
+def _(
+    HELP, SPECIMEN_FACTORIES, microscope, mo, presets, set_bleaching_default, set_display_range, set_immersion,
+    set_manual_levels, stage_view,
+):
+    # Specimen and microscope menus in their own cell. Choosing a microscope rebuilds
+    # the imaging controls (next cell) with that microscope's defaults, while these
+    # menus, the stage and the focus stay, so the student compares the same spot (B9).
     def _on_specimen(name):
         set_bleaching_default(False)  # photobleaching starts off for every specimen ...
         set_display_range("Auto contrast")  # ... so the display starts in Auto (no stale manual levels)
@@ -516,17 +542,32 @@ def _(
         stage_view.widget.stage_limit_um = limit_um
         stage_view.widget.stage_um = [max(-limit_um, min(limit_um, float(v))) for v in stage_view.widget.stage_um]
 
+    def _on_microscope(_):
+        set_immersion("None (air)")  # another stand: the immersion drop starts again from none
+        set_manual_levels({})  # another camera: manual levels start again from its first image
+
+    specimen_menu = mo.ui.dropdown(
+        options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
+        label=HELP["specimen"].label,
+        on_change=lambda name: _on_specimen(name),
+    )
+    microscope_menu = mo.ui.dropdown(
+        options=list(presets.MICROSCOPES), value=presets.TEACHING_MICROSCOPE, label=HELP["microscope"].label,
+        on_change=_on_microscope,
+    )
+    return microscope_menu, specimen_menu
+
+
+@app.cell
+def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_manual_levels):
+    # Imaging controls; every key must have an entry in HELP. mo.ui.dictionary (not a
+    # plain dict) is required: marimo only re-runs dependent cells for controls it can
+    # track. `controls` changes what the camera records. This cell reads the microscope
+    # menu, so choosing a microscope rebuilds every control here with its defaults (B9).
+    _rebuilt_for = microscope_menu.value
     controls = mo.ui.dictionary({
-        "specimen": mo.ui.dropdown(
-            options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
-            label=HELP["specimen"].label,
-            on_change=lambda name: _on_specimen(name),
-        ),
-        "microscope": mo.ui.dropdown(
-            options=list(presets.MICROSCOPES), value=presets.TEACHING_MICROSCOPE, label=HELP["microscope"].label,
-        ),
-        # One objective turret per microscope, all always rendered (only the chosen one shown):
-        # switching microscope then changes no control, and each keeps its own lens.
+        # One objective turret per microscope, all always rendered (only the chosen one shown);
+        # each starts with its microscope's default lens.
         "objective": mo.ui.dictionary({
             name: mo.ui.dropdown(
                 options=list(model.objective_names), value=model.default_objective, label=HELP["objective"].label,
@@ -644,28 +685,7 @@ def _(
             label=HELP["binning"].label,
         ),
     })
-    display_controls = mo.ui.dictionary({
-        "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
-        "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
-    })
-    # The camera image doubles as the XY stage control (drag to move).
-    stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0])))
-    # Coarse and fine knobs on one focus drive (a pair of sliders cannot share one value).
-    focus_drive = mo.ui.anywidget(FocusDrive(
-        position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
-        coarse_um=list(presets.COARSE_FOCUS_SENSITIVITY_UM), fine_um=list(presets.FINE_FOCUS_SENSITIVITY_UM),
-    ))
-    def current_focus_um():
-        """Focus position now (read when a button is pressed, without re-running its cell)."""
-        return float(focus_drive.widget.position_um)
-
-    # Not a student control: an invisible timer that lets the app precompute
-    # focus positions while the student is idle (browsers have no threads here).
-    idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
-    return (
-        controls, current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label,
-        stage_view,
-    )
+    return (controls,)
 
 
 @app.cell
@@ -895,26 +915,26 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 @app.cell
 def _(
     AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, controls,
-    focus_drive, immersion, microscope, photobleaching, shutter, stage_view,
+    focus_drive, immersion, microscope, microscope_menu, photobleaching, shutter, specimen_menu, stage_view,
 ):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
     # Specimens without a transmitted-light model (thick tissues, gel block): the transmitted-light
     # controls are greyed out and ignored here, even if they were set for an earlier specimen.
-    _lamp_possible = microscope.has_transmitted_light_model(controls["specimen"].value)
+    _lamp_possible = microscope.has_transmitted_light_model(specimen_menu.value)
     transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     # Transmitted light shows one image (multi-channel is fluorescence only, for now).
     multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not transmitted
     # The LED microscope (AxioObserver) has no lasers and one cube; its channels switch LEDs.
-    _model = presets.MICROSCOPES[controls["microscope"].value]
+    _model = presets.MICROSCOPES[microscope_menu.value]
     _led = _model.led_source is not None
     excitation_mode = LED_SEQUENTIAL if _led else controls["excitation_mode"].value
     _lasers_nm = () if _led else tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
     _leds_nm = tuple(sorted(float(nm) for nm in controls["leds"].value)) if _led else ()
     _cube = controls["filter_cube"].value
     settings = AcquisitionSettings(
-        specimen_name=controls["specimen"].value,
-        objective_name=controls["objective"].value[controls["microscope"].value],
+        specimen_name=specimen_menu.value,
+        objective_name=controls["objective"].value[microscope_menu.value],
         focus_um=float(focus_drive.widget.position_um),
         laser_power_mw=tuple(float(controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
         exposure_ms=float(controls["exposure_ms"].value),
@@ -1212,7 +1232,7 @@ def _(
 @app.cell
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
-    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion,
+    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion, microscope_menu, specimen_menu,
     DISPLAY_BLEACHING_NOTE, display_controls, display_range, focus_drive, get_z_bottom, get_z_top, html, live_zstack,
     manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
@@ -1313,10 +1333,10 @@ def _(
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding-left:10px">{slider.text}</div>')
 
     # Thick tissues and the gel block have no transmitted-light model: its controls are greyed out.
-    _lamp_possible = microscope.has_transmitted_light_model(controls["specimen"].value)
+    _lamp_possible = microscope.has_transmitted_light_model(specimen_menu.value)
     _transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
-    _chosen_model = presets.MICROSCOPES[controls["microscope"].value]
+    _chosen_model = presets.MICROSCOPES[microscope_menu.value]
     _led = _chosen_model.led_source is not None
     _frame_names = ([n for n, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]]
                     + ([presets.TRANSMITTED_CHANNEL]
@@ -1328,7 +1348,7 @@ def _(
     # The panel structure never changes: every control is always rendered and controls of the other
     # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
     # their neighbours (dragging one moves both) or render them blank.
-    _model = controls["microscope"].value
+    _model = microscope_menu.value
     _objective = presets.OBJECTIVES[controls["objective"].value[_model]]
     _turrets = mo.vstack([_shown(with_help("objective", controls["objective"][name], hints_on), name == _model)
                           for name in presets.MICROSCOPES], gap=0)
@@ -1358,11 +1378,11 @@ def _(
         _shown(_item("exposure_ms"), not _multi),
     ], gap=1.1)
     # A specimen's own explanation (live worm, autofluorescence), shown with the hints.
-    _note = SPECIMEN_NOTES.get(controls["specimen"].value) if hints_on else None
+    _note = SPECIMEN_NOTES.get(specimen_menu.value) if hints_on else None
     _specimen_note = [mo.callout(mo.md(_note), kind="info")] if _note else []
     _tab_contents = {
         # Settings: what the sample is and how the simulator behaves (practice switches).
-        "Settings": mo.vstack([_item("specimen"), *_specimen_note, _item("microscope"), with_help("photobleaching", photobleaching, hints_on),
+        "Settings": mo.vstack([with_help("specimen", specimen_menu, hints_on), *_specimen_note, with_help("microscope", microscope_menu, hints_on), with_help("photobleaching", photobleaching, hints_on),
                                _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
         # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
         "Objective": mo.vstack([_turrets, _greyed(
