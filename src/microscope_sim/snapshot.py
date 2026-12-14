@@ -365,8 +365,9 @@ def zstack_metadata(
 ) -> dict:
     """A recorded stack's settings, plan and cost as JSON-ready plain data.
 
-    The Z step is the focus-drive step (as in a real microscope's file). With a
-    refractive-index mismatch the focal plane moves step x axial_scale in the sample.
+    The Z step and the Nyquist step are focus-drive travel (as in a real microscope's
+    file). With a refractive-index mismatch the focal plane moves step x axial_scale in
+    the sample: the `_in_sample_um` values compare the two in the sample.
     """
     first = next(iter(acquisitions.values()))
     axial_scale = microscope.axial_scale(first)
@@ -380,6 +381,7 @@ def zstack_metadata(
             "axial_scale": round(axial_scale, 4),
             "z_step_in_sample_um": round(stack.z_step_um * axial_scale, 4),
             "nyquist_step_um": round(cost.nyquist_step_um, 3),
+            "nyquist_step_in_sample_um": round(cost.nyquist_step_um * axial_scale, 3),
             "undersampled": cost.undersampled,
             "duration_s": round(stack.duration_s, 2),
             "light_on_s": round(cost.light_on_s, 2),

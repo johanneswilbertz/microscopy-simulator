@@ -129,6 +129,18 @@ def test_nyquist_step_uses_the_formula_and_shrinks_with_na():
     assert steps["10x / 0.30 Dry"] > steps["40x / 0.75 Dry"] > steps["63x / 1.40 Oil"] > steps["100x / 1.45 Oil"]
 
 
+def test_nyquist_step_uses_the_liquid_actually_under_the_lens():
+    """B16: water on an oil lens: the focus moves in water (n 1.333, usable NA 1.333), so the
+    axial band and the Nyquist step follow water's index, not the lens's design index."""
+    import math
+    microscope = VirtualMicroscope()
+    oil = replace(GFP_40X, specimen_name=BEADS, lasers_on_nm=(488.0,), objective_name="63x / 1.40 Oil")
+    matched = axial_nyquist_step_for(microscope, {"c": oil})
+    in_water = axial_nyquist_step_for(microscope, {"c": replace(oil, immersion_name="Water")})
+    band_oil, band_water = 1.518 - math.sqrt(1.518**2 - 1.40**2), 1.333
+    assert in_water / matched == pytest.approx(band_oil / band_water, rel=1e-6)
+
+
 def test_cost_flags_undersampling_and_lens_contact():
     microscope = VirtualMicroscope()
     nyquist_um = _cost(microscope, GFP_40X, ZStackPlan(0.0, 2.0, 0.1)).nyquist_step_um
