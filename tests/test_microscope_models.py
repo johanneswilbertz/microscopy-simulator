@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from microscope_sim import presets
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import lateral_resolution_nm, pixel_size_at_sample_nm
 from microscope_sim.presets import (
@@ -105,3 +106,16 @@ def test_axioobserver_63x_and_100x_fit_the_browser_budget():
         microscope.acquire(settings)
         assert microscope.view_memory_mb([settings]) < 400.0
         assert microscope.view_memory_mb([replace(settings, focus_um=4.0)]) < 400.0
+
+
+@pytest.mark.parametrize("model_name", list(presets.MICROSCOPES))
+def test_transmitted_light_starts_at_half_the_camera_range(model_name):
+    """B14: the default lens with the default lamp and exposure fills ~half the range, not the full well."""
+    model = presets.MICROSCOPES[model_name]
+    microscope = VirtualMicroscope(seed=0)
+    settings = AcquisitionSettings("Fixed cells (DAPI, EGFP, mCherry)", model.default_objective, 1.5, (), 100.0,
+                                   illumination="Transmitted light", lamp_percent=model.lamp_default_percent)
+    frame = microscope.acquire(settings)
+    camera = microscope.camera_for(settings)
+    fill = (np.median(frame) - camera.offset_adu) / (camera.max_adu - camera.offset_adu)
+    assert 0.3 < fill < 0.7

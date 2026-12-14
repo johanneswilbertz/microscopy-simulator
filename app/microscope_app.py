@@ -564,7 +564,7 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
     # plain dict) is required: marimo only re-runs dependent cells for controls it can
     # track. `controls` changes what the camera records. This cell reads the microscope
     # menu, so choosing a microscope rebuilds every control here with its defaults (B9).
-    _rebuilt_for = microscope_menu.value
+    _model = presets.MICROSCOPES[microscope_menu.value]
     controls = mo.ui.dictionary({
         # One objective turret per microscope, all always rendered (only the chosen one shown);
         # each starts with its microscope's default lens.
@@ -580,7 +580,7 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
             on_change=lambda _: set_manual_levels({}),
         ),
         "lamp_percent": mo.ui.slider(
-            start=1, stop=100, step=1, value=presets.LAMP_DEFAULT_PERCENT, show_value=True, full_width=True,
+            start=1, stop=100, step=1, value=_model.lamp_default_percent, show_value=True, full_width=True,
             label=HELP["lamp_percent"].label,
         ),
         "condenser": mo.ui.dropdown(
