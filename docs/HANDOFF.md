@@ -80,6 +80,12 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
+**First: the browser test findings B1-B9** (user, 2026-12-14), with proposals, order and open
+questions in AUDIT §"Browser test findings". Start with B7 (internal error with transmitted light
+on the Arabidopsis leaf). The open questions are decided (marked *Decided* there): B7 grey out
+transmitted light for specimens without its model; B9 keep specimen, stage and focus; B2 CSV
+next to JSON.
+
 1. **Decisions waiting for the user** (ask once, then record in §4):
    - Is ~413 MB for three colors at 63x acceptable (the "Large setup" note shows), or should the
      400 MB warning threshold change? (M1 left 63x just above it; the rest is the specimen spectra,
@@ -132,8 +138,9 @@ widefield preview's crosses and dark pixels only).
 ## 4. Decisions the user has made (do not re-ask)
 
 - **Scope:** the simulator teaches acquisition; deconvolution and other post-processing are out.
-- **Display:** "Manual" display range stays the default everywhere, also for thick specimens
-  (with Auto contrast, photobleaching would not be visible). A note explains clipping.
+- **Display:** *changed 2026-12-14 (B8, to build):* Auto contrast by default; Manual only while
+  photobleaching is on (so fading stays visible); photobleaching starts off for every specimen.
+  Until B8 is merged the app still defaults to Manual. A note explains clipping.
 - **Memory warning:** generic wording without MB numbers ("Large setup: ..."); browser budget 400 MB.
 - **Z-stacks:** range from "Set top / Set bottom"; warning at 200 frames, hard limit 600; stacks
   always dose live cells; live view stops after a stack.
