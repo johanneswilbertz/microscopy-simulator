@@ -173,6 +173,18 @@ def test_stack_tiff_has_every_plane_in_order_and_the_z_spacing_for_fiji():
     assert float(image.tag_v2[282]) == pytest.approx(1 / 0.1625, rel=1e-6)
 
 
+def test_closed_shutter_stack_says_so_in_its_metadata():
+    """B10: a stack recorded with the shutter closed is marked as dark frames."""
+    microscope = VirtualMicroscope(seed=0)
+    settings = _laser(objective_name="10x / 0.30 Dry")
+    acquisitions, schedule = {"Camera": settings}, [(settings, 1.0)]
+    plan = ZStackPlan(0.0, 2.0, 2.0)
+    cost = stack_cost(microscope, plan, acquisitions, schedule, 0.12, shutter_open=False)
+    stack = record_zstack(microscope, plan, acquisitions, schedule, 0.12, shutter_open=False)
+    z = zstack_metadata(microscope, acquisitions, stack, cost, _stack_context())["zstack"]
+    assert z["shutter"].startswith("closed") and z["light_on_s"] == 0.0
+
+
 def test_recorded_stack_exports_its_plan_cost_and_raw_planes():
     microscope = VirtualMicroscope(seed=0)
     settings = _laser(objective_name="10x / 0.30 Dry")
@@ -187,7 +199,7 @@ def test_recorded_stack_exports_its_plan_cost_and_raw_planes():
     assert z["planes"] == 3 and z["focus_positions_um"] == [0.0, 2.0, 4.0] and z["z_step_um"] == 2.0
     assert z["z_step_in_sample_um"] == pytest.approx(2.0 * microscope.axial_scale(settings), abs=1e-3)
     assert z["nyquist_step_um"] == pytest.approx(cost.nyquist_step_um, abs=1e-3)
-    assert z["fluorescence_remaining_after_percent"] == {"EGFP": 90.0}
+    assert z["fluorescence_remaining_after_percent"] == {"EGFP": 90.0} and z["shutter"] == "open"
     channel = metadata["channels"]["Camera"]
     assert channel["file"] == "Camera_stack.tif" and channel["exposure_ms"] == 120.0
     assert channel["light"]["power_mw"] == {"488 nm": 0.8}
