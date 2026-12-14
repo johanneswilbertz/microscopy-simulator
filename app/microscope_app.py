@@ -873,7 +873,7 @@ def _(
         context = StackContext(
             created=_now(), multi_channel=record["multi_channel"], excitation_mode=record["excitation_mode"],
             photobleaching_on=record["bleaching_on"], fluorescence_remaining_after=record["remaining_after"],
-            view=picture["view"],
+            view=picture["view"], hilo_lut=picture["hilo_lut"],
         )
         metadata = zstack_metadata(microscope, record["acquisitions"], record["stack"], record["cost"], context)
         png = png_with_scale_bar(picture["rgb"], picture["bar_um"], picture["fov_um"], picture["label"])
@@ -1058,7 +1058,8 @@ def _(
     _bar_um = scale_bar_length_um(field_of_view_um(presets.IMAGE_SIZE_PX, camera.pixel_size_um, _magnification))
     stage_view.widget.scale_bar_um = _bar_um
     stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
-    shown_frames["picture"] = {"rgb": _rgb, "bar_um": _bar_um, "label": scale_bar_label(_bar_um)}  # for snapshots
+    shown_frames["picture"] = {  # for snapshots
+        "rgb": _rgb, "bar_um": _bar_um, "label": scale_bar_label(_bar_um), "hilo_lut": bool(_hilo)}
     # The frame carries the stage position it was recorded at (see StageView).
     stage_view.widget.frame = {
         "src": png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
@@ -1600,6 +1601,7 @@ def _(
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
         shown_frames["results_picture"] = {  # for "Download Z-stack"
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
+            "hilo_lut": bool(_hilo),
         }
         if results_view.value == "XZ side view":
             _row = results_xz_row.value - 1
@@ -1755,7 +1757,7 @@ def _(
 
     def _snapshot_zip():
         shot, picture = shown_frames["snapshot"], shown_frames["picture"]
-        context = SnapshotContext(created=_now(), **shot["context"])
+        context = SnapshotContext(created=_now(), hilo_lut=picture["hilo_lut"], **shot["context"])
         metadata = snapshot_metadata(microscope, shot["acquisitions"], shot["frames_adu"], shot["display_limits"], context)
         png = png_with_scale_bar(picture["rgb"], picture["bar_um"], metadata["field_of_view_um"], picture["label"])
         return download_link(snapshot_zip(png, shot["frames_adu"], metadata), "application/zip")
