@@ -14,7 +14,7 @@ from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisit
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import field_of_view_um
 from microscope_sim.snapshot import (
-    SnapshotContext, StackContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
+    SnapshotContext, StackContext, metadata_csv, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
     stack_tiff_bytes, tiff_bytes, tiff_name, zstack_metadata, zstack_zip,
 )
 from microscope_sim.zstack import ZStack, ZStackCost, ZStackPlan, record_zstack, stack_cost
@@ -111,7 +111,7 @@ def test_multichannel_zip_holds_png_one_tiff_per_channel_and_metadata():
     metadata, frames = _metadata(microscope, acquisitions, _context(multi_channel=True, preview_names=("GFP",)))
     png = png_with_scale_bar(np.zeros((512, 512, 3), np.uint8), 50.0, metadata["field_of_view_um"], "50 µm")
     archive = zipfile.ZipFile(io.BytesIO(snapshot_zip(png, frames, metadata)))
-    assert sorted(archive.namelist()) == ["DAPI.tif", "GFP.tif", "image.png", "metadata.json"]
+    assert sorted(archive.namelist()) == ["DAPI.tif", "GFP.tif", "image.png", "metadata.csv", "metadata.json"]
     stored = json.loads(archive.read("metadata.json"))
     assert stored["acquisition"]["mode"] == "Multi-channel" and stored["acquisition"]["excitation_mode"] == SEQUENTIAL
     assert stored["channels"]["DAPI"]["exposure_ms"] == 50.0 and stored["channels"]["GFP"]["light"]["power_mw"] == {"488 nm": 1.0}
@@ -207,7 +207,7 @@ def test_recorded_stack_exports_its_plan_cost_and_raw_planes():
     assert channel["brightest_pixel_adu"] == int(stack.frames_adu["Camera"].max())
 
     archive = zipfile.ZipFile(io.BytesIO(zstack_zip(b"png", stack, metadata)))
-    assert sorted(archive.namelist()) == ["Camera_stack.tif", "image.png", "metadata.json"]
+    assert sorted(archive.namelist()) == ["Camera_stack.tif", "image.png", "metadata.csv", "metadata.json"]
     assert archive.getinfo("Camera_stack.tif").compress_type == zipfile.ZIP_STORED
     tiff = Image.open(io.BytesIO(archive.read("Camera_stack.tif")))
     tiff.seek(2)
@@ -226,5 +226,23 @@ def test_multichannel_stack_has_one_tiff_per_channel():
     assert metadata["zstack"]["mode"] == "Multi-channel" and metadata["zstack"]["undersampled"]
     assert metadata["zstack"]["light_dose_added_j_per_cm2_488nm_equivalent"] is None
     names = zipfile.ZipFile(io.BytesIO(zstack_zip(b"png", stack, metadata))).namelist()
-    assert sorted(names) == ["DAPI_stack.tif", "GFP_stack.tif", "image.png", "metadata.json"]
+    assert sorted(names) == ["DAPI_stack.tif", "GFP_stack.tif", "image.png", "metadata.csv", "metadata.json"]
     assert snapshot_filename(CELLS, CREATED, "zstack").startswith("zstack_Fixed_cells")
+
+
+def test_metadata_csv_opens_as_two_columns_in_excel():
+    """B2: `sep=;` first, then setting;value rows; channel rows start with the channel name."""
+    import csv
+
+    microscope = VirtualMicroscope(seed=0)
+    channels = [ChannelSetting("DAPI", 0.5, 50.0), ChannelSetting("GFP", 1.0, 100.0)]
+    metadata, _ = _metadata(microscope, channel_acquisitions(_laser(), channels, SEQUENTIAL),
+                            _context(multi_channel=True))
+    lines = metadata_csv(metadata).decode("cp1252").split("\r\n")
+    assert lines[0] == "sep=;" and lines[1] == "setting;value"
+    rows = dict(csv.reader(lines[2:-1], delimiter=";"))
+    assert rows["GFP: exposure_ms"] == "100.0" and rows["DAPI: exposure_ms"] == "50.0"
+    assert rows["GFP: light: power_mw: 488 nm"] == "1.0"
+    assert rows["objective: numerical_aperture"] == "0.75" and rows["specimen"] == CELLS
+    assert rows["position: stage_xy_um"] == "0.0 / 0.0" and rows["live_cells"] == ""
+    assert all(len(row) == 2 for row in csv.reader(lines[2:-1], delimiter=";"))
