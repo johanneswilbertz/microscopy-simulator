@@ -714,3 +714,22 @@ PHOTOTOXICITY_WARNINGS: dict[str, str] = {
     "fresh area and image more gently.",
     "blebbing": ", and {blebbing} are blebbing (membrane bulges at the edge)",
 }
+
+
+# Start-up screen (scripts/boot_screen.html): one tip every ~7 s, in random order, while the
+# browser loads Python (~30 s). One sentence each, under 120 characters (tests/test_web_build.py).
+# The first item names the small picture shown with the tip (an icon of the boot screen).
+STARTUP_TIPS: tuple[tuple[str, str], ...] = (
+    ("stage", "Drag the camera image with the mouse to move the stage across the sample."),
+    ("focus", "The left and right arrow keys turn the fine focus; hold Shift for the coarse focus."),
+    ("hint", "Hover over any control to read what it does physically and what it costs."),
+    ("objective", "A higher NA gives a sharper, brighter image, but a thinner slice of the sample in focus."),
+    ("objective", "Oil objectives need a drop of immersion oil: without it the image is dim and blurred."),
+    ("light", "More laser power gives a cleaner image, but bleaches the dyes and harms living cells faster."),
+    ("camera", "Watch the histogram: pixels at the top of the range are saturated and their information is lost."),
+    ("camera", "A longer exposure collects more photons: less noise, but slower imaging and more bleaching."),
+    ("light", "Find and focus your sample at low magnification and low light, then zoom in."),
+    ("camera", "2 x 2 binning adds four pixels into one: four times the signal, half the resolution."),
+    ("light", "Close the shutter while you think: light that is not needed only bleaches the sample."),
+    ("focus", "A Z-stack records the sample plane by plane: finer steps cost more time and more light."),
+)
