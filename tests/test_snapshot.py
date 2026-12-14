@@ -246,3 +246,25 @@ def test_metadata_csv_opens_as_two_columns_in_excel():
     assert rows["objective: numerical_aperture"] == "0.75" and rows["specimen"] == CELLS
     assert rows["position: stage_xy_um"] == "0.0 / 0.0" and rows["live_cells"] == ""
     assert all(len(row) == 2 for row in csv.reader(lines[2:-1], delimiter=";"))
+
+
+def test_metadata_records_whether_the_png_uses_the_hi_lo_lut():
+    """B17: image.png depends on the Hi/Lo LUT (red = saturated, blue = 0 ADU), so the
+    metadata (JSON and CSV) says which LUT drew it; the raw TIFFs never change."""
+    microscope = VirtualMicroscope(seed=0)
+    acquisitions = {"Camera": _laser()}
+    plain = _metadata(microscope, acquisitions)[0]["image_png_lut"]
+    hilo = _metadata(microscope, acquisitions, _context(hilo_lut=True))[0]
+    assert plain.startswith("Normal") and hilo["image_png_lut"].startswith("Hi/Lo")
+    assert "image_png_lut;Hi/Lo: red = saturated, blue = 0 ADU" in metadata_csv(hilo).decode("cp1252")
+
+
+def test_stack_metadata_records_the_hi_lo_lut_of_its_png():
+    microscope = VirtualMicroscope(seed=0)
+    settings = _laser(objective_name="10x / 0.30 Dry")
+    acquisitions, schedule = {"Camera": settings}, [(settings, 1.0)]
+    plan = ZStackPlan(0.0, 2.0, 2.0)
+    cost = stack_cost(microscope, plan, acquisitions, schedule, 0.12)
+    stack = record_zstack(microscope, plan, acquisitions, schedule, 0.12)
+    context = replace(_stack_context(), hilo_lut=True)
+    assert zstack_metadata(microscope, acquisitions, stack, cost, context)["image_png_lut"].startswith("Hi/Lo")

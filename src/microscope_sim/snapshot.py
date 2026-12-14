@@ -54,6 +54,13 @@ class SnapshotContext:
     photobleaching_on: bool
     preview_names: tuple[str, ...] = ()  # frames shown as a quick preview (approximate optics)
     phototoxicity: PhototoxicityStatus | None = None  # live cells only
+    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = 0 ADU)
+
+
+def png_lut_info(hilo_lut: bool) -> str:
+    """How image.png's colors were made: the Hi/Lo LUT paints saturated pixels red and
+    0 ADU blue (raw data and TIFFs are unchanged; the LUT is a display choice only)."""
+    return "Hi/Lo: red = saturated, blue = 0 ADU" if hilo_lut else "Normal (no Hi/Lo colors)"
 
 
 def _lines(values: dict[float, float], digits: int = 4) -> dict[str, float]:
@@ -196,6 +203,7 @@ def snapshot_metadata(
         "channels": {name: _channel_info(microscope, name, acquisitions[name], adu, display_limits[name], context)
                      for name, adu in frames_adu.items()},
         "live_cells": _phototoxicity_info(context.phototoxicity),
+        "image_png_lut": png_lut_info(context.hilo_lut),
     }
 
 
@@ -316,6 +324,7 @@ class StackContext:
     photobleaching_on: bool
     fluorescence_remaining_after: dict[str, float]  # fraction per dye after the stack
     view: str  # what image.png shows, e.g. "Plane 12 of 40 (focus +1.20 um)"
+    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = 0 ADU)
 
 
 def stack_tiff_name(channel_name: str) -> str:
@@ -394,6 +403,7 @@ def zstack_metadata(
                 None if cost.dose_j_per_cm2 is None else round(cost.dose_j_per_cm2, 2)),
         },
         "image_png_shows": context.view,
+        "image_png_lut": png_lut_info(context.hilo_lut),
         "channels": {name: _stack_channel_info(microscope, name, acquisitions[name], adu, stack.pixel_size_um)
                      for name, adu in stack.frames_adu.items()},
     }

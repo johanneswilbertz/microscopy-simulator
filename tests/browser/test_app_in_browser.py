@@ -10,6 +10,7 @@ The tests share one page and run in file order, like one student session.
 Run them with:  .venv\\Scripts\\python -m pytest tests/browser --browser
 """
 
+import json
 import time
 import zipfile
 from pathlib import Path
@@ -274,4 +275,6 @@ def test_the_snapshot_downloads_image_raw_data_and_settings(app, browser, tmp_pa
     assert any(n.endswith(".png") for n in names)
     assert any(n.endswith((".tif", ".tiff")) for n in names)
     assert any(n.endswith(".json") for n in names)
+    metadata = json.loads(zipfile.ZipFile(next(Path(tmp_path).glob("*.zip"))).read("metadata.json"))
+    assert metadata["image_png_lut"].startswith("Normal")  # B17: the Hi/Lo switch is off
     assert "metadata.csv" in names  # B2: the table students open in Excel
