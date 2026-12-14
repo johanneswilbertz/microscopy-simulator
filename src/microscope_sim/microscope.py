@@ -46,6 +46,7 @@ from .presets import (
     THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource, microscope_of,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
+    BROWSER_BUILD_MARGIN_MB, BROWSER_MEMORY_WARNING_MB, BROWSER_STARTUP_MB, ZSTACK_RESULTS_MEMORY_MB,
 )
 from .brightfield import (
     PADDING_PX, CellLayers, background_photons_per_pixel, layer_step_um, relative_image, split_matter,
@@ -502,10 +503,17 @@ class VirtualMicroscope:
                 light[id(imager)] = imager
         return self._imagers.memory_mb_of(keys) + ImagerCache.light_memory_mb(list(light.values()))
 
+    def predicted_browser_peak_mb(self, frames: list[AcquisitionSettings]) -> float:
+        """Upper estimate of the browser's memory with these frames on screen: start-up, their
+        engines, what may still be held besides (other cached views up to the cache budget,
+        recorded stacks) and the temporary memory of building engines (presets, B15)."""
+        return (BROWSER_STARTUP_MB + self.view_memory_mb(frames) + self._imagers.memory_budget_mb
+                + ZSTACK_RESULTS_MEMORY_MB + BROWSER_BUILD_MARGIN_MB)
+
     def memory_heavy(self, frames: list[AcquisitionSettings]) -> bool:
-        """True if the frames on screen alone exceed the memory budget (kept anyway: they are
-        shown). In the browser this can crash the tab on computers with little RAM."""
-        return self.view_memory_mb(frames) > self._imagers.memory_budget_mb
+        """True if this view brings the browser close to its memory limit (4 GiB), with enough
+        reserve left that the student can still back off before the tab crashes."""
+        return self.predicted_browser_peak_mb(frames) > BROWSER_MEMORY_WARNING_MB
 
     def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
         """Which slow preparation the next frame needs, so the UI can explain the wait.

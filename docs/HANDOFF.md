@@ -6,7 +6,8 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-14 (computer A, after PRs #79-#90: browser test findings B2, B3, B7-B14).*
+*Last updated: 2026-12-14 (computer B, B15-B18 on four branches: `fix/b17-hilo-in-metadata`,
+`fix/b16-nyquist-units`, `docs/b18-bleed-through-wording`, `fix/b15-memory-warning`).*
 
 ---
 
@@ -32,6 +33,12 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **Browser test findings, small items** (computer B, 2026-12-14, one branch and PR each): **B17**
+  `image_png_lut` in snapshot and Z-stack metadata; **B16** the Nyquist step uses the liquid under the
+  lens and is labelled as focus travel, plus `nyquist_step_in_sample_um` (table shows both in the sample
+  on a mismatch); **B18** README crosstalk figures measured and pinned by tests (simultaneous ~9 %,
+  sequential < 0.001 %; 470 nm LED per molecule mCherry ~1.6 %, DAPI ~0.06 %); **B15** the "Large
+  setup" warning now uses a predicted browser peak and shows above 3 GB of the 4 GiB limit (see §4).
 - **Browser test findings, first round** (PRs #81-#90, 2026-12-14), details in AUDIT §"Browser test
   findings": **B7** crash of the transmitted frame on the LED microscope fixed, transmitted light
   greyed out for specimens without a transmitted-light model (worm, zebrafish, Arabidopsis, bead
@@ -90,20 +97,13 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 ## 3. Open tasks (in agreed order)
 
 **First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
-B7-B14 are done):
-- **B15-B18, small items** (one branch each or one together): B15 "Large setup" warning shows too
-  often (decide with the 63x memory question below); B16 Nyquist step units in the Z-stack metadata
-  (and the design index used with the wrong immersion); B17 Hi/Lo LUT state missing from the
-  snapshot metadata (the CSV picks it up automatically); B18 README bleed-through wording.
-- **Layout group B1/B4/B5/B6** last, designed together (small screens, thumbnails, image jumps,
+B7-B18 are done):
+- **Layout group B1/B4/B5/B6** next, designed together (small screens, thumbnails, image jumps,
   whole screen width).
 - **Waiting for the user:** open one `metadata.csv` in the lab's French Excel (B2): numbers with a
   "." decimal mark may open as text there.
 
 1. **Decisions waiting for the user** (ask once, then record in §4):
-   - Is ~413 MB for three colors at 63x acceptable (the "Large setup" note shows), or should the
-     400 MB warning threshold change? (M1 left 63x just above it; the rest is the specimen spectra,
-     ~75 MB per dye. Rejected, measured: float16 OTFs, 2x slower; cropping OTFs to the optical band.)
    - AUDIT tier-2 questions: specimen refractive indices (cells in medium 1.36? bead slide in
      mountant 1.52 or water 1.33?) and whether to retune default power and exposure after P1a.
 2. **H4: paste the E3 camera measurements** (gain, read noise, offset, full well from
@@ -112,7 +112,8 @@ B7-B14 are done):
 3. **Paper readiness, still open:** R3 tagged release (v1.0.0 at submission, built `site/` as an
    offline copy, no Zenodo), R6 one-page teacher guide (`docs/TEACHERS.md`, linked from the README),
    R7 load and update times on student laptops (timing readout in "Details" plus a short protocol).
-4. **Roadmap:** slide mini-map with U4 (stage travel per specimen and objective) and U5 (focus-depth
+4. **Roadmap:** guided challenges only once everything else is fine; the slide mini-map is
+   *paused* (user, 2026-12-13). Mini-map with U4 (stage travel per specimen and objective) and U5 (focus-depth
    gauge, "return to coverslip focus"); guided challenges (specified in SPEC; the end-to-end browser
    tests they were waiting for now exist).
 5. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
@@ -136,7 +137,9 @@ speed class, so slow steps there are a real signal for R7 and U11/U12, not just 
 compare its timings with numbers from computer A. Two timing tests fail or are borderline on
 computer B: `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close`
 (first step of the thick bead block at 63x 1.7-1.9 s CPU, limit 1.0 s) and
-`test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (~1.5 s, limit 1.5 s). On computer A
+`test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (~1.5 s, limit 1.5 s); also
+`test_slab_imaging.py::test_thick_block_is_fast_and_small` (2026-12-14: setup 10-13 s, limit 8 s, about
+one run in three, the same on the code before PRs #79-#90). On computer A
 the first one also failed once in the full suite (1.08 s, 2026-12-14) and passed 3 of 3 times alone:
 load-dependent, not a regression.
 
@@ -157,7 +160,13 @@ widefield preview's crosses and dark pixels only).
   specimen, stage and focus and resets everything else; B13 a specimen change clears the immersion
   drop, an objective change keeps it (Claude's proposal, not contradicted); B2 CSV next to JSON,
   not instead of it.
-- **Memory warning:** generic wording without MB numbers ("Large setup: ..."); browser budget 400 MB.
+- **Memory warning:** generic wording without MB numbers ("Large setup: ..."). *Changed 2026-12-14
+  (B15):* warn only close to where the browser really runs out of memory, with reserve to back off:
+  predicted peak (`microscope.predicted_browser_peak_mb`) above 3 GB of Pyodide's 4 GiB
+  (`presets.BROWSER_MEMORY_WARNING_MB`). The 400 MB cache budget is unchanged (it only decides
+  which other views stay cached). Measured peaks (headless Edge): start-up 406 MB, heaviest views
+  1.22-1.62 GB; Pyodide's heap never shrinks (read it in the worker as
+  `pyodide._module.HEAPU8.buffer.byteLength`).
 - **Z-stacks:** range from "Set top / Set bottom"; warning at 200 frames, hard limit 600; stacks
   always dose live cells; live view stops after a stack.
 - **Transmitted light:** separate phase objectives (Ph1/Ph2/Ph3) and a condenser turret; positive
@@ -185,7 +194,8 @@ widefield preview's crosses and dark pixels only).
   near slab plus a coarse, light-conserving far haze; the exact engine is kept while it needs
   ≤ 150 MB per dye (`EXACT_CHEAP_MB`). A thin dye inside a thick specimen is sized by the whole
   focus range (`engine_depth_um`). Coarse haze spectra are built in 32-plane float32 blocks and
-  cropped to the optical band. Memory counts only built imagers (`memory_heavy`, 400 MB budget).
+  cropped to the optical band. Memory counts only built imagers (`view_memory_mb`; the 400 MB cache
+  budget evicts other views; `memory_heavy` uses the predicted browser peak, B15).
 - **Specimen primitives** (`specimens.py`): `SphereSet`, `LensSet` (oblate spheroids,
   chloroplasts), `TubeLayer` (vessels), dense `TissueLayer`s that return exact Z intervals per pixel
   column. Specimen dataclasses holding arrays need `eq=False`.
