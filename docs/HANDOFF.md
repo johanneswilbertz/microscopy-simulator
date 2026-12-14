@@ -80,11 +80,13 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-**First: the browser test findings B1-B9** (user, 2026-12-14), with proposals, order and open
-questions in AUDIT §"Browser test findings". Start with B7 (internal error with transmitted light
-on the Arabidopsis leaf). The open questions are decided (marked *Decided* there): B7 grey out
-transmitted light for specimens without its model; B9 keep specimen, stage and focus; B2 CSV
-next to JSON.
+**First: the browser test findings B1-B18** (user's test and a scripted bug hunt, 2026-12-14),
+with severity, repro steps, causes, order and open questions in AUDIT §"Browser test findings".
+Start with the High bugs: B7 (AxioObserver multi-channel + transmitted frame crashes; cause found
+in `channels.channel_acquisitions`, a one-line fix) and B10 (a Z-stack ignores the closed shutter).
+All questions are decided (marked *Decided* there): B7 grey out transmitted light for specimens
+without its model; B9 keep specimen, stage and focus; B2 CSV next to JSON; B10 a closed shutter
+records dark frames; B13 a specimen change clears the immersion drop (an objective change keeps it).
 
 1. **Decisions waiting for the user** (ask once, then record in §4):
    - Is ~413 MB for three colors at 63x acceptable (the "Large setup" note shows), or should the
