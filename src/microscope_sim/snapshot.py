@@ -345,6 +345,7 @@ def zstack_metadata(
             "mode": "Multi-channel" if context.multi_channel else "Single channel",
             "illumination": first.illumination,
             "excitation_mode": context.excitation_mode if context.multi_channel else None,
+            "shutter": "open" if stack.shutter_open else "closed (dark frames: camera noise only)",
             "photobleaching_simulated": context.photobleaching_on,
             "fluorescence_remaining_after_percent": {
                 dye: round(100.0 * r, 1) for dye, r in context.fluorescence_remaining_after.items()},

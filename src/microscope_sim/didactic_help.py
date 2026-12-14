@@ -669,10 +669,12 @@ TRANSMITTED_PROJECTION_NOTE = (
     "every pixel keeps the bright fringes of out-of-focus planes and the noise peaks, and drops the dark "
     "in-focus detail: a washed-out image. Look at single planes (or the XZ side view) instead."
 )
-# Warnings under the Z-stack cost table. "lens_contact", "too_many_frames" and
+# Warnings under the Z-stack cost table. "shutter_closed", "lens_contact", "too_many_frames" and
 # "frame_limit" are always shown; the sampling warnings follow the didactic-hints switch.
 ZSTACK_WARNINGS: dict[str, str] = {
     "not_set": "Focus to the bottom and the top of your sample and press **Set bottom** and **Set top**.",
+    "shutter_closed": "**Shutter closed: the stack will contain dark frames only** (camera noise, no "
+    "light on the sample). Open the shutter to record the specimen.",
     "no_channel": "Switch on at least one channel.",
     "lens_contact": "**The stack would drive the objective into the coverslip.** Lower the top of the stack.",
     "too_many_frames": "**{frames} frames:** more than {limit} frames can take a while to compute in "

@@ -172,6 +172,7 @@ The *Microscope* choice (Settings tab) switches between the teaching microscope 
 
 - **Range:** students focus to the bottom and the top of the sample and press *Set bottom* / *Set top*, so they must first explore where the information lies. The step is checked against the axial Nyquist step $\lambda / \left(2\,(n - \sqrt{n^2 - \text{NA}^2})\right)$: coarser steps miss detail, much finer ones (> 3x) cost light without adding information.
 - **Cost before recording:** time (all exposures, filter and light-path changes, 0.05 s focus settling per plane), the light on the sample, and the fluorescence left after the stack. Widefield light passes through the whole sample at every plane, so bleaching accumulates and the last planes are dimmer. Live cells collect the stack's dose (phototoxicity).
+- **Shutter:** with the shutter closed a stack records dark frames (camera noise only, no light on the sample); the $Z$-stack tab warns before recording.
 - **Limits:** a warning above 200 frames (planes x channels) and no recording above 600, to keep school laptops responsive.
 - **Results tab:** live view stops after recording (as in ZEN), so stacks can be studied without more light. Plane browser, maximum intensity projection, XZ side view, and a table of the settings used. The last 5 stacks are kept. A note explains why a maximum projection does not suit transmitted light.
 

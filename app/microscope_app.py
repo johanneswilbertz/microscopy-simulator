@@ -1755,7 +1755,7 @@ def _(
 @app.cell
 def _(
     ZSTACK_WARNINGS, ZStackPlan, bleaching_on, get_z_bottom, get_z_top, hints_on, live_setup, live_zstack, microscope,
-    mo, presets, stack_cost, zstack_step_um,
+    mo, presets, shutter_open, stack_cost, zstack_step_um,
 ):
     # The cost of the planned stack, shown before recording (SPEC: time and light dose).
     _bottom_um, _top_um = get_z_bottom(), get_z_top()
@@ -1767,12 +1767,15 @@ def _(
     else:  # bottom and top in either order
         zstack_plan = ZStackPlan(min(_bottom_um, _top_um), max(_bottom_um, _top_um), float(zstack_step_um.value))
         zstack_cost = stack_cost(microscope, zstack_plan, live_setup["acquisitions"], live_setup["schedule"],
-                                 live_setup["cycle_s"], bleach=bleaching_on)
+                                 live_setup["cycle_s"], bleach=bleaching_on, shutter_open=shutter_open)
         _c, _frames = zstack_cost, zstack_plan.n_planes * len(live_setup["acquisitions"])
         _left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in _c.fluorescence_remaining.items()) or "-"
         _left += "" if bleaching_on else " (photobleaching off)"
         _lamp_only = all(s.transmitted for s in live_setup["acquisitions"].values())
         _left = "unchanged (lamp light does not bleach)" if _lamp_only else _left
+        _left = _left if shutter_open else "unchanged (shutter closed: no light on the sample)"
+        if not shutter_open:  # always: otherwise the student records a stack of noise by mistake
+            _warnings.append(("warn", ZSTACK_WARNINGS["shutter_closed"]))
         _rows = (
             f"| Range | {zstack_plan.bottom_um:+.2f} to {zstack_plan.top_um:+.2f} µm, **{_c.n_planes} planes** |\n"
             f"| Time | **{_c.duration_s:.1f} s** (light on {_c.light_on_s:.1f} s) |\n"
@@ -1804,7 +1807,8 @@ def _(
 @app.cell
 def _(
     bleaching_on, live_clock, live_setup, microscope, mo, presets, record_zstack, set_live_stops, set_results,
-    set_tab_switch, stacks_to_keep, time, view_tab, zstack_clicks, zstack_cost, zstack_plan, zstack_record,
+    set_tab_switch, shutter_open, stacks_to_keep, time, view_tab, zstack_clicks, zstack_cost, zstack_plan,
+    zstack_record,
 ):
     # Records once per click of the Record button (the counter is ahead of the
     # clicks handled). Stacks that would drive the lens into the coverslip, or have
@@ -1824,7 +1828,7 @@ def _(
         ) as _bar:
             _stack = record_zstack(
                 microscope, zstack_plan, live_setup["acquisitions"], live_setup["schedule"], live_setup["cycle_s"],
-                bleach=bleaching_on, on_plane=lambda done, total: _bar.update(),
+                bleach=bleaching_on, on_plane=lambda done, total: _bar.update(), shutter_open=shutter_open,
             )
         _compute_s = time.perf_counter() - _t0
         zstack_clicks["recorded"] += 1
@@ -1836,7 +1840,8 @@ def _(
             "remaining_after": {k: v for s in live_setup["acquisitions"].values()
                                 for k, v in microscope.fluorescence_remaining(s).items()},
             "title": (f"Z-stack {zstack_clicks['recorded']} · {_first.specimen_name.split(' (')[0]} · "
-                      f"{_first.objective_name.split(' /')[0]} · {_channels} · {zstack_plan.n_planes} planes"),
+                      f"{_first.objective_name.split(' /')[0]} · {_channels} · {zstack_plan.n_planes} planes"
+                      + ("" if shutter_open else " · shutter closed (dark frames)")),
         }
         def _keep_newest(results):
             """The newest stacks that fit the Results tab's count and memory limits (zstack.stacks_to_keep)."""

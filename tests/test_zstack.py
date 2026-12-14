@@ -213,3 +213,32 @@ def test_stacks_above_the_frame_limit_are_refused():
     with pytest.raises(ValueError):
         record_zstack(microscope, too_many, three, [(GFP_40X, 1.0)], 0.1)
     assert microscope.fluorescence_remaining(GFP_40X)["EGFP"] == 1.0
+
+
+def test_closed_shutter_records_dark_frames_without_light_on_the_sample():
+    """B10: with the shutter closed a stack holds dark frames (offset and read noise, as in the live
+    view): nothing bleaches, live cells get no dose, the plan shows no light time, and the sample's
+    clock still runs for the whole stack."""
+    live = AcquisitionSettings(LIVE, "40x / 0.75 Dry", 1.5, 20.0, 100.0)
+    plan = ZStackPlan(0.0, 1.0, 0.25)
+    microscope = VirtualMicroscope(seed=0)
+    cost = _cost(microscope, live, plan, shutter_open=False)
+    stack = _record(microscope, live, plan, shutter_open=False)
+    frames = stack.frames_adu["Camera"]
+    dark = microscope.dark_frame(live)
+    assert not stack.shutter_open and frames.shape == (plan.n_planes, *dark.shape)
+    assert abs(float(frames.mean()) - float(dark.mean())) < 1.0  # offset only, no specimen
+    assert float(frames.std()) == pytest.approx(float(dark.std()), rel=0.1)  # read noise only
+    assert cost.light_on_s == 0.0 and cost.dose_j_per_cm2 is None
+    assert all(f == 1.0 for f in cost.fluorescence_remaining.values())
+    assert all(f == 1.0 for f in microscope.fluorescence_remaining(live).values())
+    assert microscope.phototoxicity(LIVE).cell_doses_j_per_cm2().max() == 0.0
+    assert microscope.phototoxicity(LIVE).clock_s == pytest.approx(cost.duration_s)
+
+
+def test_open_shutter_stack_still_shows_the_specimen():
+    microscope = VirtualMicroscope(seed=0)
+    stack = _record(microscope, GFP_40X, ZStackPlan(1.5, 1.5, 0.5))
+    assert stack.shutter_open
+    assert float(stack.frames_adu["Camera"].mean()) > float(microscope.dark_frame(GFP_40X).mean()) + 20.0
+
