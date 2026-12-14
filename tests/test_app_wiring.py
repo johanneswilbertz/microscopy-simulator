@@ -12,7 +12,7 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "app" / "microscope_app.py"
-DISPLAY_ONLY = {"display_controls", "manual_display_range", "manual_display_from_image"}
+DISPLAY_ONLY = {"display_controls", "display_range", "manual_display_range", "manual_display_from_image"}
 DISPLAY_CONTROL_IDS = {"display_range", "hilo_lut", "didactic_hints"}
 
 

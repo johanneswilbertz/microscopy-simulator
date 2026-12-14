@@ -81,7 +81,7 @@ def _():
     )
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
-        DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
+        DISPLAY_BLEACHING_NOTE, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         RESULTS_MEMORY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
@@ -108,7 +108,8 @@ def _():
     )
 
     return (
-        AcquisitionSettings, ChannelHistogram, ChannelSetting, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES,
+        AcquisitionSettings, ChannelHistogram, ChannelSetting, DISPLAY_BLEACHING_NOTE, DISPLAY_CLIPPED_NOTE,
+        DISPLAY_CLIPPED_SIDES,
         EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
         IMMERSION_WARNINGS, Image,
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
@@ -145,10 +146,13 @@ def _(VirtualMicroscope, in_browser, mo):
     # frames so those two actions can measure their auto-contrast levels.
     get_manual_levels, set_manual_levels = mo.state({})
     shown_frames = {"adu": {}}
-    # Photobleaching switch position set by choosing a specimen: on for live cells
-    # (a real live experiment always bleaches), off (practice mode) otherwise.
-    # The student can flip it afterwards; it is reset only by a specimen change.
+    # Photobleaching switch position: off for every specimen (a specimen change
+    # turns it off again). The student can flip it afterwards.
     get_bleaching_default, set_bleaching_default = mo.state(False)
+    # Display range of the live view: Auto contrast by default, Manual while
+    # photobleaching is on (fixed levels show the fading). Set by the photobleaching
+    # switch and a specimen change; the student can still choose either by hand.
+    get_display_range, set_display_range = mo.state("Auto contrast")
     # Z-stacks: the stored bottom and top focus positions (None until set), the
     # recorded stacks shown in the Results tab (oldest first, each with the
     # settings it was recorded with), and a counter that closes the shutter
@@ -164,10 +168,11 @@ def _(VirtualMicroscope, in_browser, mo):
     panel_tab = {"tab": "Settings"}  # the open control tab (Settings / Objective / Light / ...), kept the same way
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
-        get_bleach_version, get_bleaching_default, get_live_stops, get_manual_levels, get_optics_version, get_results,
-        get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, panel_tab, set_bleach_version,
-        set_bleaching_default, set_live_stops, set_manual_levels, set_optics_version, set_results, set_tab_switch,
-        set_z_bottom, set_z_top, shown_frames, view_tab, zstack_clicks,
+        get_bleach_version, get_bleaching_default, get_display_range, get_live_stops, get_manual_levels,
+        get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, panel_tab,
+        set_bleach_version, set_bleaching_default, set_display_range, set_live_stops, set_manual_levels,
+        set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top, shown_frames, view_tab,
+        zstack_clicks,
     )
 
 
@@ -485,7 +490,7 @@ def _(anywidget, mo, traitlets):
 @app.cell
 def _(
     EXCITATION_MODES, FocusDrive, HELP, ILLUMINATIONS, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope,
-    mo, presets, set_bleaching_default, set_manual_levels, shown_frames,
+    mo, presets, set_bleaching_default, set_display_range, set_manual_levels, shown_frames,
 ):
     # Student controls live in two dictionaries; every key must have an entry in
     # HELP. mo.ui.dictionary (not a plain dict) is required: marimo only re-runs
@@ -499,11 +504,9 @@ def _(
         shown = {name: auto_contrast_limits(adu) for name, adu in shown_frames["adu"].items()}
         return lambda levels: {**levels, **shown}  # keeps the levels of channels not on screen
 
-    def _on_display_range(choice):
-        if choice == manual_range_label:  # start Manual from what the student was looking at
-            set_manual_levels(levels_from_image())
     def _on_specimen(name):
-        set_bleaching_default(bool(microscope.specimen(name).living_cells))
+        set_bleaching_default(False)  # photobleaching starts off for every specimen ...
+        set_display_range("Auto contrast")  # ... so the display starts in Auto (no stale manual levels)
         # Each specimen has its own stage travel (a 1 mm worm needs more than a cell culture).
         limit_um = microscope.stage_limit_um(name)
         stage_view.widget.stage_limit_um = limit_um
@@ -642,10 +645,6 @@ def _(
         ),
     })
     display_controls = mo.ui.dictionary({
-        "display_range": mo.ui.dropdown(
-            options=["Auto contrast", manual_range_label], value=manual_range_label,
-            label=HELP["display_range"].label, on_change=_on_display_range,
-        ),
         "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
         "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
     })
@@ -689,12 +688,38 @@ def _(HELP, get_manual_levels, manual_range_steps_adu, microscope, mo, presets, 
 
 
 @app.cell
-def _(HELP, get_bleaching_default, mo):
-    # Its own cell, rebuilt only when a specimen change sets the default: off for
-    # fixed samples (a practice mode to learn exposure and power without losing
-    # the sample), on for live cells (realistic: every live experiment bleaches).
-    photobleaching = mo.ui.switch(value=get_bleaching_default(), label=HELP["photobleaching"].label)
+def _(HELP, get_bleaching_default, levels_from_image, manual_range_label, mo, set_display_range, set_manual_levels):
+    # Its own cell, rebuilt only when a specimen change turns it off. Off by default:
+    # a practice mode to learn exposure and power without losing the sample.
+    # Switching it on sets the display to Manual, levels taken once from the
+    # image, so the fading stays visible (Auto contrast would re-brighten it);
+    # switching it off returns to Auto contrast.
+    def _on_photobleaching(on):
+        if on:
+            set_manual_levels(levels_from_image())
+        set_display_range(manual_range_label if on else "Auto contrast")
+
+    photobleaching = mo.ui.switch(
+        value=get_bleaching_default(), label=HELP["photobleaching"].label, on_change=_on_photobleaching,
+    )
     return (photobleaching,)
+
+
+@app.cell
+def _(HELP, get_display_range, levels_from_image, manual_range_label, mo, set_display_range, set_manual_levels):
+    # Live display range in its own cell: a dropdown cannot be changed from code,
+    # only rebuilt with a new value (when the photobleaching switch or a specimen
+    # change sets it), and rebuilding it here leaves the other display controls alone.
+    def _on_display_range(choice):
+        if choice == manual_range_label:  # start Manual from what the student was looking at
+            set_manual_levels(levels_from_image())
+        set_display_range(choice)  # remembered; does not rebuild this cell (no self-loop)
+
+    display_range = mo.ui.dropdown(
+        options=["Auto contrast", manual_range_label], value=get_display_range(),
+        label=HELP["display_range"].label, on_change=_on_display_range,
+    )
+    return (display_range,)
 
 
 @app.cell
@@ -964,24 +989,25 @@ def _(
 
 @app.cell
 def _(
-    auto_contrast_limits, compose_image, contact_focus_position_um, display_controls, field_of_view_um, focus_drive,
-    frames_adu, get_manual_levels, manual_display_range, manual_range_label, microscope, mo, multi_channel,
+    auto_contrast_limits, compose_image, contact_focus_position_um, display_controls, display_range, field_of_view_um,
+    focus_drive, frames_adu, get_manual_levels, manual_display_range, manual_range_label, microscope, mo, multi_channel,
     pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um, set_manual_levels, settings,
     shown_frames, stage_view,
 ):
     camera = microscope.camera_for(settings)  # each microscope has its own camera
     _hilo = display_controls["hilo_lut"].value
 
-    # Manual (the default) starts each frame ("Camera" or a channel) from its own
-    # auto-contrast levels the first time it is shown; after that the levels stay
-    # put, so brighter or dimmer data (power, exposure, bleaching) stay visible.
+    # Manual (set by the photobleaching switch, or chosen by hand) starts each frame
+    # ("Camera" or a channel) from its own auto-contrast levels the first time it is
+    # shown; after that the levels stay put, so brighter or dimmer data (power,
+    # exposure, bleaching) stay visible.
     _first_levels = {name: auto_contrast_limits(adu) for name, adu in frames_adu.items()
                      if name not in get_manual_levels()}
     if _first_levels:
         set_manual_levels(lambda levels: {**_first_levels, **levels})
 
     def _limits(name, adu):
-        if display_controls["display_range"].value == manual_range_label and name not in _first_levels:
+        if display_range.value == manual_range_label and name not in _first_levels:
             return tuple(float(v) for v in manual_display_range.value[name])
         return auto_contrast_limits(adu)
 
@@ -1173,7 +1199,8 @@ def _(
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls,
-    display_controls, focus_drive, get_z_bottom, get_z_top, html, live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
+    DISPLAY_BLEACHING_NOTE, display_controls, display_range, focus_drive, get_z_bottom, get_z_top, html, live_zstack,
+    manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
 ):
@@ -1361,8 +1388,10 @@ def _(
     ], gap=1.1)
     # Display controls sit under the image, next to the histogram they act on
     # (like Brightness/Contrast in Fiji): they change only how the data are shown.
-    _shown = [_item("display_range")]
-    if display_controls["display_range"].value == manual_range_label:
+    _shown = [with_help("display_range", display_range, hints_on)]
+    if photobleaching.value and display_range.value == manual_range_label:  # always shown: says why Manual
+        _shown += [mo.md(DISPLAY_BLEACHING_NOTE)]
+    if display_range.value == manual_range_label:
         _shown += [_level_slider(name) for name in _frame_names]
         _shown += [with_help("manual_display_from_image", manual_display_from_image, hints_on)]
     _shown += [_item("hilo_lut")]
@@ -1375,7 +1404,7 @@ def _(
     DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
     NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, excitation_band_edges_nm,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, display_clipping,
-    acquisitions, display_controls, display_limits, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
+    acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
     shutter_open, with_help,
 ):
@@ -1427,7 +1456,7 @@ def _(
             bands=", ".join(f"{low:.0f}-{high:.0f} nm" for low, high in excitation_band_edges_nm(_cube)),
             suggestion=f"the {_matching} {'LED' if _led else 'line'}",
         )), kind="warn").text
-    elif display_controls["display_range"].value == manual_range_label:  # always shown: explains a flat image
+    elif display_range.value == manual_range_label:  # always shown: explains a flat image
         for _frame, _adu in frames_adu.items():
             _color = display_clipping(_adu, *display_limits[_frame])
             if _color is not None:

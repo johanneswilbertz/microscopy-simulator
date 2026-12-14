@@ -125,10 +125,19 @@ class App:
         self._click_at(finder, f"{option!r} in {label!r}")
         self.wait(lambda: self.js(f"{finder}.getAttribute('aria-checked')") == "true", 10, f"{label!r} = {option!r}")
 
+    _TOGGLE = "input[type=checkbox], [role=checkbox], [role=switch]"
+
+    def is_checked(self, label: str) -> bool:
+        """State of the checkbox or switch labelled `label`."""
+        finder = f"control({json.dumps(label)}, {json.dumps(self._TOGGLE)})[0]"
+        self._control(label, self._TOGGLE)
+        return bool(self.js(f"(()=>{{const c={finder}; return c.checked === true || "
+                            f"c.getAttribute('aria-checked') === 'true'}})()"))
+
     def checkbox(self, label: str, checked: bool) -> None:
-        """Tick (or untick) the checkbox labelled `label`; nothing happens if it is already so."""
-        finder = f"control({json.dumps(label)}, 'input[type=checkbox], [role=checkbox]')[0]"
-        self._control(label, "input[type=checkbox], [role=checkbox]")
+        """Tick (or untick) the checkbox or switch labelled `label`; nothing happens if it is already so."""
+        finder = f"control({json.dumps(label)}, {json.dumps(self._TOGGLE)})[0]"
+        self._control(label, self._TOGGLE)
         state = f"(()=>{{const c={finder}; return c.checked === true || c.getAttribute('aria-checked') === 'true'}})()"
         if bool(self.js(state)) != checked:
             self._click_at(finder, f"the checkbox {label!r}")
