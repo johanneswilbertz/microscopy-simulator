@@ -552,8 +552,8 @@ IMMERSION_LIQUIDS: dict[str, tuple[str, str]] = {
 
 
 MEMORY_HEAVY_NOTE = (
-    "**Large setup:** this view needs a lot of memory. On a computer with little RAM, the browser tab "
-    "may crash. Show fewer colors at once to use less."
+    "**Large setup:** this view needs almost all the memory a browser tab can hold. One more color or "
+    "a higher magnification may crash the tab. Show fewer colors at once to use less."
 )
 
 

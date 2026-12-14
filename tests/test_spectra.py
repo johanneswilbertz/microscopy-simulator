@@ -232,7 +232,7 @@ def test_three_channel_fixed_cells_at_63x_stay_near_the_browser_budget():
 def test_faint_bleed_through_alone_uses_the_light_engine():
     """One GFP channel at 63x: DAPI and mCherry bleed through (visible), but at < 2 % of EGFP's
     peak and without their own channels on screen they use the light preview engine, so the
-    view stays well under the 400 MB budget (all exact: 413 MB, "Large setup")."""
+    view stays well under the 400 MB budget (all exact: 413 MB)."""
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
     settings = replace(_settings(GFP_CUBE, (488.0,)), objective_name="63x / 1.40 Oil")
     microscope.set_view([settings])

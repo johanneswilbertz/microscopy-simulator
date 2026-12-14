@@ -757,3 +757,17 @@ ZSTACK_RESULTS_KEPT: int = 5  # recorded stacks kept in the Results tab (browser
 # ... and only as many of the newest as fit in this memory (always the newest): five stacks of
 # 600 frames would hold ~1.6 GB, on top of the optics, and crash the browser tab.
 ZSTACK_RESULTS_MEMORY_MB: float = 300.0
+
+# Browser memory (B15). The browser runs 32-bit Python (Pyodide): its memory can grow to 4 GiB and
+# never shrinks. Measured in headless Edge (2026-12-14, fresh page per view): 406 MB after start-up;
+# peaks 1.22 GB (fixed cells 63x, 3 colors), 1.29 GB (zebrafish 10x, 3 colors), 1.27 GB (leaf 10x,
+# 3 colors), 1.62 GB (worm, AxioObserver 63x, one color, engines still being built). The predicted peak
+# of a view (microscope.predicted_browser_peak_mb) is start-up + the view's engines + everything else
+# that may still be held (other cached views up to the cache budget, recorded stacks) + the temporary
+# memory of building engines; it bounds all measured peaks. The "Large setup" warning shows only
+# when it passes BROWSER_MEMORY_WARNING_MB: ~1.3 GB below the limit, more than the largest jump one
+# step was measured to add (~0.9 GB), so a student who sees it can still back off before a crash.
+BROWSER_MEMORY_LIMIT_MB: float = 4294.9  # 4 GiB, Pyodide's maximum heap (emscripten_get_heap_max)
+BROWSER_STARTUP_MB: float = 410.0
+BROWSER_BUILD_MARGIN_MB: float = 550.0
+BROWSER_MEMORY_WARNING_MB: float = 3000.0

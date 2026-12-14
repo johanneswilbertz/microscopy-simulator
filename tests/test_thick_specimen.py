@@ -9,7 +9,7 @@ import pytest
 
 from microscope_sim.imager_cache import slab_plan
 from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope
-from microscope_sim.presets import FOCUS_RANGE_UM, QUAD_CUBE_NAME
+from microscope_sim.presets import BROWSER_MEMORY_LIMIT_MB, BROWSER_MEMORY_WARNING_MB, FOCUS_RANGE_UM, QUAD_CUBE_NAME
 from microscope_sim.slab_imaging import SlabImager
 
 BLOCK = "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)"
@@ -104,15 +104,19 @@ def test_three_colors_fit_the_browser_budget():
     assert microscope._imagers.memory_mb < 420.0
 
 
-def test_a_view_larger_than_the_budget_is_flagged():
-    """Three colors at 10x hold ~520 MB (planes 2.5-3.3 um apart); one color stays well within."""
+def test_only_a_view_close_to_the_browser_memory_limit_is_flagged(monkeypatch):
+    """B15: three colors at 10x hold ~520 MB of engines (planes 2.5-3.3 um apart), more than the
+    400 MB cache budget, but the browser peaks near 1.3 GB of its 4 GiB: no warning. The warning
+    comes only when the predicted peak passes BROWSER_MEMORY_WARNING_MB (~1.3 GB of reserve)."""
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
     single = _settings(objective_name="10x / 0.30 Dry")
-    _prepare(microscope, single)
-    microscope.acquire(single)
-    assert 0.0 < microscope.view_memory_mb([single]) < 400.0 and not microscope.memory_heavy([single])
     multi = replace(single, filter_cube_name=QUAD_CUBE_NAME, lasers_on_nm=(405.0, 488.0, 561.0))
     _prepare(microscope, multi)
     microscope.acquire(multi)
+    assert microscope.view_memory_mb([multi]) > 400.0 and not microscope.memory_heavy([multi])
+    assert microscope.predicted_browser_peak_mb([multi]) < BROWSER_MEMORY_WARNING_MB < BROWSER_MEMORY_LIMIT_MB - 1000
+    # A view whose engines would bring the predicted peak past the warning level is flagged.
+    room_mb = BROWSER_MEMORY_WARNING_MB - microscope.predicted_browser_peak_mb([multi])
+    view_mb = microscope.view_memory_mb([multi])
+    monkeypatch.setattr(microscope, "view_memory_mb", lambda frames: view_mb + room_mb + 1.0)
     assert microscope.memory_heavy([multi])
-    assert not microscope.memory_heavy([replace(multi, specimen_name=CELLS)])  # nothing cached: counts nothing

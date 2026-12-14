@@ -66,3 +66,18 @@ def test_results_keep_the_newest_stacks_that_fit_the_memory_limit():
     big = [_stack(100), _stack(300), _stack(100), _stack(300)]  # 52, 157, 52, 157 MB
     assert stacks_to_keep(big, max_count=5, budget_mb=300.0) == 2  # 157 + 52 fit; + 157 would not
     assert stacks_to_keep([_stack(600)], max_count=5, budget_mb=300.0) == 1  # the newest always stays
+
+
+def test_three_colors_at_63x_do_not_show_the_large_setup_warning():
+    """B15: three colors at 63x hold ~410 MB of engines; the browser then peaks near 1.2 GB of its
+    4 GiB, so the "Large setup" warning (which students would learn to ignore) stays off."""
+    from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisitions
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    base = AcquisitionSettings(CELLS, "63x / 1.40 Oil", 1.5, 1.0, 100.0)
+    frames = list(channel_acquisitions(base, [ChannelSetting(n, 1.0, 100.0) for n in ("DAPI", "GFP", "mCherry")],
+                                       SEQUENTIAL).values())
+    microscope.set_view(frames)
+    while not microscope.build_optics(frames, time_budget_ms=400.0):
+        pass
+    assert microscope.view_memory_mb(frames) > 400.0  # more than the cache budget ...
+    assert not microscope.memory_heavy(frames)  # ... but far from the browser's limit

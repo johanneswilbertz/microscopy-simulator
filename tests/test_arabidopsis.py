@@ -139,7 +139,7 @@ def test_a_thin_dye_inside_the_thick_leaf_gets_the_depth_engine():
     """The 12 um of wall autofluorescence, focused through 108 um of leaf, needs haze from up to
     108 um away: its engine is sized by the focus range. At 63x the dense chlorophyll (~37x the
     read noise) and nuclear mCherry (~9x) also bleed into the GFP channel, so four dyes need the
-    depth engine: ~447 MB, just over the 400 MB budget ("Large setup" shows)."""
+    depth engine: ~447 MB, just over the 400 MB cache budget."""
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
     walls = microscope.dye_specimen(ARABIDOPSIS, WALL_LABEL)
     focus_range_um = microscope.focus_range_um(ARABIDOPSIS)
