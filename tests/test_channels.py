@@ -176,3 +176,23 @@ def test_led_microscope_switches_leds_behind_its_one_cube(microscope):
     assert acquisition_time_s(channels, LED_SEQUENTIAL) == pytest.approx(0.3 + 2 * LED_SWITCH_S)
     assert LED_SWITCH_S < FILTER_WHEEL_SWITCH_S < CUBE_TURRET_SWITCH_S
     assert illumination_time_s(channels, LED_SEQUENTIAL) == {name: 0.1 for name in ("DAPI", "GFP", "mCherry")}
+
+
+def test_led_microscope_takes_a_transmitted_frame_in_multi_channel(microscope):
+    """B7: on the AxioObserver the app passes one intensity per LED (a tuple). The transmitted
+    frame switches every LED off, so it must drop those intensities too; before the fix, preparing
+    the view raised "give one value per light line that is on" for every specimen."""
+    from microscope_sim.channels import LED_SEQUENTIAL
+    from microscope_sim.presets import SET_90_HE
+
+    base = AcquisitionSettings(CELLS, "10x / 0.45 Dry, WD 1.4 mm", 1.5, 0.0, 100.0, filter_cube_name=SET_90_HE.name,
+                               leds_on_nm=(385.0, 470.0), led_intensity_percent=(50.0, 20.0), lamp_percent=30.0)
+    channels = [ChannelSetting("GFP", 0.0, 100.0, led_intensity_percent=20.0), TL]
+    frames = channel_acquisitions(base, channels, LED_SEQUENTIAL)
+    lamp = frames[TRANSMITTED_CHANNEL]
+    assert lamp.transmitted and lamp.leds_on_nm == () and lamp.led_intensity_percent == ()
+    microscope.set_view(list(frames.values()))  # where the app failed
+    assert microscope.dye_photons(lamp) is not None
+    image = microscope.acquire(lamp)
+    assert np.median(image) > 5 * np.median(microscope.acquire(frames["GFP"]))  # bright lamp background
+    assert frames["GFP"].leds_on_nm == (470.0,) and frames["GFP"].led_intensity_percent == 20.0  # unchanged

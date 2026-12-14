@@ -218,6 +218,12 @@ class VirtualMicroscope:
         """Stage travel (+/- um in X and Y) for this specimen."""
         return stage_limit_um(name)
 
+    def has_transmitted_light_model(self, name: str) -> bool:
+        """True if the specimen's matter is modelled for transmitted light (brightfield, phase
+        contrast, DIC; `Specimen.transparent`). Thick tissues and the gel block are fluorescence only:
+        without a model, transmitted light would show an empty lamp field."""
+        return self.specimen(name).transparent is not None
+
     def focus_range_um(self, name: str) -> tuple[float, float]:
         """Focal planes simulated in detail: FOCUS_RANGE_UM (cell layers, slides), or for a
         specimen taller than THICK_SPECIMEN_UM, from the same depth below the coverslip

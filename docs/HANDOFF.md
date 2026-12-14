@@ -82,8 +82,9 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 **First: the browser test findings B1-B18** (user's test and a scripted bug hunt, 2026-12-14),
 with severity, repro steps, causes, order and open questions in AUDIT §"Browser test findings".
-Start with the High bugs: B7 (AxioObserver multi-channel + transmitted frame crashes; cause found
-in `channels.channel_acquisitions`, a one-line fix) and B10 (a Z-stack ignores the closed shutter).
+B7 is fixed (2026-12-14, `fix/b7-transmitted-led-frame`: crash fixed, transmitted light greyed out
+for specimens without its model). Next the other High bug, B10 (a Z-stack ignores the closed
+shutter), then B8 and the immersion group B11-B13.
 All questions are decided (marked *Decided* there): B7 grey out transmitted light for specimens
 without its model; B9 keep specimen, stage and focus; B2 CSV next to JSON; B10 a closed shutter
 records dark frames; B13 a specimen change clears the immersion drop (an objective change keeps it).

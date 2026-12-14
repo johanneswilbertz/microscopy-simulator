@@ -856,11 +856,14 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 @app.cell
 def _(
     AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, controls,
-    focus_drive, photobleaching, shutter, stage_view,
+    focus_drive, microscope, photobleaching, shutter, stage_view,
 ):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
-    transmitted = controls["illumination"].value == "Transmitted light"
+    # Specimens without a transmitted-light model (thick tissues, gel block): the transmitted-light
+    # controls are greyed out and ignored here, even if they were set for an earlier specimen.
+    _lamp_possible = microscope.has_transmitted_light_model(controls["specimen"].value)
+    transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     # Transmitted light shows one image (multi-channel is fluorescence only, for now).
     multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not transmitted
     # The LED microscope (AxioObserver) has no lasers and one cube; its channels switch LEDs.
@@ -883,7 +886,7 @@ def _(
         lasers_on_nm=_lasers_nm,
         leds_on_nm=_leds_nm,
         led_intensity_percent=tuple(float(controls["led_intensity_percent"].value[f"{nm:.0f} nm"]) for nm in _leds_nm),
-        illumination=controls["illumination"].value,
+        illumination="Transmitted light" if transmitted else "Fluorescence",
         lamp_percent=float(controls["lamp_percent"].value),
         condenser_na=round(float(controls["condenser_na"].value), 2),
         condenser=controls["condenser"].value,
@@ -894,7 +897,7 @@ def _(
         else ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
         for name, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]
     ]
-    if controls["transmitted_channel"].value["on"]:
+    if controls["transmitted_channel"].value["on"] and _lamp_possible:
         channel_settings.append(ChannelSetting(
             presets.TRANSMITTED_CHANNEL, 0.0, float(controls["transmitted_channel"].value["exposure_ms"])))
     if multi_channel:
@@ -1268,12 +1271,15 @@ def _(
         r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding-left:10px">{slider.text}</div>')
 
-    _transmitted = controls["illumination"].value == "Transmitted light"
+    # Thick tissues and the gel block have no transmitted-light model: its controls are greyed out.
+    _lamp_possible = microscope.has_transmitted_light_model(controls["specimen"].value)
+    _transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
     _chosen_model = presets.MICROSCOPES[controls["microscope"].value]
     _led = _chosen_model.led_source is not None
     _frame_names = ([n for n, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]]
-                    + ([presets.TRANSMITTED_CHANNEL] if controls["transmitted_channel"].value["on"] else [])
+                    + ([presets.TRANSMITTED_CHANNEL]
+                       if controls["transmitted_channel"].value["on"] and _lamp_possible else [])
                     if _multi else ["Camera"])
 
     # Layout (GUI research, docs/SPEC.md): an always-visible strip (focus, shutter, light path) above
@@ -1306,7 +1312,8 @@ def _(
         _shown(_item("acquisition_mode"), not _transmitted),
         _shown(_single_fluorescence, not _transmitted and not _multi),
         _shown(_multi_fluorescence, _multi),
-        _shown(_transmitted_card(framed=_multi), _transmitted or _multi),
+        _shown(_greyed(_transmitted_card(framed=_multi), _lamp_possible or not _multi,
+                       GREYED_OUT_REASONS["illumination"]), _transmitted or _multi),
         _shown(_item("exposure_ms"), not _multi),
     ], gap=1.1)
     # A specimen's own explanation (live worm, autofluorescence), shown with the hints.
@@ -1345,7 +1352,8 @@ def _(
         value=panel_tab["tab"], on_change=lambda tab: panel_tab.update(tab=tab),
     )
     _strip = mo.vstack([with_help("focus_drive", focus_drive, hints_on), with_help("shutter", shutter, hints_on),
-                        _item("illumination")], gap=0.8)
+                        _greyed(_item("illumination"), _lamp_possible, GREYED_OUT_REASONS["illumination"])],
+                       gap=0.8)
     panel = mo.vstack([
         mo.Html('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;background:#f9fafb">'
                 + _strip.text + "</div>"),

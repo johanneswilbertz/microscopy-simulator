@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from microscope_sim import presets
+from microscope_sim.didactic_help import GREYED_OUT_REASONS, HELP
 from microscope_sim.microscope import SPECIMEN_FACTORIES
 
 pytestmark = pytest.mark.browser
@@ -95,6 +96,38 @@ def test_transmitted_light_in_every_condenser_position(app):
     before = app.image_signature()
     app.radio("Illumination", "Fluorescence")
     app.settle(before, CHANGE_S, "fluorescence")
+
+
+def test_led_microscope_adds_a_transmitted_frame_in_multi_channel(app):
+    """B7: on the AxioObserver, ticking the transmitted-light frame in multi-channel mode raised
+    "give one value per light line that is on" in the browser (any specimen)."""
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    _choose(app, "Microscope", "Zeiss AxioObserver Z1", PREPARE_S)
+    app.tab("Light")
+    before = app.image_signature()
+    app.radio("Acquisition", "Multi-channel")
+    app.settle(before, PREPARE_S, "LED multi-channel")
+    before = app.image_signature()
+    app.checkbox(HELP["transmitted_channel_on"].label, True)
+    app.settle(before, PREPARE_S, "the transmitted frame")
+    assert _shows_a_picture(app)
+    app.checkbox(HELP["transmitted_channel_on"].label, False)
+    before = app.image_signature()
+    app.radio("Acquisition", "Single channel")
+    app.settle(before, CHANGE_S, "single channel")
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+
+
+def test_transmitted_light_is_greyed_out_for_thick_specimens(app):
+    """B7: the worm has no transmitted-light model; its reason shows, and goes again for cells."""
+    reason = GREYED_OUT_REASONS["illumination"][:40]
+    app.tab("Settings")
+    _choose(app, "Specimen", "C. elegans, live adult (muscle GFP, nuclear mCherry)", PREPARE_S)
+    app.wait(lambda: reason in app.text(), CHANGE_S, "the greyed-out reason for the worm")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.wait(lambda: reason not in app.text(), CHANGE_S, "the reason to disappear for the cells")
 
 
 def test_arrow_keys_move_the_fine_focus(app):

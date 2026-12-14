@@ -189,6 +189,7 @@ In the browser the ZIP is handed to the page as a `blob:` link (one memory copy)
 
 ### Transmitted light: brightfield, phase contrast, DIC *(implemented)*
 
+- **Which specimens:** the cell cultures, the bead slide and the microspheres. The thick specimens (worm, zebrafish embryo, *Arabidopsis* leaf) and the 100 µm bead block are fluorescence only: their transmitted-light controls are greyed out with the reason.
 - **Specimen optics:** cells are phase objects. Refractive indices from tomography (Schürmann et al. 2016): cytoplasm 1.360, nucleus 1.355, nucleoli 1.385, chromosomes 1.39; fixed cells in PBS (1.334) or mountant (1.46), live cells in culture medium (1.337). Delays are computed at 550 nm. A bead slide of 3 µm polystyrene (1.59) and silica (~1.46) beads shows that contrast follows the index difference: silica vanishes in mountant.
 - **Lamp and condenser (Köhler):** lamp intensity and condenser aperture (NA up to 0.9). Closing the aperture raises contrast and depth of field but costs resolution and light. The lamp is treated as harmless (no bleaching, no dose).
 - **Cells (fast path):** weak-object transfer functions for partially coherent light, slab by slab through the cell, so defocus, aperture and immersion aberration all act on the image. A focus change only recombines cached slab spectra (~45–75 ms per frame in the browser).
