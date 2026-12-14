@@ -76,9 +76,10 @@ def channel_acquisitions(
     acquisitions = {}
     for setting in channels:
         if setting.channel_name == TRANSMITTED_CHANNEL:  # lamp, turret, aperture and bias come from `base`
+            # Every laser and LED is off, so their per-line settings go too (one value per line that is on).
             acquisitions[setting.channel_name] = replace(
                 base, illumination="Transmitted light", exposure_ms=setting.exposure_ms, lasers_on_nm=(),
-                laser_power_mw=(), leds_on_nm=())
+                laser_power_mw=(), leds_on_nm=(), led_intensity_percent=())
             continue
         channel = CHANNELS[setting.channel_name]
         if mode == LED_SEQUENTIAL:  # the multiband cube of `base` stays; only this channel's LED is on

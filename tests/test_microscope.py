@@ -160,3 +160,12 @@ def test_multichannel_optics_are_ready_channel_by_channel_and_finish_in_the_back
         if microscope.optics_ready(far):
             break
     assert microscope.optics_ready(far)
+
+def test_transmitted_light_is_modelled_for_cells_and_beads_only():
+    """B7: the app greys out transmitted light for specimens without a model (thick tissues, the gel
+    block), which would otherwise show an empty, over-exposed lamp field."""
+    microscope = VirtualMicroscope(seed=0)
+    without = {name for name in SPECIMEN_FACTORIES if not microscope.has_transmitted_light_model(name)}
+    assert without == {name for name in SPECIMEN_FACTORIES
+                       if name.startswith(("C. elegans", "Zebrafish", "Arabidopsis", "Thick bead block"))}
+    assert microscope.has_transmitted_light_model(CELLS) and microscope.has_transmitted_light_model(BEADS)
