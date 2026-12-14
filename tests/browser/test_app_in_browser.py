@@ -274,3 +274,4 @@ def test_the_snapshot_downloads_image_raw_data_and_settings(app, browser, tmp_pa
     assert any(n.endswith(".png") for n in names)
     assert any(n.endswith((".tif", ".tiff")) for n in names)
     assert any(n.endswith(".json") for n in names)
+    assert "metadata.csv" in names  # B2: the table students open in Excel

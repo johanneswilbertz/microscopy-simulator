@@ -10,6 +10,9 @@ A snapshot holds three kinds of files, because they answer different questions:
   way ImageJ / Fiji reads it, so their measurements and scale bars come out in micrometers.
 - `metadata.json`: the microscope, objective, light, camera and position that made the
   frames, and what the frames show (brightest pixel, saturation, bleaching, light dose).
+- `metadata.csv`: the same values as a two-column table (setting; value) that opens in
+  Excel: units in the setting name, channel settings prefixed with the channel
+  ("GFP: exposure_ms"). JSON is for scripts, CSV for students.
 
 A recorded Z-stack is exported the same way, with one multi-page TIFF per channel that
 ImageJ / Fiji opens as a calibrated stack (pixel size and Z step), the Results picture as
@@ -18,6 +21,7 @@ shown, and the stack's plan and cost in the metadata.
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import re
@@ -247,8 +251,44 @@ def png_with_scale_bar(rgb: np.ndarray, bar_um: float, field_of_view_um: float, 
     return buffer.getvalue()
 
 
+def _csv_text(value) -> str:
+    """One cell: numbers as Python writes them, lists joined by ' / ', None empty."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (list, tuple)):
+        return " / ".join(_csv_text(item) for item in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def _csv_rows(value, path: tuple[str, ...]) -> list[tuple[str, str]]:
+    """(setting, value) rows of nested metadata, keys joined by ': '. The "channels"
+    level is left out, so channel rows start with the channel name ("GFP: exposure_ms")."""
+    if not isinstance(value, dict):
+        return [(": ".join(path), _csv_text(value))]
+    rows = []
+    for key, item in value.items():
+        rows += _csv_rows(item, path if (not path and key == "channels") else (*path, str(key)))
+    return rows
+
+
+def metadata_csv(metadata: dict) -> bytes:
+    """The metadata as a two-column table for Excel. Semicolon-separated with a `sep=;` first
+    line, which Excel follows in any language setting (French Excel reads ',' as the decimal
+    mark). Encoded for Windows Excel (cp1252; the metadata is plain text)."""
+    buffer = io.StringIO()
+    buffer.write("sep=;\r\n")
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
+    writer.writerow(["setting", "value"])
+    writer.writerows(_csv_rows(metadata, ()))
+    return buffer.getvalue().encode("cp1252", errors="replace")
+
+
 def snapshot_zip(png: bytes, frames_adu: dict[str, np.ndarray], metadata: dict) -> bytes:
-    """One ZIP: image.png, one raw TIFF per channel and metadata.json."""
+    """One ZIP: image.png, one raw TIFF per channel, metadata.json and metadata.csv."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("image.png", png)
@@ -256,6 +296,7 @@ def snapshot_zip(png: bytes, frames_adu: dict[str, np.ndarray], metadata: dict) 
             channel = metadata["channels"][name]
             archive.writestr(channel["file"], tiff_bytes(adu, channel["pixel_size_at_sample_um"]))
         archive.writestr("metadata.json", json.dumps(metadata, indent=2, ensure_ascii=False))
+        archive.writestr("metadata.csv", metadata_csv(metadata))
     return buffer.getvalue()
 
 
@@ -359,7 +400,7 @@ def zstack_metadata(
 
 
 def zstack_zip(png: bytes, stack: ZStack, metadata: dict) -> bytes:
-    """One ZIP: image.png, one multi-page TIFF per channel and metadata.json.
+    """One ZIP: image.png, one multi-page TIFF per channel, metadata.json and metadata.csv.
 
     The TIFFs are stored uncompressed: camera noise barely compresses, and deflating
     tens of megabytes would take seconds in the browser.
@@ -372,4 +413,5 @@ def zstack_zip(png: bytes, stack: ZStack, metadata: dict) -> bytes:
             archive.writestr(metadata["channels"][name]["file"], data, compress_type=zipfile.ZIP_STORED)
             del data  # one channel's TIFF in memory at a time
         archive.writestr("metadata.json", json.dumps(metadata, indent=2, ensure_ascii=False))
+        archive.writestr("metadata.csv", metadata_csv(metadata))
     return buffer.getvalue()
