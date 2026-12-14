@@ -137,3 +137,11 @@ def test_the_led_view_shows_the_same_specimen_with_an_even_field():
     assert illumination.min() > 0.85  # a laser beam falls off far more toward the corners
     image = microscope.acquire(settings)
     assert image.shape == (512, 512) and image.max() > image.min()
+
+
+def test_the_470_nm_led_excites_neighbouring_dyes_only_slightly():
+    """B18 (README numbers): through the multiband set 90 HE, per molecule the 470 nm LED
+    gives mCherry ~1.6 % and DAPI ~0.06 % of EGFP's signal."""
+    photons = VirtualMicroscope(seed=0).dye_photons(_led())
+    assert 0.010 < photons["mCherry"] / photons["EGFP"] < 0.025
+    assert 0.0002 < photons["DAPI"] / photons["EGFP"] < 0.002

@@ -196,3 +196,17 @@ def test_led_microscope_takes_a_transmitted_frame_in_multi_channel(microscope):
     image = microscope.acquire(lamp)
     assert np.median(image) > 5 * np.median(microscope.acquire(frames["GFP"]))  # bright lamp background
     assert frames["GFP"].leds_on_nm == (470.0,) and frames["GFP"].led_intensity_percent == 20.0  # unchanged
+
+
+def test_egfp_bleeds_into_the_mcherry_channel_only_with_simultaneous_excitation():
+    """B18 (README numbers): at equal laser powers, 488 nm light during the mCherry frame
+    makes EGFP add ~9 % of its green signal there; sequentially 561 nm alone hardly excites it."""
+    microscope = VirtualMicroscope(seed=0)
+    base = AcquisitionSettings(CELLS, "63x / 1.40 Oil", 0.0, 1.0, 100.0)
+    channels = [ChannelSetting(name, 1.0, 100.0) for name in ("DAPI", "GFP", "mCherry")]
+    share = {}
+    for mode in (SEQUENTIAL, SIMULTANEOUS):
+        photons = {n: microscope.dye_photons(s) for n, s in channel_acquisitions(base, channels, mode).items()}
+        share[mode] = photons["mCherry"]["EGFP"] / photons["GFP"]["EGFP"]
+    assert share[SEQUENTIAL] < 1e-5
+    assert 0.07 < share[SIMULTANEOUS] < 0.11
