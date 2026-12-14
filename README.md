@@ -99,6 +99,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Resolution** follows from the PSF itself; the readout uses the Rayleigh criterion $d = 0.61\,\lambda / \text{NA}$.
 - **Immersion mismatch:**
   - **Which medium reaches the lens:** a drop of water or oil bridges gaps up to ~1 mm. A 10x lens stays in air whatever is on the coverslip; a 40x dry lens dips into a drop.
+  - **The drop stays on the slide:** changing the objective keeps it (a dry lens may then dip into it); a new specimen is a new slide, so the medium returns to *None (air)*.
   - **Total internal reflection** limits the usable aperture to $\text{NA}_\text{eff} = \min(\text{NA}, n_\text{medium})$, so an oil objective without oil collects less light and resolves less.
   - **Spherical aberration** comes from the optical path difference through the gap, $t\,(\sqrt{n_\text{act}^2 - s^2} - \sqrt{n_\text{des}^2 - s^2})$, with $s = n\sin\theta$. The least-squares piston and defocus are removed, because the student can refocus. The result is ~10 waves rms for a 63x/1.40 oil lens in air, against < 0.07 waves for a diffraction-limited lens.
 
