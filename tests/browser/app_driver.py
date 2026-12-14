@@ -42,15 +42,19 @@ class App:
 
     def wait(self, condition, timeout_s: float, what: str, poll_s: float = 0.5):
         """Poll until `condition()` is true; fail with `what` (and any browser errors) after the timeout."""
-        deadline, errors_before = time.monotonic() + timeout_s, len(self.browser.errors)
+        deadline, errors_before, last_problem = time.monotonic() + timeout_s, len(self.browser.errors), None
         while time.monotonic() < deadline:
             if len(self.browser.errors) > errors_before:  # Python failed: no need to wait any longer
                 raise AssertionError(f"error in the browser while waiting for {what}:\n\n"
                                      + "\n\n".join(self.browser.errors[errors_before:]))
-            if condition():
-                return
+            try:
+                if condition():
+                    return
+            except RuntimeError as problem:  # e.g. the page is still loading: not ready yet
+                last_problem = problem
             time.sleep(poll_s)
-        raise AssertionError(f"timed out after {timeout_s:.0f} s waiting for {what}")
+        raise AssertionError(f"timed out after {timeout_s:.0f} s waiting for {what}"
+                             + (f" (last JavaScript error: {last_problem})" if last_problem else ""))
 
     def open(self, url: str, timeout_s: float = 600.0) -> None:
         """Load the page and wait until Python in the browser has drawn the first image."""

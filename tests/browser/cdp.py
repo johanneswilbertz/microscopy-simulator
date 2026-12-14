@@ -39,7 +39,7 @@ _DEEP_JS = """
 function deepAll(sel, root=document) { let out = [...root.querySelectorAll(sel)];
   for (const el of root.querySelectorAll('*')) if (el.shadowRoot) out = out.concat(deepAll(sel, el.shadowRoot));
   return out; }
-function deepText() { let t = document.body.innerText || '';  // also the text inside nested widgets
+function deepText() { let t = (document.body && document.body.innerText) || '';  // also the text inside nested widgets
   for (const el of deepAll('*')) if (el.shadowRoot)
     t += '\\n' + [...el.shadowRoot.children].map(c => c.innerText || '').join('\\n');
   return t; }
@@ -160,7 +160,8 @@ class Browser:
         result = self.call("Runtime.evaluate", expression=_DEEP_JS + expression, returnByValue=True,
                            awaitPromise=True)
         if "exceptionDetails" in result:
-            raise RuntimeError(result["exceptionDetails"].get("text", "JavaScript error"))
+            details = result["exceptionDetails"]
+            raise RuntimeError(details.get("exception", {}).get("description") or details.get("text", "JavaScript error"))
         return result["result"].get("value")
 
     def screenshot(self, path: Path) -> None:
