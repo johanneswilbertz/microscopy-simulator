@@ -199,6 +199,8 @@ def test_recorded_stack_exports_its_plan_cost_and_raw_planes():
     assert z["planes"] == 3 and z["focus_positions_um"] == [0.0, 2.0, 4.0] and z["z_step_um"] == 2.0
     assert z["z_step_in_sample_um"] == pytest.approx(2.0 * microscope.axial_scale(settings), abs=1e-3)
     assert z["nyquist_step_um"] == pytest.approx(cost.nyquist_step_um, abs=1e-3)
+    # B16: both steps are focus travel; their "_in_sample_um" twins compare them in the sample
+    assert z["nyquist_step_in_sample_um"] == pytest.approx(cost.nyquist_step_um * z["axial_scale"], abs=2e-3)
     assert z["fluorescence_remaining_after_percent"] == {"EGFP": 90.0} and z["shutter"] == "open"
     channel = metadata["channels"]["Camera"]
     assert channel["file"] == "Camera_stack.tif" and channel["exposure_ms"] == 120.0

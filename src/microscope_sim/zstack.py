@@ -67,7 +67,7 @@ class ZStackCost:
     light_on_s: float  # time the sample is lit (simultaneous excitation: the whole cycle)
     fluorescence_remaining: dict[str, float]  # estimated mean fraction left after the stack, per dye
     dose_j_per_cm2: float | None  # added 488 nm-equivalent dose, most exposed cell in view (None: no living cells)
-    nyquist_step_um: float  # largest Z step without axial aliasing
+    nyquist_step_um: float  # largest Z step without axial aliasing (focus-drive travel, like the step)
     undersampled: bool  # the step is larger than nyquist_step_um
     lens_touches_coverslip: bool  # a plane drives the objective into the coverslip
 
@@ -95,14 +95,19 @@ def light_on_per_cycle_s(schedule: Schedule, cycle_s: float) -> float:
 
 
 def axial_nyquist_step_for(microscope: VirtualMicroscope, acquisitions: dict[str, AcquisitionSettings]) -> float:
-    """Strictest axial Nyquist step over all frames and dyes they show.
+    """Strictest axial Nyquist step over all frames and dyes they show, in focus-drive
+    travel (the unit of the Z step and the focus readout).
 
-    Uses each dye's emission wavelength, the usable NA (immersion mismatch
-    lowers it) and the objective's design immersion index.
+    Uses each dye's emission wavelength, the usable NA (immersion mismatch lowers it)
+    and the index n of the medium actually under the lens (the design immersion when
+    matched). Paraxially, focusing in that medium is what the drive does: the focal
+    plane in the sample moves `axial_scale` times as far, and so does this step
+    (microscope.axial_scale; ~2 lambda n / NA^2 at low NA in either unit system).
     """
     steps = []
     for settings in acquisitions.values():
-        n = OBJECTIVES[settings.objective_name].immersion.refractive_index
+        objective = OBJECTIVES[settings.objective_name]
+        n = (microscope.lens_medium(settings) or objective.immersion).refractive_index
         na = microscope.effective_numerical_aperture(settings)
         labels = microscope.visible_dyes(settings) or microscope.specimen(settings.specimen_name).labels
         wavelengths_nm = [microscope.imaging_wavelength_nm(settings, label) for label in labels]

@@ -1842,13 +1842,17 @@ def _(
         _left = _left if shutter_open else "unchanged (shutter closed: no light on the sample)"
         if not shutter_open:  # always: otherwise the student records a stack of noise by mistake
             _warnings.append(("warn", ZSTACK_WARNINGS["shutter_closed"]))
+        # Step and Nyquist step are focus travel; with an index mismatch the sample moves axial_scale x as far.
+        _scale = microscope.axial_scale(next(iter(live_setup["acquisitions"].values())))
+        _in_sample = "" if abs(_scale - 1.0) < 0.005 else (
+            f" (step {zstack_plan.z_step_um * _scale:.2f} and Nyquist {_c.nyquist_step_um * _scale:.2f} µm in the sample)")
         _rows = (
             f"| Range | {zstack_plan.bottom_um:+.2f} to {zstack_plan.top_um:+.2f} µm, **{_c.n_planes} planes** |\n"
             f"| Time | **{_c.duration_s:.1f} s** (light on {_c.light_on_s:.1f} s) |\n"
             f"| Fluorescence left after | {_left} |\n"
             + ("" if _c.dose_j_per_cm2 is None or _lamp_only else
                f"| Light dose, most exposed live cell | **{_c.dose_j_per_cm2:.1f} J/cm²** |\n")
-            + f"| Axial Nyquist step | {_c.nyquist_step_um:.2f} µm |\n"
+            + f"| Axial Nyquist step | {_c.nyquist_step_um:.2f} µm of focus travel{_in_sample} |\n"
         )
         if _c.lens_touches_coverslip:  # always: it would damage the microscope
             _warnings.append(("danger", ZSTACK_WARNINGS["lens_contact"]))
