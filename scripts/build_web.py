@@ -1,4 +1,4 @@
-"""Build the browser (WebAssembly) version of the simulator into site/.
+r"""Build the browser (WebAssembly) version of the simulator into site/.
 
 Run from the repository root:
 
