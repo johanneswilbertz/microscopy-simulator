@@ -533,15 +533,21 @@ FOCUS_WARNINGS: dict[str, str] = {
     "the coverslip or scratches the front lens. Turn the coarse focus back down.",
 }
 
+# {liquid} and {lens}: the objective's own medium, from IMMERSION_LIQUIDS.
 IMMERSION_WARNINGS: dict[str, str] = {
-    "missing": "No immersion oil under this oil objective! Light steeper than the critical angle "
+    "missing": "No {liquid} under this {lens} objective! Light steeper than the critical angle "
     "is lost (usable NA {na_eff:.2f}) and the rest suffers {rms_waves:.0f} waves of spherical "
-    "aberration: the image is dim and blurred however you focus. Apply immersion oil.",
-    "wrong_liquid": "Wrong immersion liquid for this objective (usable NA {na_eff:.2f}, "
+    "aberration: the image is dim and blurred however you focus. Apply {liquid}.",
+    "wrong_liquid": "Wrong immersion liquid: this objective needs {liquid} (usable NA {na_eff:.2f}, "
     "{rms_waves:.0f} waves of spherical aberration). Use the medium written on the objective.",
     "liquid_on_dry_lens": "This dry objective dips into the immersion liquid: {rms_waves:.1f} waves "
     "of spherical aberration blur the image, and oil on a dry lens must be cleaned off. "
     "Remove the drop (choose 'None') when using dry objectives.",
+}
+# Design medium of an immersion objective (presets.IMMERSION_MEDIA name) -> (liquid, lens) words.
+IMMERSION_LIQUIDS: dict[str, tuple[str, str]] = {
+    "Immersion oil": ("immersion oil", "oil"),
+    "Water": ("water", "water-immersion"),
 }
 
 

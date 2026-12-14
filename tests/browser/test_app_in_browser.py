@@ -152,6 +152,44 @@ def test_photobleaching_sets_the_display_range(app):
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
+IMMERSION_NOTES = ("Wrong immersion liquid", "No immersion oil under", "No water under", "dips into the immersion")
+
+
+def _immersion_note_is(app, expected: str | None) -> bool:
+    """Exactly the expected immersion note (or none) is on the page."""
+    text = app.text()
+    return all((note == expected) == (note in text) for note in IMMERSION_NOTES)
+
+
+def test_immersion_notes_follow_the_medium_and_a_new_slide_clears_the_drop(app):
+    """B11: the note follows every medium change; B12: a water lens asks for water;
+    B13: an objective change keeps the drop, a specimen change (new slide) clears it."""
+    medium = HELP["immersion"].label
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    _choose(app, "Microscope", "Zeiss AxioObserver Z1", PREPARE_S)
+    app.tab("Objective")
+    _choose(app, "Objective", "63x / 1.40 Oil, WD 0.19 mm", PREPARE_S)
+    for liquid, note in [("Water", "Wrong immersion liquid"), ("Immersion oil", None),
+                         ("None (air)", "No immersion oil under"), ("Immersion oil", None),
+                         ("Water", "Wrong immersion liquid")]:
+        _choose(app, medium, liquid, PREPARE_S)
+        app.wait(lambda: _immersion_note_is(app, note), CHANGE_S, f"the note for {liquid}: {note}")
+    _choose(app, "Objective", "63x / 1.20 Water Corr, WD 0.28 mm", PREPARE_S)
+    assert app.selected(medium) == "Water"  # the drop stays on the coverslip
+    _choose(app, medium, "None (air)", PREPARE_S)
+    app.wait(lambda: _immersion_note_is(app, "No water under"), CHANGE_S, "the water lens asking for water")
+    assert "oil" not in app.text().split("No water under")[1][:300]
+    _choose(app, medium, "Water", PREPARE_S)
+    app.tab("Settings")
+    _choose(app, "Specimen", "Live cells (Hoechst, EGFP, mito-mCherry)", PREPARE_S)
+    app.tab("Objective")
+    app.wait(lambda: app.selected(medium) == "None (air)", CHANGE_S, "a new slide without the drop")
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+
+
 def test_arrow_keys_move_the_fine_focus(app):
     start_um = app.focus_um()
     app.fine_focus(+3)

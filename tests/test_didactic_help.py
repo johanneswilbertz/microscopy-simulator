@@ -130,3 +130,17 @@ def test_specimen_notes_belong_to_specimens_and_stay_short():
     for name, note in SPECIMEN_NOTES.items():
         assert name in SPECIMEN_FACTORIES
         assert 0 < len(note) < 700
+
+
+def test_immersion_notes_name_the_objectives_own_liquid():
+    """B12: a water lens in air must ask for water, not oil; every immersion lens has its words."""
+    from microscope_sim.didactic_help import IMMERSION_LIQUIDS, IMMERSION_WARNINGS
+    from microscope_sim.presets import AIR, OBJECTIVES
+
+    for objective in OBJECTIVES.values():
+        if objective.immersion != AIR:
+            assert objective.immersion.name in IMMERSION_LIQUIDS, objective.name
+    for status in ("missing", "wrong_liquid"):
+        liquid, lens = IMMERSION_LIQUIDS["Water"]
+        text = IMMERSION_WARNINGS[status].format(liquid=liquid, lens=lens, na_eff=1.0, rms_waves=19.0)
+        assert "water" in text and "oil" not in text, text

@@ -80,7 +80,7 @@ def _():
         illumination_schedule, illumination_time_s,
     )
     from microscope_sim.didactic_help import (
-        FOCUS_WARNINGS, HELP, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+        FOCUS_WARNINGS, HELP, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_BLEACHING_NOTE, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         RESULTS_MEMORY_NOTE,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
@@ -111,7 +111,7 @@ def _():
         AcquisitionSettings, ChannelHistogram, ChannelSetting, DISPLAY_BLEACHING_NOTE, DISPLAY_CLIPPED_NOTE,
         DISPLAY_CLIPPED_SIDES,
         EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
-        IMMERSION_WARNINGS, Image,
+        IMMERSION_LIQUIDS, IMMERSION_WARNINGS, Image,
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
@@ -153,6 +153,9 @@ def _(VirtualMicroscope, in_browser, mo):
     # photobleaching is on (fixed levels show the fading). Set by the photobleaching
     # switch and a specimen change; the student can still choose either by hand.
     get_display_range, set_display_range = mo.state("Auto contrast")
+    # Immersion drop on the coverslip (dropdown label). A new specimen is a new slide: the
+    # drop goes with the old one ("None (air)"). An objective change keeps it (it stays on the glass).
+    get_immersion, set_immersion = mo.state("None (air)")
     # Z-stacks: the stored bottom and top focus positions (None until set), the
     # recorded stacks shown in the Results tab (oldest first, each with the
     # settings it was recorded with), and a counter that closes the shutter
@@ -168,9 +171,9 @@ def _(VirtualMicroscope, in_browser, mo):
     panel_tab = {"tab": "Settings"}  # the open control tab (Settings / Objective / Light / ...), kept the same way
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
-        get_bleach_version, get_bleaching_default, get_display_range, get_live_stops, get_manual_levels,
+        get_bleach_version, get_bleaching_default, get_display_range, get_immersion, get_live_stops, get_manual_levels,
         get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, panel_tab,
-        set_bleach_version, set_bleaching_default, set_display_range, set_live_stops, set_manual_levels,
+        set_bleach_version, set_bleaching_default, set_display_range, set_immersion, set_live_stops, set_manual_levels,
         set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top, shown_frames, view_tab,
         zstack_clicks,
     )
@@ -490,7 +493,7 @@ def _(anywidget, mo, traitlets):
 @app.cell
 def _(
     EXCITATION_MODES, FocusDrive, HELP, ILLUMINATIONS, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope,
-    mo, presets, set_bleaching_default, set_display_range, set_manual_levels, shown_frames,
+    mo, presets, set_bleaching_default, set_display_range, set_immersion, set_manual_levels, shown_frames,
 ):
     # Student controls live in two dictionaries; every key must have an entry in
     # HELP. mo.ui.dictionary (not a plain dict) is required: marimo only re-runs
@@ -507,6 +510,7 @@ def _(
     def _on_specimen(name):
         set_bleaching_default(False)  # photobleaching starts off for every specimen ...
         set_display_range("Auto contrast")  # ... so the display starts in Auto (no stale manual levels)
+        set_immersion("None (air)")  # a new slide: the immersion drop stayed on the old one
         # Each specimen has its own stage travel (a 1 mm worm needs more than a cell culture).
         limit_um = microscope.stage_limit_um(name)
         stage_view.widget.stage_limit_um = limit_um
@@ -529,10 +533,6 @@ def _(
             )
             for name, model in presets.MICROSCOPES.items()
         }),
-        "immersion": mo.ui.dropdown(
-            options={"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"},
-            value="None (air)", label=HELP["immersion"].label,
-        ),
         "illumination": mo.ui.radio(
             options=list(ILLUMINATIONS), value=ILLUMINATIONS[0], inline=True, label=HELP["illumination"].label,
             # Lamp and fluorescence images differ ~100x in brightness: start again from auto levels.
@@ -703,6 +703,20 @@ def _(HELP, get_bleaching_default, levels_from_image, manual_range_label, mo, se
         value=get_bleaching_default(), label=HELP["photobleaching"].label, on_change=_on_photobleaching,
     )
     return (photobleaching,)
+
+
+@app.cell
+def _(HELP, get_immersion, mo, set_immersion):
+    # Immersion medium in its own cell, rebuilt (cleared to "None (air)") by a specimen change:
+    # a dropdown cannot be changed from code. The choice is remembered in the state, so a
+    # rebuild for any other reason keeps it.
+    _options = {"None (air)": "Air", "Water": "Water", "Immersion oil": "Immersion oil"}
+    _labels = {value: label for label, value in _options.items()}
+    immersion = mo.ui.dropdown(
+        options=_options, value=get_immersion(), label=HELP["immersion"].label,
+        on_change=lambda value: set_immersion(_labels[value]),
+    )
+    return (immersion,)
 
 
 @app.cell
@@ -881,7 +895,7 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 @app.cell
 def _(
     AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, controls,
-    focus_drive, microscope, photobleaching, shutter, stage_view,
+    focus_drive, immersion, microscope, photobleaching, shutter, stage_view,
 ):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
@@ -906,7 +920,7 @@ def _(
         exposure_ms=float(controls["exposure_ms"].value),
         binning=int(controls["binning"].value),
         stage_xy_um=tuple(float(v) for v in stage_view.widget.stage_um),
-        immersion_name=controls["immersion"].value,
+        immersion_name=immersion.value,
         filter_cube_name=_cube if _cube in _model.filter_cube_names else _model.filter_cube_names[0],
         lasers_on_nm=_lasers_nm,
         leds_on_nm=_leds_nm,
@@ -1198,7 +1212,7 @@ def _(
 @app.cell
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
-    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls,
+    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion,
     DISPLAY_BLEACHING_NOTE, display_controls, display_range, focus_drive, get_z_bottom, get_z_top, html, live_zstack,
     manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
@@ -1352,7 +1366,7 @@ def _(
                                _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
         # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
         "Objective": mo.vstack([_turrets, _greyed(
-            _item("immersion"), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
+            with_help("immersion", immersion, hints_on), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
             GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
         "Light": _light_tab,
         "Camera": mo.vstack([
@@ -1401,7 +1415,7 @@ def _(
 
 @app.cell
 def _(
-    DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
+    DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
     NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, excitation_band_edges_nm,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, display_clipping,
     acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
@@ -1413,9 +1427,10 @@ def _(
     # Warnings follow the didactic-hints switch: with hints off, students must
     # recognize a missing immersion medium from the image alone.
     _status = microscope.immersion_status(settings)
+    _liquid, _lens = IMMERSION_LIQUIDS.get(presets.OBJECTIVES[settings.objective_name].immersion.name, ("", ""))
     _warning = "" if _status == "ok" or not hints_on else mo.callout(
         mo.md(IMMERSION_WARNINGS[_status].format(
-            na_eff=microscope.effective_numerical_aperture(settings),
+            liquid=_liquid, lens=_lens, na_eff=microscope.effective_numerical_aperture(settings),
             rms_waves=microscope.rms_aberration_waves(settings),
         )),
         kind="warn",
