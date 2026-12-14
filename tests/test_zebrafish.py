@@ -112,6 +112,16 @@ def test_muscle_avoids_the_notochord_and_forms_forward_pointing_chevrons(embryo)
         assert np.min(np.abs(found - shifted)) < 3.0
 
 
+def test_muscle_outside_the_drawn_rows_gives_no_intervals(embryo):
+    """A window along the muscle's length but beside the body (below the yolk, where the
+    63x lens looked) has no muscle rows: no intervals, instead of an IndexError."""
+    muscle = _layer(embryo, "muscle")
+    x_um = np.arange(-900.0, -700.0, 1.0)
+    y_um = np.arange(300.0, 400.0, 1.0)  # far beyond the body's half-height
+    rows, cols, intervals = muscle.columns(x_um, y_um)
+    assert rows.stop - rows.start == 0 and intervals == []
+
+
 def test_lens_and_notochord_are_darker_than_the_tissue_around_them(embryo):
     """Tissue autofluorescence (the same dye as the yolk) shows the eye's lens and the notochord dark."""
     auto = embryo.only(AUTOFLUORESCENCE)

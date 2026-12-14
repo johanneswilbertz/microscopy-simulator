@@ -243,6 +243,8 @@ class EmbryoLayer:
         d_um = -y_rel_um[rows, None] - axis_um[None, :]
         s_um = np.broadcast_to(s_um, d_um.shape)
         if self.kind == "muscle":
+            if not d_um.size:  # no muscle in these rows or columns (e.g. a window beside the body)
+                return rows, cols, []
             pixel_um = float(x_um[1] - x_um[0]) if len(x_um) > 1 else 1.0
             return rows, cols, _muscle_intervals(self, s_um, d_um, pixel_um)
         intervals = {"body": _body_intervals, "notochord": _notochord_intervals, "eye": _eye_intervals}[self.kind]
