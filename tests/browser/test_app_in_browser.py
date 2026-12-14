@@ -221,6 +221,21 @@ def test_changing_the_microscope_resets_imaging_settings_but_keeps_the_spot(app)
     app.fine_focus(-2)
 
 
+def test_transmitted_light_on_the_axioobserver_starts_unsaturated(app):
+    """B14: the AxioObserver's own default lamp setting keeps its 10x brightfield image off the full well."""
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    _choose(app, "Microscope", "Zeiss AxioObserver Z1", PREPARE_S)
+    before = app.image_signature()
+    app.radio("Illumination", "Transmitted light")
+    app.settle(before, PREPARE_S, "transmitted light")
+    app.wait(lambda: "saturated 0.00 %" in app.text(), CHANGE_S, "an unsaturated brightfield image")
+    before = app.image_signature()
+    app.radio("Illumination", "Fluorescence")
+    app.settle(before, CHANGE_S, "fluorescence")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+
+
 def test_arrow_keys_move_the_fine_focus(app):
     start_um = app.focus_um()
     app.fine_focus(+3)

@@ -598,7 +598,10 @@ class MicroscopeModel:
     """One microscope the student can work at: the objectives on its nosepiece (keys of
     OBJECTIVES, in turret order), the lens in place when the student sits down, its
     fluorescence light source (None: the teaching lasers, LASER_LINES_NM) and its filter
-    cubes (keys of LIGHT_PATHS) and its camera."""
+    cubes (keys of LIGHT_PATHS), its camera, and the transmitted-light lamp setting it
+    starts with: one that fills about half the camera range with its default lens.
+    Background photons per pixel scale with 1/magnification^2, so a 10x needs ~16x
+    less lamp than a 40x (AUDIT B14)."""
 
     name: str
     objective_names: tuple[str, ...]
@@ -606,6 +609,7 @@ class MicroscopeModel:
     led_source: "LedSource | None" = None
     filter_cube_names: tuple[str, ...] = tuple(FILTER_CUBES)
     camera: Camera = SCMOS_CAMERA
+    lamp_default_percent: float = LAMP_DEFAULT_PERCENT
 
     def __post_init__(self) -> None:
         if self.default_objective not in self.objective_names:
@@ -622,7 +626,7 @@ MICROSCOPES: dict[str, MicroscopeModel] = {
         # field than the 40x at the same resolution; three colors ~800 MB, "Large setup").
         MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
                         "10x / 0.45 Dry, WD 1.4 mm", led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,),
-                        camera=ORCA_FLASH4_LT_CAMERA),
+                        camera=ORCA_FLASH4_LT_CAMERA, lamp_default_percent=2.0),  # ~48 % of the range
     )
 }
 
