@@ -65,7 +65,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Snapshot + metadata export (PNG as shown, raw 16-bit TIFF per channel for Fiji, settings as JSON)
 - [x] Z-stack export (multi-page TIFF per channel, calibrated in X, Y and Z for Fiji, with the stack's plan and cost)
 - [ ] Guided challenges
-- [ ] End-to-end browser tests
+- [x] End-to-end browser tests
 
 ---
 
@@ -290,6 +290,15 @@ Build and preview the browser (WebAssembly) version that students use:
 ```
 
 Then open http://127.0.0.1:8000. GitHub Actions runs the tests and this build for every pull request; publishing to GitHub Pages is switched on with the repository variable `DEPLOY_PAGES = true`.
+
+End-to-end browser tests (`tests/browser/`) open the browser version in a headless Edge or Chrome and use it like a student: the app starts, every specimen loads, every objective, filter cube and condenser position gives an image, multi-channel, the arrow-key focus, a Z-stack with its projections, and the snapshot download. The browser runs 32-bit Python (Pyodide), where some numpy calls fail that pass in the normal tests; the page then shows no error, the image simply does not change. Each browser test therefore also fails on any Python error in the browser and prints its traceback. They take a few minutes, so plain `pytest` skips them:
+
+```
+.venv\Scripts\python -m pytest tests\browser --browser             (builds site\ first)
+.venv\Scripts\python -m pytest tests\browser --browser --site site (uses the existing build)
+```
+
+GitHub Actions runs them for every pull request on the site it has just built; screenshots of failures are kept with the run (Artifacts, `e2e-screenshots`). No extra package is needed: the tests drive the browser through its DevTools protocol with `websockets`, which comes with marimo. Set `BROWSER_PATH` if Edge or Chrome is installed somewhere unusual.
 
 Check the physics against closed-form theory and redraw the paper's validation figures (needs matplotlib, development only; the same checks run in pytest via `tests/test_validation.py`):
 
