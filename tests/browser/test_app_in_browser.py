@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from microscope_sim import presets
-from microscope_sim.didactic_help import GREYED_OUT_REASONS, HELP
+from microscope_sim.didactic_help import DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP
 from microscope_sim.microscope import SPECIMEN_FACTORIES
 
 pytestmark = pytest.mark.browser
@@ -128,6 +128,28 @@ def test_transmitted_light_is_greyed_out_for_thick_specimens(app):
     app.wait(lambda: reason in app.text(), CHANGE_S, "the greyed-out reason for the worm")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
     app.wait(lambda: reason not in app.text(), CHANGE_S, "the reason to disappear for the cells")
+
+
+def test_photobleaching_sets_the_display_range(app):
+    """B8: Auto contrast by default; photobleaching on gives Manual with a note, off gives Auto
+    again; a new specimen turns photobleaching off and the display back to Auto."""
+    bleaching, display = HELP["photobleaching"].label, HELP["display_range"].label
+    note = DISPLAY_BLEACHING_NOTE.strip("*")[:40]
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    assert not app.is_checked(bleaching) and app.selected(display) == "Auto contrast"
+    app.checkbox(bleaching, True)
+    app.wait(lambda: app.selected(display) == "Manual", CHANGE_S, "Manual display with photobleaching on")
+    app.wait(lambda: note in app.text(), CHANGE_S, "the note why the display is Manual")
+    app.checkbox(bleaching, False)
+    app.wait(lambda: app.selected(display) == "Auto contrast", CHANGE_S, "Auto contrast with photobleaching off")
+    assert note not in app.text()
+    app.checkbox(bleaching, True)
+    app.wait(lambda: app.selected(display) == "Manual", CHANGE_S, "Manual display again")
+    _choose(app, "Specimen", "Live cells (Hoechst, EGFP, mito-mCherry)", PREPARE_S)
+    app.wait(lambda: app.selected(display) == "Auto contrast", CHANGE_S, "Auto contrast for the new specimen")
+    assert not app.is_checked(bleaching)
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
 def test_arrow_keys_move_the_fine_focus(app):

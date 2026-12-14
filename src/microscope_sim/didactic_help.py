@@ -278,8 +278,8 @@ HELP: dict[str, HelpEntry] = {
         image="The field dims fastest in the middle, where the round laser beam is strongest, and "
         "through the whole depth. The beam is wider than the view: move the stage to see a round "
         "bleached spot, and its soft edge reaching sample you have not looked at yet.",
-        trade_offs="On for live cells; off (practice mode) for fixed samples, though real ones bleach "
-        "too. Switching off keeps past bleaching. Use the lowest usable power.",
+        trade_offs="Off at start (practice); real samples always bleach. On sets the display to Manual "
+        "(fading shows). Off keeps past bleaching. Use the lowest usable power.",
     ),
     "binning": HelpEntry(
         label="Camera binning",
@@ -293,9 +293,9 @@ HELP: dict[str, HelpEntry] = {
         label="Display range",
         physics="Maps the camera's 0-65,535 grey levels to the 256 levels of the screen. "
         "This changes only the display, never the recorded data.",
-        image="'Manual' (the default) keeps the black and white levels fixed (one pair per channel, "
-        "first set from the image). 'Auto contrast' re-stretches every frame from its darkest to "
-        "brightest pixels.",
+        image="'Auto contrast' (the default in the live view) re-stretches every frame from its darkest "
+        "to brightest pixels. 'Manual' keeps the black and white levels fixed (one pair per channel, "
+        "first set from the image); the live view switches to it while photobleaching is on.",
         trade_offs="Auto contrast can make a noisy, nearly empty image look bright, hides saturation, "
         "and hides fading (it re-brightens a bleaching sample). Use Manual to compare frames. Judge "
         "exposure from the numbers (max ADU) and the Hi/Lo LUT, not the display.",
@@ -638,6 +638,9 @@ DISPLAY_CLIPPED_NOTE = (
     "(Black / white). The camera data are fine. Press **Set from image** or choose **Auto contrast**."
 )
 DISPLAY_CLIPPED_SIDES = {"white": "above", "black": "below"}
+# Display panel, photobleaching on and display Manual: why the display range changed by itself.
+DISPLAY_BLEACHING_NOTE = ("*Photobleaching is on, so the display range is **Manual**: fixed levels show the "
+                          "fading (Auto contrast would re-brighten it).*")
 # Control panel, Show all off: an advanced setting that still differs from its default.
 HIDDEN_SETTING_NOTE = "*{label}: **{value}** (changed earlier; turn on **Show all** in Settings to change it).*"
 # Control panel: why a control is greyed out. Shown under the control (always, also with hints off:

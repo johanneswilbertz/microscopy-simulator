@@ -59,8 +59,8 @@ def browser():
 def app(browser, site_url) -> App:
     app = App(browser)
     app.open(site_url)
-    # Each new frame is stretched on its own, so a flat (failed or empty) image shows as flat.
-    app.select("Display range", "Auto contrast")
+    # The display starts in Auto contrast (B8): each new frame is stretched on its own, so a flat
+    # (failed or empty) image shows as flat. Tests that switch photobleaching on switch it off again.
     return app
 
 

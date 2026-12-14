@@ -84,7 +84,8 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 with severity, repro steps, causes, order and open questions in AUDIT §"Browser test findings".
 B7 is fixed (2026-12-14, `fix/b7-transmitted-led-frame`: crash fixed, transmitted light greyed out
 for specimens without its model). B10 is fixed (2026-12-14, `fix/b10-zstack-closed-shutter`: a
-closed shutter records dark frames). Next B8, then the immersion group B11-B13.
+closed shutter records dark frames). B8 is fixed (2026-12-14, `fix/b8-auto-contrast-default`:
+Auto contrast by default, Manual while photobleaching is on). Next the immersion group B11-B13.
 All questions are decided (marked *Decided* there): B7 grey out transmitted light for specimens
 without its model; B9 keep specimen, stage and focus; B2 CSV next to JSON; B10 a closed shutter
 records dark frames; B13 a specimen change clears the immersion drop (an objective change keeps it).
@@ -141,9 +142,9 @@ widefield preview's crosses and dark pixels only).
 ## 4. Decisions the user has made (do not re-ask)
 
 - **Scope:** the simulator teaches acquisition; deconvolution and other post-processing are out.
-- **Display:** *changed 2026-12-14 (B8, to build):* Auto contrast by default; Manual only while
+- **Display:** *changed 2026-12-14 (B8, built):* Auto contrast by default; Manual only while
   photobleaching is on (so fading stays visible); photobleaching starts off for every specimen.
-  Until B8 is merged the app still defaults to Manual. A note explains clipping.
+  The Results tab keeps Manual (levels from the stack). A note explains clipping.
 - **Memory warning:** generic wording without MB numbers ("Large setup: ..."); browser budget 400 MB.
 - **Z-stacks:** range from "Set top / Set bottom"; warning at 200 frames, hard limit 600; stacks
   always dose live cells; live view stops after a stack.
