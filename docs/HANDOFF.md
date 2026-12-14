@@ -6,7 +6,7 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-14 (computer A: caught up with PRs #56-#78).*
+*Last updated: 2026-12-14 (computer A, after PRs #79-#90: browser test findings B2, B3, B7-B14).*
 
 ---
 
@@ -14,10 +14,10 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 
 | Branch | State |
 |---|---|
-| `main` (7668b71) | Everything up to PR #78 merged. Tests on computer A: **688 passed, 27 skipped** (the 27 include the browser tests, which plain `pytest` skips); one timing test can fail under load (see §3). |
-| `docs/handoff` | This file. Merge it so `main` carries the notes. |
-| `docs/audit-backlog` (local only, computer A) | Old version of the audit list, superseded by `docs/AUDIT_2026-12.md`. Do not merge; can be deleted once the user agrees. |
-| Remote branches | Only `main`: merged branches are deleted on GitHub. Computer A's merged local branches were deleted 2026-12-14. |
+| `main` (587a5d4) | Everything up to PR #90 merged. Tests on computer A: **700 passed, 33 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **24 passed**. One timing test can fail under load (see §3). |
+| Remote branches | Only `main`: merged branches are deleted on GitHub automatically (repository setting, turned on 2026-12-14). |
+| Local branches, computer A | Only `main`. |
+| Local branches, computer B | Probably older merged branches: `git branch --merged main` lists the ones that can go (`git branch -d`). |
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
 and is slower.
@@ -32,6 +32,15 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **Browser test findings, first round** (PRs #81-#90, 2026-12-14), details in AUDIT §"Browser test
+  findings": **B7** crash of the transmitted frame on the LED microscope fixed, transmitted light
+  greyed out for specimens without a transmitted-light model (worm, zebrafish, Arabidopsis, bead
+  block); **B10** a Z-stack with the shutter closed records dark frames; **B8** Auto contrast by
+  default, Manual while photobleaching is on, photobleaching starts off; **B11-B13** the immersion
+  note names the lens's own liquid, a new specimen clears the drop; **B9** a microscope change resets
+  the imaging settings (specimen, stage, focus stay); **B14** per-microscope default lamp setting
+  (AxioObserver 2 %); **B2** `metadata.csv` next to `metadata.json`; **B3** tips on the start-up
+  screen (`didactic_help.STARTUP_TIPS`). Also PR #79 (this file) and #80 (build_web docstring).
 - **End-to-end browser tests** (PR #78): `tests/browser/` opens the built site in headless Edge or
   Chrome over the DevTools protocol (`websockets`, comes with marimo; no new package) and uses it
   like a student: start-up, all 10 specimens, every objective, cube and condenser position,
@@ -80,22 +89,16 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-**First: the browser test findings B1-B18** (user's test and a scripted bug hunt, 2026-12-14),
-with severity, repro steps, causes, order and open questions in AUDIT §"Browser test findings".
-B7 is fixed (2026-12-14, `fix/b7-transmitted-led-frame`: crash fixed, transmitted light greyed out
-for specimens without its model). B10 is fixed (2026-12-14, `fix/b10-zstack-closed-shutter`: a
-closed shutter records dark frames). B8 is fixed (2026-12-14, `fix/b8-auto-contrast-default`:
-Auto contrast by default, Manual while photobleaching is on). B11-B13 are fixed (2026-12-14,
-`fix/b11-b13-immersion`: the note follows the medium, names the lens's own liquid; a new specimen
-clears the drop). B9 is fixed (2026-12-14, `fix/b9-microscope-reset`: a microscope change resets
-the imaging settings, keeps specimen, stage and focus). B14 is fixed (2026-12-14,
-`fix/b14-transmitted-saturation`: each microscope's own default lamp setting). B2 is done
-(2026-12-14, `feat/b2-metadata-csv`: `metadata.csv` next to the JSON; still to open once in the
-lab's French Excel). B3 is done (2026-12-14, `feat/b3-startup-tips`: tips on the start-up screen).
-Next the small items B15-B18, then the layout group B1/B4/B5/B6.
-All questions are decided (marked *Decided* there): B7 grey out transmitted light for specimens
-without its model; B9 keep specimen, stage and focus; B2 CSV next to JSON; B10 a closed shutter
-records dark frames; B13 a specimen change clears the immersion drop (an objective change keeps it).
+**First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
+B7-B14 are done):
+- **B15-B18, small items** (one branch each or one together): B15 "Large setup" warning shows too
+  often (decide with the 63x memory question below); B16 Nyquist step units in the Z-stack metadata
+  (and the design index used with the wrong immersion); B17 Hi/Lo LUT state missing from the
+  snapshot metadata (the CSV picks it up automatically); B18 README bleed-through wording.
+- **Layout group B1/B4/B5/B6** last, designed together (small screens, thumbnails, image jumps,
+  whole screen width).
+- **Waiting for the user:** open one `metadata.csv` in the lab's French Excel (B2): numbers with a
+  "." decimal mark may open as text there.
 
 1. **Decisions waiting for the user** (ask once, then record in §4):
    - Is ~413 MB for three colors at 63x acceptable (the "Large setup" note shows), or should the
@@ -114,9 +117,6 @@ records dark frames; B13 a specimen change clears the immersion drop (an objecti
    tests they were waiting for now exist).
 5. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
    responsiveness, U13 pinned image on small screens, cleanup P5, P7-P9 (all in AUDIT).
-
-The AUDIT's "Roadmap features, next in line" section still lists Z-stacks and the browser tests as
-upcoming; both are done. Update it with the next AUDIT change.
 
 Notes from finished work that are still useful:
 - **Memory measurement (M1):** build `frames` for the DAPI, GFP and mCherry cubes,
@@ -152,6 +152,11 @@ widefield preview's crosses and dark pixels only).
 - **Display:** *changed 2026-12-14 (B8, built):* Auto contrast by default; Manual only while
   photobleaching is on (so fading stays visible); photobleaching starts off for every specimen.
   The Results tab keeps Manual (levels from the stack). A note explains clipping.
+- **Browser test findings (2026-12-14):** B7 grey out transmitted light for specimens without its
+  model; B10 a closed shutter records dark frames (no auto-shutter); B9 a microscope change keeps
+  specimen, stage and focus and resets everything else; B13 a specimen change clears the immersion
+  drop, an objective change keeps it (Claude's proposal, not contradicted); B2 CSV next to JSON,
+  not instead of it.
 - **Memory warning:** generic wording without MB numbers ("Large setup: ..."); browser budget 400 MB.
 - **Z-stacks:** range from "Set top / Set bottom"; warning at 200 frames, hard limit 600; stacks
   always dose live cells; live view stops after a stack.
@@ -187,6 +192,13 @@ widefield preview's crosses and dark pixels only).
 - **Spectra** are smooth approximations (two-sided Gaussian + red shoulder); autofluorescence is
   modelled as broad effective "dyes" (gut, yolk, chlorophyll, cell wall) in `presets.py`.
   Photostability values (bleaching half-lives) are marked as approximations.
+- **marimo state pattern (B8, B9, B13):** a control's value cannot be set from code, only rebuilt
+  with a new value. Such a control lives in its own cell, built from a `mo.state` (display range,
+  immersion medium); its `on_change` stores the student's choice in that state. A handler never
+  rebuilds its own cell (no self-loops), so the specimen and microscope menus sit in a cell of
+  their own and the imaging controls cell reads `microscope_menu` (rebuilt on every microscope
+  change). A state-driven rebuild reaches the page just *after* the new image: browser tests must
+  `app.wait(...)` for it, not assert at once.
 - **marimo quirks:** changing `disabled` recreates a control (use CSS grey-out instead); the
   `inert` attribute is stripped (use opacity + `pointer-events: none`); a control that moves up
   after a hidden one can render blank (keep controls in place, hide content); `run_button` can
@@ -216,7 +228,7 @@ git fetch --prune
 git branch -a                                # remote: only main (merged branches are deleted)
 git branch --merged main                     # local branches listed here can be deleted (git branch -d)
 .venv\Scripts\uv sync --locked --extra dev --extra validation   # exact versions of uv.lock
-.venv\Scripts\python -m pytest -q            # expect 688 passed, 27 skipped (timing tests: see §3)
+.venv\Scripts\python -m pytest -q            # expect 700 passed, 33 skipped (timing tests: see §3)
 ```
 
 On a computer whose `.venv` has no `uv` yet: `.venv\Scripts\python -m pip install -e ".[dev]"` once,
