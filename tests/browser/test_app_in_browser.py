@@ -280,15 +280,17 @@ def test_dragging_the_stage_keeps_the_objective_and_the_specimen(app):
 
 
 def test_the_image_fills_its_column_and_notes_do_not_move_what_is_below(app):
-    """B6: the live image takes the column's width, at most 800 px, and while pinned at most the
-    window height - 400 px, so a row of thumbnails and the controls below stay reachable. B5: a note
-    appearing under the image (here the closed-shutter note) never moves the histogram below it."""
+    """B6: the live image takes its part's width, at most 800 px, and while pinned at most the
+    window height - 170 px with the review column beside it (L1), - 400 px with it below, so a row
+    of thumbnails stays reachable. B5: a note appearing under the image (here the closed-shutter
+    note) never moves the histogram."""
     app.tab("Live")
     app.wait(lambda: app.box(".ms-pinned") is not None and app.box("img[draggable=false]") is not None,
              CHANGE_S, "the pinned image area")
     assert app.box(".ms-pinned")["position"] == "sticky"  # a tall window: the image stays in view
-    column = app.box(".ms-image-column")["width"]
-    expected = max(320, min(column, 800, app.js("window.innerHeight") - 400))
+    part = app.box(".ms-image-part")["width"]
+    below_px = 170 if app.js("window.innerWidth") >= 1280 else 400
+    expected = max(320, min(part, 800, app.js("window.innerHeight") - below_px))
     image = app.box("img[draggable=false]")
     assert image["width"] == pytest.approx(expected, abs=1) and image["height"] == pytest.approx(image["width"])
     histogram = ("deepAll('svg').filter(visible).sort((a,b)=>b.getBoundingClientRect().width"
@@ -312,8 +314,32 @@ def test_a_low_window_does_not_pin_the_image_over_the_controls(app, browser):
     app.wait(lambda: app.box(".ms-pinned")["position"] == "sticky", 10, "the image to be pinned again")
 
 
+def test_the_review_column_is_beside_the_image_in_wide_windows_and_below_in_narrow_ones(app, browser):
+    """L1: thumbnails, histogram, display and numbers sit right of the image when the window is at
+    least 1280 px wide, and under the image in narrower windows; in both tabs."""
+    app.tab("Live")
+    app.acquire()  # so the Results tab has a frame to review
+    app.wait(lambda: "is in the Results tab" in app.text(), PREPARE_S, "the acquired frame")
+    for tab in ("Live", "Results"):
+        app.tab(tab)
+        app.wait(lambda: app.box(".ms-review") is not None, CHANGE_S, f"the review column in {tab}")
+        try:
+            for width_px, beside in ((1400, True), (1100, False)):
+                browser.call("Emulation.setDeviceMetricsOverride", width=width_px, height=900,
+                             deviceScaleFactor=1, mobile=False)
+                def placed():
+                    image, review = app.box(".ms-image-part"), app.box(".ms-review")
+                    if beside:
+                        return review["x"] >= image["x"] + image["width"] and review["y"] == pytest.approx(image["y"], abs=1)
+                    return review["y"] >= image["y"] + image["height"] - 1 and review["x"] == pytest.approx(image["x"], abs=1)
+                app.wait(placed, 10, f"the review column {'beside' if beside else 'below'} the image ({tab})")
+        finally:
+            browser.call("Emulation.clearDeviceMetricsOverride")
+    app.tab("Live")
+
+
 def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, browser, tmp_path):
-    """B4: large grey thumbnails, two per row; a click shows that channel alone (grey) in the
+    """B4: grey thumbnails, two per row; a click shows that channel alone (grey) in the
     image, a second click the merge. While one is alone a "Merged" tile comes first and brings the
     merge back too. In Results a download saves image.png as shown."""
     app.tab("Light")
@@ -322,7 +348,7 @@ def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, brows
     app.settle(before, PREPARE_S, "multi-channel")
     app.wait(lambda: len(app.thumbnails()) >= 2, CHANGE_S, "the channel thumbnails")
     tiles = app.thumbnails()
-    assert all(t["width"] >= 200 for t in tiles)
+    assert all(t["width"] >= 130 for t in tiles)  # two per row in the review column (L1)
     assert tiles[0]["top"] == pytest.approx(tiles[1]["top"])  # two per row
     assert app.image().ndim == 3  # the merged color image
     first = tiles[0]["name"]

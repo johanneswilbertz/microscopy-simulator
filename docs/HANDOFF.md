@@ -6,8 +6,8 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-15 (computer A: W1, the Acquire / Results workflow, on
-`feat/acquire-results-workflow`; layout decisions recorded).*
+*Last updated: 2026-12-15 (computer A: B21 on `fix/merged-thumbnail`, L1 review column on
+`feat/l1-review-column`, stacked on it; next D1, the README figures).*
 
 ---
 
@@ -15,9 +15,9 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 
 | Branch | State |
 |---|---|
-| `main` (6fd0e6f) | Everything up to PR #98 merged. Tests on computer B: **706 passed, 34 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **25 passed**. Timing tests can fail under load (see §3). |
+| `main` (818997d) | Everything up to PR #104 merged. Tests on computer A with L1: **715 passed, 39 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **30 passed**. Timing tests can fail under load (see §3). |
 | Remote branches | Only `main`: merged branches are deleted on GitHub automatically (repository setting, turned on 2026-12-14). |
-| Local branches, computer A | `main` and `feat/acquire-results-workflow` (W1) until it is merged. |
+| Local branches, computer A | `main`, `fix/merged-thumbnail` (B21 and the AUDIT findings B21-B23, L1, D1) and `feat/l1-review-column` (L1, on top of B21) until they are merged. |
 | Local branches, computer B | Only `main`. |
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
@@ -33,6 +33,17 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **L1 review column** (`feat/l1-review-column`, 2026-12-15, details in AUDIT): controls left, image
+  in the middle, everything for reviewing and downloading in a column right of it (thumbnails on top,
+  histogram, Display, numbers; in Results also "Recorded with" and Download), in both tabs; under the
+  image in windows narrower than 1280 px.
+- **B21 Merged tile** (`fix/merged-thumbnail`, 2026-12-15): while one channel is shown alone, a
+  "Merged" thumbnail comes first and brings the merge back. The same branch records the user's
+  real-world findings B22 (no degradation with depth in thick samples; design first), B23 (note
+  wording), L1 and D1 (redo the README figures to publication conventions).
+- **PRs #99-#104** (2026-12-15): handoff update (#99), W1 Acquire / Results workflow (#100), ideas and B20 (#101), B20
+  stage drag kept the objective (#102), layout group B1/B4/B5/B6 (#103), idea F1 "Report a problem"
+  (#104).
 - **W1 Acquire / Results workflow** (`feat/acquire-results-workflow`, 2026-12-15, details in AUDIT §W1):
   one green **Acquire** button above the control tabs takes a frame of every active channel, or the
   planned stack with **Acquire as Z-stack** on (Z-stack tab); a line under it says what a click
@@ -290,7 +301,7 @@ git fetch --prune
 git branch -a                                # remote: only main (merged branches are deleted)
 git branch --merged main                     # local branches listed here can be deleted (git branch -d)
 .venv\Scripts\uv sync --locked --extra dev --extra validation   # exact versions of uv.lock
-.venv\Scripts\python -m pytest -q            # expect 706 passed, 34 skipped (timing tests: see §3)
+.venv\Scripts\python -m pytest -q            # expect 715 passed, 39 skipped (timing tests: see §3)
 ```
 
 On a computer whose `.venv` has no `uv` yet: `.venv\Scripts\python -m pip install -e ".[dev]"` once,

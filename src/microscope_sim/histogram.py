@@ -15,8 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 
 N_BINS = 128
-CHART_WIDTH_PX, CHART_HEIGHT_PX = 512, 150
-_LEFT_PX, _BOTTOM_PX, _TOP_PX = 34, 18, 6  # margins for axis labels
+CHART_WIDTH_PX, CHART_HEIGHT_PX = 400, 150  # fits the review column (L1)
+_LEFT_PX, _BOTTOM_PX, _TOP_PX = 42, 18, 6  # margins for axis labels ("10,000" at 11 px)
 SATURATED_COLOR = "#dc2626"
 
 
@@ -124,4 +124,4 @@ def histogram_svg(channels: list[ChannelHistogram], upper_adu: int, pixels_per_f
     )
     return (f'<svg viewBox="0 0 {CHART_WIDTH_PX} {CHART_HEIGHT_PX}" width="{CHART_WIDTH_PX}" '
             f'height="{CHART_HEIGHT_PX}" role="img" aria-label="{html.escape("Pixel intensity histogram")}" '
-            f'style="display:block;font:10px sans-serif;fill:#4b5563">{body}</svg>')
+            f'style="display:block;max-width:100%;height:auto;font:11px sans-serif;fill:#4b5563">{body}</svg>')

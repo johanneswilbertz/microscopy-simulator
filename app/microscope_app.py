@@ -312,9 +312,12 @@ def _(anywidget, traitlets):
           };
           box.addEventListener("pointerup", release);
           box.addEventListener("pointercancel", release);
-          const resize = () => {  // same rule as the .ms-pinned media query of the page layout
+          const resize = () => {  // same rules as the media queries of the page layout (L1, B1)
             const pinned = window.matchMedia("(min-height: 760px) and (min-width: 881px)").matches;
-            const room = window.innerHeight - (pinned ? 400 : 140);  // pinned: a row of thumbnails fits below
+            const beside = window.matchMedia("(min-width: 1280px)").matches;  // review column right of the image
+            // Pinned with the review column beside it: the window height minus the hint and the notes.
+            // Pinned with the review column below: a row of thumbnails must fit under the image.
+            const room = window.innerHeight - (pinned ? (beside ? 170 : 400) : 140);
             const width = el.getBoundingClientRect().width || base;
             const next = Math.round(Math.max(320, Math.min(width, 800, room)));
             if (next === size && box.style.width) return;
@@ -1657,6 +1660,7 @@ def _(
 ):
     # Results tab controls around the picture (live_results). Stacks get the view choice, plane
     # and side-view sliders; a frame is shown as it is. Downloads happen only here.
+    # L1: what is shown (acquisition, view, picture) on the left, review and download on the right.
     _items = [with_help("results_item", results_item, hints_on)]
     if selected_result is not None and selected_result["kind"] == "zstack":
         _items.append(with_help("results_view", results_view, hints_on))
@@ -1664,9 +1668,10 @@ def _(
             _items.append(with_help("zstack_plane", results_plane, hints_on))
         if results_view.value == "XZ side view":
             _items.append(with_help("results_xz_row", results_xz_row, hints_on))
-    _items += [live_results, with_help("results_thumbnails", thumbnails_box["results"], hints_on), live_results_info]
+    _items.append(live_results)
+    _review = [with_help("results_thumbnails", thumbnails_box["results"], hints_on), live_results_info]
     if selected_result is not None:
-        _items.append(with_help(download_help, results_download, hints_on))
+        _review.append(with_help(download_help, results_download, hints_on))
         _boxes = []
         for _name in results_channels:
             _r, _g, _b = (int(255 * c) for c in presets.channel_color_rgb(_name))
@@ -1684,11 +1689,14 @@ def _(
                                       f"{_slider.text}</div>")
                 _shown.append(_slider)
         _shown.append(with_help("hilo_lut", results_display["hilo_lut"], hints_on))
-        _items.append(mo.Html(
+        _review.append(mo.Html(
             '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
             "Display (changes only how the data are shown)</div>" + mo.vstack(_shown, gap=0.8).text + "</div>"
         ))
-    results_panel = mo.vstack(_items, gap=0.8)
+    results_panel = mo.Html(
+        f'<div class="ms-tab-row"><div class="ms-image-part">{mo.vstack(_items, gap=0.8).text}</div>'
+        f'<div class="ms-review">{mo.vstack(_review, gap=0.8).text}</div></div>'
+    )
     return (results_panel,)
 
 
@@ -1885,16 +1893,17 @@ def _(
     panel, results_panel, stage_box, thumbnails_box, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
-    # Image column (B6): the width left next to the 360 px panel, at most 800 px; the live image
-    # sizes itself to it (StageView). Pinned only in windows at least 760 px tall (B1): in lower
+    # Three parts, left to right (L1): set up and acquire (the 360 px panel), the image, and
+    # review (thumbnails, histogram, display settings, numbers, in Results also the download).
+    # Image (B6): the width left next to the panel and the review column, at most 800 px; the
+    # live image sizes itself to it (StageView). In windows narrower than 1280 px the review
+    # column goes under the image. Pinned only in windows at least 760 px tall (B1): in lower
     # windows a pinned image would cover the controls below it. The notes area has a fixed
     # height with its own scroll bar (B5), so a note appearing never moves what is below.
-    # Image column: a fixed one-line hint, the image and its notes stay pinned to
-    # the top of the window (position: sticky), so the image stays in view while
-    # the student scrolls the controls on the left. The column stretches to the
-    # full page height, so the pin holds all the way down. Below the image scroll
-    # the histogram, the display controls and the numbers. In narrow windows,
-    # where the columns stack, the image comes first and is not pinned.
+    # A fixed one-line hint, the image and its notes stay pinned to the top of the window
+    # (position: sticky), so the image stays in view while the student scrolls the controls
+    # on the left. In narrow windows, where the columns stack, the image comes first and is
+    # not pinned.
     _drag_hint = with_help("stage_view", mo.md("*Drag the image to move the stage.*"), hints_on)
     get_tab_switch()  # re-run to open the Results tab after recording
     _css = """<style>
@@ -1903,6 +1912,14 @@ def _(
     .ms-display { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
     .ms-notes { height: 96px; overflow-y: auto; margin-top: 4px; }
     .ms-image-column svg { max-width: 100%; height: auto; }
+    .ms-tab-row { display: flex; flex-direction: column; gap: 12px; }
+    .ms-image-part, .ms-review { width: 100%; max-width: 800px; min-width: 0; }
+    @media (min-width: 1280px) {
+      .ms-tab-row { flex-direction: row; align-items: stretch; gap: 22px; }
+      .ms-image-part { flex: 1 1 520px; min-width: 320px; }
+      /* In medium windows the review column gives up width first, so the image stays large. */
+      .ms-review { flex: 0 6 380px; min-width: 300px; max-width: 420px; }
+    }
     @media (max-width: 880px) { .ms-image-column { order: -1; } .ms-pinned { position: static; } }
     @media (max-height: 759px) { .ms-pinned { position: static; } }
     </style>"""
@@ -1910,12 +1927,15 @@ def _(
     # controls, and the only place to download them.
     # Each tab carries the page styles: tab contents are rendered apart from the page (shadow DOM).
     _live = mo.Html(
-        help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_box["view"].text}<div class="ms-notes">{live_notes.text}</div></div>'
+        help_css + _css + '<div class="ms-tab-row"><div class="ms-image-part">'
+        + f'<div class="ms-pinned">{_drag_hint.text}{stage_box["view"].text}<div class="ms-notes">{live_notes.text}</div></div>'
+        + '</div><div class="ms-review">'
         + with_help("live_thumbnails", thumbnails_box["live"], hints_on).text
         + live_details.text
         + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
         + "Display (changes only how the data are shown)</div>" + display_panel.text + "</div>"
         + live_readout.text
+        + "</div></div>"
     )
     _count = len(get_results())
     _results_tab = f"Results ({_count})" if _count else "Results"  # the tab says how many acquisitions it holds
@@ -1929,7 +1949,7 @@ def _(
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield microscope</div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 360px;max-width:360px;align-self:flex-start">{panel.text}</div>'
-        + '<div class="ms-image-column" style="flex:1 1 520px;min-width:320px;max-width:800px">'
+        + '<div class="ms-image-column" style="flex:1 1 520px;min-width:320px;max-width:1242px">'
         + view_tabs.text + "</div>"
         + "</div>"
     )
