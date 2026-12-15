@@ -6,9 +6,9 @@ A virtual widefield microscope (fluorescence and transmitted light) that runs in
 
 > **Status:** in active development. See also the [Roadmap](#project-roadmap).
 
-![The same live cells seen with a 10x, 40x, 63x and 100x objective](docs/figures/fig1-magnifications-live-cells.png)\
-**What is shown:** live cells with three colored labels (DNA cyan, cell body green, mitochondria magenta), imaged at four magnifications.\
-**What it means:** a stronger objective shows finer detail, such as single mitochondria, but a much smaller part of the sample.
+![The same fixed cell seen with a 10x, 40x, 63x and 100x objective](docs/figures/fig1-magnifications-cytoskeleton.png)\
+**What is shown:** fixed cells stained for DNA (blue), actin fibres (green) and microtubules (magenta), the same nucleus in the middle of every panel, imaged at four magnifications with the same light.\
+**What it means:** a stronger objective with a higher numerical aperture (NA) collects more light and resolves finer detail, such as single microtubules, but shows a much smaller part of the sample.
 
 ---
 
@@ -55,7 +55,7 @@ All pictures below are camera images recorded by the simulator itself.
 **What it means:** clear cells are almost invisible in plain brightfield; phase contrast and DIC turn their small optical differences into visible light and dark.
 
 ![A worm, a zebrafish embryo and a plant leaf, each at 10x and 63x](docs/figures/fig7-thick-samples.png)\
-**What is shown:** three whole living samples with their colored labels: a *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a zebrafish embryo (blood vessels green, muscle magenta) and an *Arabidopsis* seed leaf (cell outlines green, nuclei magenta, chlorophyll red), each at 10x and at 63x.\
+**What is shown:** three whole living samples with their colored labels: a *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a zebrafish embryo (blood vessels green, muscle magenta) and an *Arabidopsis* seed leaf (cell outlines green, nuclei magenta, chlorophyll grey), each at 10x and at 63x.\
 **What it means:** besides cells in a dish, students can explore organisms tens to hundreds of micrometers thick, where finding the right spot and the right depth is part of the task.
 
 ![Zebrafish trunk at two depths and with three objectives, seen from above and from the side](docs/figures/fig8-zebrafish-depth.png)\
