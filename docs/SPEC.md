@@ -42,6 +42,12 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
    - XY stage navigation paired with a low-magnification **slide mini-map** so students do not get lost at high magnification.
    - Guided challenge presets (e.g., *"Image a 3-color sample without bleed-through or saturation"*, *"Find the mitotic spindle without bleaching it"*).
 
+8. **Planned extensions (proposed 2026-12-15, see [IDEAS_2026-12.md](IDEAS_2026-12.md)):**
+   - Time-lapse acquisition, needed to show motion, bleaching and phototoxicity over time.
+   - A live-cell specimen with single MS2-labelled mRNAs (MCP-GFP): diffusion in 3D, a bursting transcription site, nuclear background; teaches motion blur vs. exposure and signal vs. background.
+   - A laser-scanning confocal (pinhole in Airy units, PMT / GaAsP detectors, scan time, pinhole light loss) and a spinning-disk confocal (fixed pinholes, crosstalk, camera speed), so students compare optical sectioning with widefield on the same specimens.
+   - A microscope choice when the app starts (one app with lazy-loaded microscopes).
+
 ## 3. Ease of Use, Didactic UI & Zero-Friction Student Deployment
 - **Didactic Hover Info Windows (Rich Tooltips):**
   - Every button, slider, dropdown, and toggle in the UI must display a clean, readable **didactic hover info card/tooltip** when the student hovers their mouse over it.

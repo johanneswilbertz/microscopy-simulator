@@ -101,6 +101,7 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Snapshot + metadata export (PNG as shown, raw 16-bit TIFF per channel for Fiji, settings as JSON)
 - [x] Z-stack export (multi-page TIFF per channel, calibrated in X, Y and Z for Fiji, with the stack's plan and cost)
 - [ ] Guided challenges
+- [ ] *Ideas for later* ([details](docs/IDEAS_2026-12.md)): time-lapse acquisition; a live cell with single mRNA molecules (MS2 / MCP-GFP); a laser-scanning confocal with PMT / GaAsP detectors; a spinning-disk confocal; a microscope choice at start-up
 - [x] End-to-end browser tests
 
 ---

@@ -119,6 +119,9 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 **First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
 B7-B18 are done):
+- **B20 first (High, found by the user on the live site, 2026-12-15):** dragging the stage switches a
+  63x or 100x objective back to 40x Dry (fixed and live cells, single channel). Not investigated yet;
+  repro and first checks in AUDIT B20.
 - **Layout group B1/B4/B5/B6** next, designed together on top of W1 (small screens, thumbnails, image
   jumps, whole screen width). The four decisions are made (§4, 2026-12-15): image up to ~800 px,
   thumbnails under the image 2 per row, notes area fixed height with its own scroll, a solo view saves
@@ -140,7 +143,11 @@ B7-B18 are done):
    *paused* (user, 2026-12-13). Mini-map with U4 (stage travel per specimen and objective) and U5 (focus-depth
    gauge, "return to coverslip focus"); guided challenges (specified in SPEC; the end-to-end browser
    tests they were waiting for now exist).
-5. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
+5. **Ideas for later** (user, 2026-12-15; not scheduled, order to be confirmed): T1 time-lapse,
+   N1 single-mRNA live cell (MS2 / MCP-GFP), C0/C1 laser-scanning confocal, C2 spinning disk, C3
+   microscope choice at start-up. Proposals, options, evaluation, sources and five open questions
+   in [IDEAS_2026-12.md](IDEAS_2026-12.md) §7 (ask them before starting).
+6. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
    responsiveness, U13 pinned image on small screens, cleanup P5, P7-P9 (all in AUDIT).
 
 Notes from finished work that are still useful:
