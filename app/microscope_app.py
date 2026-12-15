@@ -580,6 +580,151 @@ def _(anywidget, mo, traitlets):
 
 
 @app.cell
+def _(anywidget, mo, traitlets):
+    from microscope_sim import __version__ as app_version
+    from microscope_sim.problem_report import (
+        ERROR_CHARS, ERROR_LINES, MAX_URL_CHARS, REPORT_FIELD, issue_url_base, settings_lines as report_settings_lines,
+    )
+
+    class ReportProblem(anywidget.AnyWidget):
+        """F1: "Report a problem" in the page header. A click opens a small panel: open GitHub's
+        New issue page with the report filled in by the link, or copy the report (for an e-mail).
+        Python keeps `settings_text` current; the page adds what only it knows: the build
+        (build-info.json), the browser and the last Python error. In the published app Python
+        errors appear nowhere on the page, only as "[STDERR]" lines in the browser console, so
+        the widget listens there. Same layout as problem_report.compose_report / issue_url."""
+
+        _esm = r"""
+        function listen() {  // once per page: remember the last error printed by Python
+          if (window.__msProblems) return window.__msProblems;
+          const state = { error: "" };
+          const remember = (text) => { if (/Traceback|Error|Exception/.test(text)) state.error = text; };
+          for (const kind of ["log", "warn", "error"]) {
+            const original = console[kind];
+            console[kind] = function (...args) {
+              try {
+                if (typeof args[0] === "string" && args[0].includes("[STDERR]")) {
+                  const text = args.filter((a, i) => !(i === 1 && /color:/.test(String(a))))
+                    .map(String).join(" ").replace("%c[STDERR]", "").trim();
+                  // marimo prints a traceback, then the same error as JSON: keep the traceback
+                  if (!(text.includes('{"type":"exception"') && state.error.includes("Traceback"))) remember(text);
+                }
+              } catch (e) { /* never break the console */ }
+              return original.apply(this, args);
+            };
+          }
+          window.addEventListener("error", (e) => remember(`JavaScript error: ${e.message}`));
+          window.addEventListener("unhandledrejection", (e) => remember(`JavaScript error: ${e.reason}`));
+          window.__msProblems = state;
+          return state;
+        }
+
+        function browserName() {
+          const data = navigator.userAgentData;
+          if (data && data.brands) {
+            const brands = data.brands.filter((b) => !/Not/.test(b.brand)).map((b) => `${b.brand} ${b.version}`);
+            return `${brands.join(", ")} on ${data.platform || "?"}`;
+          }
+          return navigator.userAgent;
+        }
+
+        function render({ model, el }) {
+          const state = listen();
+          let version = model.get("app_version");
+          fetch("build-info.json").then((r) => r.json())
+            .then((info) => { version = `${info.app_version} (commit ${info.git_commit})`; }).catch(() => {});
+          const shortError = (text) => {
+            const lines = text.trim().split("\n").filter((l) => l.trim());
+            return lines.slice(-model.get("error_lines")).join("\n").slice(-model.get("error_chars"));
+          };
+          const report = () => `version: ${version}\nbrowser: ${browserName()}\n\n${model.get("settings_text")}` +
+            `\n\nlast Python error:\n${state.error.trim() ? shortError(state.error) : "none seen"}`;
+          const link = (text) => {
+            const base = `${model.get("url_base")}&${model.get("field")}=`;
+            while ((base + encodeURIComponent(text)).length > model.get("max_url") && text.length > 20) {
+              text = text.slice(0, Math.floor(text.length * 0.9)).trimEnd() + "\n(shortened)";
+            }
+            return base + encodeURIComponent(text);
+          };
+
+          el.style.cssText = "position:relative;display:inline-block;font:13px sans-serif";
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Report a problem";
+          button.style.cssText = "all:unset;cursor:pointer;color:#374151;border:1px solid #d1d5db;" +
+            "border-radius:6px;padding:5px 11px;background:#fff";
+          const panel = document.createElement("div");
+          panel.dataset.reportPanel = "";
+          panel.style.cssText = "display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:200;" +
+            "width:350px;background:#fff;border:1px solid #d1d5db;border-radius:8px;" +
+            "box-shadow:0 6px 20px rgba(0,0,0,.15);padding:12px 14px;color:#1f2937;line-height:1.45";
+          panel.innerHTML =
+            "<div style='font-weight:600;margin-bottom:6px'>Report a problem</div>" +
+            "<div>Opens GitHub's <i>New issue</i> page with the settings and the last error filled in. " +
+            "Describe what happened, then submit (needs a GitHub account). No account: copy the report " +
+            "and e-mail it to your teacher.</div>" +
+            "<div style='margin:8px 0;color:#92400e'><b>The report is public:</b> do not add names or e-mail addresses.</div>" +
+            "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>" +
+            "<a data-open target='_blank' rel='noopener' style='background:#2563eb;color:#fff;text-decoration:none;" +
+            "border-radius:6px;padding:5px 11px'>Open on GitHub</a>" +
+            "<button type='button' data-copy style='all:unset;cursor:pointer;border:1px solid #d1d5db;" +
+            "border-radius:6px;padding:4px 10px'>Copy report</button>" +
+            "<span data-status style='color:#059669'></span></div>" +
+            "<details style='margin-top:8px'><summary style='cursor:pointer;color:#4b5563'>What is sent</summary>" +
+            "<pre data-report style='white-space:pre-wrap;font:11px monospace;max-height:220px;overflow:auto;" +
+            "background:#f9fafb;padding:6px;margin:6px 0 0 0'></pre></details>" +
+            "<button type='button' data-close aria-label='Close' style='all:unset;cursor:pointer;position:absolute;" +
+            "top:6px;right:10px;font-size:18px;color:#6b7280'>&times;</button>";
+          const open = panel.querySelector("[data-open]"), status = panel.querySelector("[data-status]");
+          const refresh = () => {
+            const text = report();
+            open.href = link(text);
+            panel.querySelector("[data-report]").textContent = text;
+            return text;
+          };
+          button.addEventListener("click", () => {
+            const show = panel.style.display === "none";
+            if (show) { refresh(); status.textContent = ""; }
+            panel.style.display = show ? "block" : "none";
+          });
+          open.addEventListener("mousedown", refresh);  // the latest settings and error
+          open.addEventListener("focus", refresh);
+          panel.querySelector("[data-close]").addEventListener("click", () => { panel.style.display = "none"; });
+          panel.querySelector("[data-copy]").addEventListener("click", () => {
+            const text = refresh();
+            const done = () => { status.textContent = "Copied"; };
+            const fallback = () => {  // older browsers, or no clipboard permission
+              const area = document.createElement("textarea");
+              area.value = text;
+              el.append(area);
+              area.select();
+              document.execCommand("copy");
+              area.remove();
+              done();
+            };
+            if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+          });
+          model.on("change:settings_text", () => { if (panel.style.display !== "none") refresh(); });
+          el.append(button, panel);
+        }
+        export default { render };
+        """
+        settings_text = traitlets.Unicode("").tag(sync=True)
+        url_base = traitlets.Unicode("").tag(sync=True)
+        field = traitlets.Unicode("").tag(sync=True)
+        max_url = traitlets.Int(7500).tag(sync=True)
+        error_lines = traitlets.Int(15).tag(sync=True)
+        error_chars = traitlets.Int(1500).tag(sync=True)
+        app_version = traitlets.Unicode("").tag(sync=True)
+
+    report_problem = mo.ui.anywidget(ReportProblem(
+        url_base=issue_url_base(), field=REPORT_FIELD, max_url=MAX_URL_CHARS, error_lines=ERROR_LINES,
+        error_chars=ERROR_CHARS, app_version=app_version,
+    ))
+    return report_problem, report_settings_lines
+
+
+@app.cell
 def _(mo):
     # The control tab bar, made once and never rebuilt; the open tab's page is shown
     # below it. A tab widget rebuilt with its pages (every time a control changed) lost
@@ -1113,6 +1258,22 @@ def _(
         acquisitions, bleaching_on, channel_settings, excitation_mode, light_schedule, live_setup, multi_channel,
         settings, shutter_open,
     )
+
+
+@app.cell
+def _(
+    acquisitions, bleaching_on, excitation_mode, microscope_menu, multi_channel, report_problem,
+    report_settings_lines, shutter_open,
+):
+    # F1: the settings part of a problem report, kept current (the page adds build, browser, error).
+    _extras = {
+        "acquisition": f"multi-channel, {excitation_mode}" if multi_channel else "single channel",
+        "shutter": "open (live)" if shutter_open else "closed",
+        "photobleaching": "on" if bleaching_on else "off",
+    }
+    report_problem.widget.settings_text = "\n".join(
+        report_settings_lines(microscope_menu.value, acquisitions, _extras))
+    return
 
 
 @app.cell
@@ -1890,7 +2051,7 @@ def _(mo):
 @app.cell
 def _(
     display_panel, get_results, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo,
-    panel, results_panel, stage_box, thumbnails_box, view_tab, with_help,
+    panel, report_problem, results_panel, stage_box, thumbnails_box, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
     # Three parts, left to right (L1): set up and acquire (the 360 px panel), the image, and
@@ -1912,6 +2073,9 @@ def _(
     .ms-display { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
     .ms-notes { height: 96px; overflow-y: auto; margin-top: 4px; }
     .ms-image-column svg { max-width: 100%; height: auto; }
+    .ms-header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      flex-wrap: wrap; margin: 0 0 14px 0; max-width: 1630px; }
+    .ms-report .ms-card { left: auto; right: 0; }  /* the header's right edge: open the card to the left */
     .ms-tab-row { display: flex; flex-direction: column; gap: 12px; }
     .ms-image-part, .ms-review { width: 100%; max-width: 800px; min-width: 0; }
     @media (min-width: 1280px) {
@@ -1946,7 +2110,8 @@ def _(
     )
     mo.Html(
         help_css + _css
-        + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield microscope</div>'
+        + '<div class="ms-header"><div style="font-size:1.7em;font-weight:600">Widefield microscope</div>'
+        + f'<div class="ms-report">{with_help("report_problem", report_problem, hints_on).text}</div></div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 360px;max-width:360px;align-self:flex-start">{panel.text}</div>'
         + '<div class="ms-image-column" style="flex:1 1 520px;min-width:320px;max-width:1242px">'

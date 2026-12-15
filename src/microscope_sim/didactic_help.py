@@ -353,6 +353,15 @@ HELP: dict[str, HelpEntry] = {
         image="No effect on the image.",
         trade_offs="Turn hints off once you know the controls.",
     ),
+    "report_problem": HelpEntry(
+        label="Report a problem",
+        physics="Prepares a problem report: the simulator's version, your browser, every setting (sample, "
+        "lens, light, focus, stage) and the last error. Opens GitHub's New issue page with it filled in, "
+        "or copies it for an e-mail.",
+        image="No effect on the image. Attach a downloaded image.png if the picture looked wrong.",
+        trade_offs="The report is public: never add names or e-mail addresses. Say what you did just "
+        "before the problem; with the settings attached it can usually be reproduced and fixed.",
+    ),
     "zstack_set_bottom": HelpEntry(
         label="Set bottom",
         physics="Stores the current focus position as the lowest plane of the Z-stack.",
