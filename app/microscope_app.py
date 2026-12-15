@@ -520,8 +520,9 @@ def _(anywidget, mo, traitlets):
     class ChannelThumbs(anywidget.AnyWidget):
         """Grey thumbnails of every channel, two per row under the image (B4). Grey on black is the
         best way to judge one channel's levels. A click shows that channel alone in the image
-        (`solo`), a second click goes back to the merged image. Python sets `tiles`
-        ([{name, src, color}]); the widget is made once, so a click is never lost."""
+        (`solo`). While one channel is shown alone, a color "Merged" tile comes first (name ""):
+        a click on it, or on the outlined channel again, goes back to the merged image. Python sets
+        `tiles` ([{name, src, color}]); the widget is made once, so a click is never lost."""
 
         _esm = r"""
         function render({ model, el }) {
@@ -546,15 +547,15 @@ def _(anywidget, mo, traitlets):
               img.style.cssText = "display:block;width:100%;aspect-ratio:1;border-radius:3px;image-rendering:pixelated";
               const label = document.createElement("div");
               const mark = document.createElement("span");
-              mark.textContent = "\u25A0 ";
+              mark.textContent = t.name ? "\u25A0 " : "";
               mark.style.cssText = `color:${t.color};font-weight:600`;
-              label.append(mark, t.name + (on ? " (shown alone)" : ""));
+              label.append(mark, t.name ? t.name + (on ? " (shown alone)" : "") : "Merged (all channels)");
               tile.append(img, label);
               tile.addEventListener("click", () => { model.set("solo", on ? "" : t.name); model.save_changes(); });
               grid.append(tile);
             }
             const hint = document.createElement("div");
-            hint.textContent = solo ? "Click the outlined channel again for the merged image."
+            hint.textContent = solo ? "Click Merged to see all channels together again."
               : "Click a channel to see it alone, in grey, in the image.";
             hint.style.cssText = "font:12px sans-serif;color:#6b7280;margin-bottom:4px";
             el.append(grid, hint);
@@ -1222,10 +1223,12 @@ def _(
         image.save(buffer, format="PNG", compress_level=1)
         return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
-    def compose_image(frames_adu, limits, multi_channel, hilo, camera, solo=""):
+    def compose_image(frames_adu, limits, multi_channel, hilo, camera, solo="", merged=None):
         """(RGB picture, channel thumbnails [{name, src, color}]): one grey frame, or a false-color
         overlay with a grey thumbnail per channel (`camera`: the one that recorded the frames, for its
-        saturation level). `solo`: a channel to show alone, in grey (B4); unknown names are ignored."""
+        saturation level). `merged`: the channels in the overlay (default: all). `solo`: a channel to
+        show alone, in grey (B4); unknown names are ignored. While one is shown alone, a color tile of
+        the merge comes first (name ""), so the way back to the merge is in plain sight."""
         if not multi_channel:
             return to_display_rgb(frames_adu["Camera"], *limits["Camera"], camera, hilo=hilo), []
         if not frames_adu:  # no channel switched on: a dark field
@@ -1235,10 +1238,12 @@ def _(
             grays[name] = to_display_rgb(frames_adu[name], *limits[name], camera, hilo=hilo)
             r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
             tiles.append({"name": name, "src": png_src(grays[name], 256), "color": f"rgb({r},{g},{b})"})
+        shown = [n for n in names if merged is None or n in merged]
+        rgb = (false_color_overlay([frames_adu[n] for n in shown], [limits[n] for n in shown],
+                                   [presets.channel_color_rgb(n) for n in shown]) if shown
+               else np.zeros_like(grays[names[0]]))
         if solo in grays:
-            return grays[solo], tiles
-        rgb = false_color_overlay([frames_adu[n] for n in names], [limits[n] for n in names],
-                                  [presets.channel_color_rgb(n) for n in names])
+            return grays[solo], [{"name": "", "src": png_src(rgb, 256), "color": "#111827"}] + tiles
         return rgb, tiles
 
     def histogram_html(frames_adu, limits, multi_channel, camera):
@@ -1715,10 +1720,10 @@ def _(
         _hilo, _multi = results_display["hilo_lut"].value, selected_result["multi_channel"]
         _camera = microscope.camera_for(_first)  # the camera that recorded the stack
         _solo = results_thumbnails.widget.solo if results_thumbnails.widget.solo in _frames else ""
-        results_thumbnails.widget.tiles = compose_image(_frames, _limits, _multi, _hilo, _camera)[1]  # every channel
-        _visible = {n: f for n, f in _frames.items() if results_channels.value.get(n, True) or n == _solo}
-        # Merged picture of the chosen channels, or one channel alone in grey (B4); image.png saves what is shown.
-        _rgb = compose_image(_visible, _limits, _multi, _hilo, _camera, _solo)[0]
+        _merged = [n for n in _frames if results_channels.value.get(n, True)]
+        # Merged picture of the chosen channels, or one channel alone in grey (B4); image.png saves what is
+        # shown. A thumbnail for every channel, and the merge's while one is alone.
+        _rgb, results_thumbnails.widget.tiles = compose_image(_frames, _limits, _multi, _hilo, _camera, _solo, _merged)
         _objective = presets.OBJECTIVES[_first.objective_name]
         _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, microscope.camera.pixel_size_um, _objective.magnification)
         _bar_um = scale_bar_length_um(_fov_um)
