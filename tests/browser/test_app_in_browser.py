@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
 from microscope_sim.didactic_help import DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP
 from microscope_sim.microscope import SPECIMEN_FACTORIES
@@ -252,6 +253,27 @@ def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
     app.selected(medium)  # its controls are shown
     app.tab("Settings")
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+
+
+def test_dragging_the_stage_keeps_the_objective_and_the_specimen(app):
+    """B20: a drag re-ran the menus cell, which rebuilt the imaging controls with their default
+    lens: a 63x or 100x objective jumped back to 40x Dry."""
+    app.tab("Settings")
+    app.select("Specimen", "Live cells (Hoechst, EGFP, mito-mCherry)")
+    app.tab("Objective")
+    app.select("Objective", "63x / 1.40 Oil")
+    app.select("Immersion medium", "Immersion oil")
+    app.wait(lambda: PREVIEW_TEXT not in app.text(), PREPARE_S, "the exact 63x image")
+    before = app.image_signature()
+    app.drag_stage(120, 60)
+    app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, "the image at the new stage position")
+    time.sleep(2.0)  # a rebuilt control would reach the page a moment after the new image
+    assert app.selected("Objective") == "63x / 1.40 Oil"
+    assert app.selected("Immersion medium") == "Immersion oil"
+    app.tab("Settings")
+    assert app.selected("Specimen").startswith("Live cells")
+    app.drag_stage(-120, -60)  # back to the starting spot for the next tests
+    app.select("Specimen", "Fixed cells (DAPI, EGFP, mCherry)")
 
 
 def test_arrow_keys_move_the_fine_focus(app):

@@ -66,3 +66,21 @@ def test_display_controls_are_not_in_the_acquisition_dictionary():
             assert not keys & DISPLAY_CONTROL_IDS
             return
     raise AssertionError("no `controls = mo.ui.dictionary(...)` found in the app")
+
+
+# Controls a student sets by hand: rebuilding one returns it to its start value.
+STUDENT_SETTINGS = {
+    "controls", "specimen_menu", "microscope_menu", "immersion", "display_range", "photobleaching", "shutter",
+    "zstack_mode", "acquire_button", "control_tabs", "results_item", "results_view",
+}
+
+
+def test_moving_the_stage_rebuilds_no_student_control():
+    """B20: a drag changes `stage_view`, and marimo re-runs every cell that names it. The menus cell
+    named it, so a drag rebuilt the microscope menu and with it the imaging controls: a 63x or 100x
+    lens jumped back to 40x Dry. Only the settings and the image may follow the stage."""
+    downstream = _downstream({"stage_view"})
+    assert "settings" in downstream and "frames_adu" in downstream  # the image does follow the stage
+    assert not downstream & STUDENT_SETTINGS, downstream & STUDENT_SETTINGS
+    assert "view_tabs" not in downstream  # nor is the whole page rebuilt on every drag
+
