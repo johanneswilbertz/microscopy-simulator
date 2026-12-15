@@ -96,6 +96,11 @@ class App:
         self._click_at(finder, f"the tab {name!r}")
         self.wait(lambda: self.js(f"{finder}.getAttribute('aria-selected')") == "true", 10, f"tab {name!r}")
 
+    def open_tabs(self) -> list[str]:
+        """Names of the tabs shown as open (the image's Live / Results and the control panel's)."""
+        return self.js("deepAll('[role=tab]').filter(visible)"
+                       ".filter(t=>t.getAttribute('aria-selected')==='true').map(t=>t.innerText.trim())") or []
+
     def _control(self, label: str, selector: str) -> str:
         """JavaScript for the control; waits until it is shown (a new tab renders a moment later)."""
         found = f"control({json.dumps(label)}, {json.dumps(selector)})"

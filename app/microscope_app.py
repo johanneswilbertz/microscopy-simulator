@@ -168,11 +168,10 @@ def _(VirtualMicroscope, in_browser, mo):
     # The open tab (Live / Results), kept across page rebuilds; bumping
     # tab_switch rebuilds the page with the tab in `view_tab` open.
     view_tab = {"tab": "Live"}
-    panel_tab = {"tab": "Settings"}  # the open control tab (Settings / Objective / Light / ...), kept the same way
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
         get_bleach_version, get_bleaching_default, get_display_range, get_immersion, get_live_stops, get_manual_levels,
-        get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope, panel_tab,
+        get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope,
         set_bleach_version, set_bleaching_default, set_display_range, set_immersion, set_live_stops, set_manual_levels,
         set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top, shown_frames, view_tab,
         zstack_clicks,
@@ -488,6 +487,17 @@ def _(anywidget, mo, traitlets):
     live_zstack = mo.ui.anywidget(LiveHtml())  # Z-stack cost table and warnings
     live_results = mo.ui.anywidget(LiveHtml())  # Results tab: picture, histogram, metadata
     return live_details, live_notes, live_readout, live_results, live_zstack
+
+
+@app.cell
+def _(mo):
+    # The control tab bar, made once and never rebuilt; the open tab's page is shown
+    # below it. A tab widget rebuilt with its pages (every time a control changed) lost
+    # clicks that came while Python was still busy: the click went to the replaced
+    # widget, and the panel stayed on, or later jumped to, another tab.
+    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z-stack")
+    control_tabs = mo.ui.tabs({name: mo.Html("") for name in CONTROL_TABS}, value=CONTROL_TABS[0])
+    return CONTROL_TABS, control_tabs
 
 
 @app.cell
@@ -1236,7 +1246,7 @@ def _(
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion, microscope_menu, specimen_menu,
     DISPLAY_BLEACHING_NOTE, display_controls, display_range, focus_drive, get_z_bottom, get_z_top, html, live_zstack,
     manual_display_from_image, manual_display_range, manual_range_label, microscope,
-    mo, panel_tab, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
+    mo, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
 ):
     # Compact hover cards: appear after a short pause over a control, never
@@ -1407,20 +1417,13 @@ def _(
                                       get_z_bottom() is not None and get_z_top() is not None,
                                       GREYED_OUT_REASONS["zstack_record"])], gap=1.1),
     }
-    # Tab contents are rendered apart from the page (shadow DOM), so each carries the hover-card styles.
-    control_tabs = mo.ui.tabs(
-        {name: mo.Html(help_css + '<div style="padding-top:10px">' + content.text + "</div>")
-         for name, content in _tab_contents.items()},
-        value=panel_tab["tab"], on_change=lambda tab: panel_tab.update(tab=tab),
-    )
+    # The pages of the control tabs; the tab bar itself (control_tabs) is never rebuilt, see its cell.
+    panel_pages = {name: mo.Html(help_css + content.text) for name, content in _tab_contents.items()}
     _strip = mo.vstack([with_help("focus_drive", focus_drive, hints_on), with_help("shutter", shutter, hints_on),
                         _greyed(_item("illumination"), _lamp_possible, GREYED_OUT_REASONS["illumination"])],
                        gap=0.8)
-    panel = mo.vstack([
-        mo.Html('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;background:#f9fafb">'
-                + _strip.text + "</div>"),
-        control_tabs,
-    ], gap=1.1)
+    panel_strip = mo.Html('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;'
+                          'background:#f9fafb">' + _strip.text + "</div>")
     # Display controls sit under the image, next to the histogram they act on
     # (like Brightness/Contrast in Fiji): they change only how the data are shown.
     _shown = [with_help("display_range", display_range, hints_on)]
@@ -1431,7 +1434,16 @@ def _(
         _shown += [with_help("manual_display_from_image", manual_display_from_image, hints_on)]
     _shown += [_item("hilo_lut")]
     display_panel = mo.vstack(_shown, gap=0.8)
-    return control_tabs, display_panel, help_css, hints_on, panel, with_help
+    return display_panel, help_css, hints_on, panel_pages, panel_strip, with_help
+
+
+@app.cell
+def _(CONTROL_TABS, control_tabs, mo, panel_pages, panel_strip):
+    # The open control tab's page below the tab bar (re-runs when a tab is clicked).
+    if set(panel_pages) != set(CONTROL_TABS):
+        raise ValueError(f"control tab pages {sorted(panel_pages)} do not match the tab bar {CONTROL_TABS}")
+    panel = mo.vstack([panel_strip, control_tabs, panel_pages[control_tabs.value]], gap=0.6)
+    return (panel,)
 
 
 @app.cell
