@@ -747,16 +747,18 @@ BINNING_OPTIONS: tuple[int, ...] = (1, 2)
 # have. Measured in the browser (WebAssembly) build on a 2022 laptop (i5-12500H):
 # about 25 ms per frame (303 frames in 7 s). Assuming a school laptop is 3x
 # slower, the warning means about 15 s of waiting and the limit about 45 s.
-# The limit also protects browser memory: 0.5 MB per frame, and the last
-# ZSTACK_RESULTS_KEPT stacks are kept.
+# The limit also protects browser memory: 0.5 MB per frame, and the Results tab
+# keeps at most RESULTS_KEPT acquisitions within RESULTS_MEMORY_MB.
 Z_STEP_OPTIONS_UM: tuple[float, ...] = (0.1, 0.2, 0.25, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0)
 ZSTACK_FRAME_WARNING: int = 200
 ZSTACK_FRAME_LIMIT: int = 600  # larger stacks are not recorded
 ZSTACK_OVERSAMPLING_FACTOR: float = 3.0  # warn when the step is this many times finer than Nyquist
-ZSTACK_RESULTS_KEPT: int = 5  # recorded stacks kept in the Results tab (browser memory)
+# Acquisitions (frames and Z-stacks) kept in the Results tab, newest first. A frame holds
+# 0.5 MB per channel, so the count matters for frames and the memory limit for stacks.
+RESULTS_KEPT: int = 20
 # ... and only as many of the newest as fit in this memory (always the newest): five stacks of
 # 600 frames would hold ~1.6 GB, on top of the optics, and crash the browser tab.
-ZSTACK_RESULTS_MEMORY_MB: float = 300.0
+RESULTS_MEMORY_MB: float = 300.0
 
 # Browser memory (B15). The browser runs 32-bit Python (Pyodide): its memory can grow to 4 GiB and
 # never shrinks. Measured in headless Edge (2026-12-14, fresh page per view): 406 MB after start-up;

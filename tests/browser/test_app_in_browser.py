@@ -262,31 +262,50 @@ def test_arrow_keys_move_the_fine_focus(app):
     app.wait(lambda: app.focus_um() == pytest.approx(start_um), 10, "the focus to come back")
 
 
-def test_a_z_stack_is_recorded_and_shown_in_results(app):
+def test_a_z_stack_is_acquired_and_shown_in_results(app):
     app.tab("Z-stack")
+    app.checkbox("Acquire as Z-stack", True)
+    count = app.results_count()
+    app.wait(lambda: "set the bottom and top of the stack first" in app.text(), CHANGE_S, "the reason under Acquire")
+    app.acquire()  # no range yet: refused, with the reason under the button
+    app.wait(lambda: "Nothing was acquired" in app.text(), CHANGE_S, "the refusal under Acquire")
+    assert app.results_count() == count
     app.button("Set bottom")
     app.fine_focus(+4)
     time.sleep(1.0)  # let the new focus reach Python
     app.button("Set top")
-    app.wait(lambda: app.js("control('Record Z-stack', 'button')[0]?.disabled === false"), CHANGE_S,
-             "the record button to be enabled")
-    app.button("Record Z-stack")
-    app.tab("Results")
-    app.wait(lambda: app.selected("Z-stack") != "(none yet)", PREPARE_S, "the recorded Z-stack in Results")
+    app.wait(lambda: "Acquire records a Z-stack" in app.text(), CHANGE_S, "the planned stack under Acquire")
+    app.acquire()
+    app.wait(lambda: app.selected("Acquisition").startswith("Z-stack"), PREPARE_S, "the Z-stack in Results")
+    assert any(t.startswith("Results") for t in app.open_tabs())  # after a stack the Results tab opens by itself
     for view in ("Max intensity projection", "XZ side view", "Single plane"):
         before = app.image_signature()
         app.radio("View", view)
         app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, f"the {view}")
     assert app.has_text_button("Download Z-stack")
+    app.tab("Z-stack")
+    app.checkbox("Acquire as Z-stack", False)  # back to single frames for the next tests
     app.tab("Live")
+    app.radio("Shutter", "Open (live)")  # a stack closes the shutter
     app.fine_focus(-4)
 
 
-def test_the_snapshot_downloads_image_raw_data_and_settings(app, browser, tmp_path):
+def test_a_frame_is_acquired_kept_in_results_and_downloaded_there(app, browser, tmp_path):
     app.tab("Live")
+    assert not app.has_text_button("Download")  # downloads happen only in the Results tab
+    app.wait(lambda: "Acquire takes one frame" in app.text(), CHANGE_S, "the frame plan under Acquire")
+    count = app.results_count()
+    app.acquire()
+    app.wait(lambda: "is in the Results tab" in app.text(), PREPARE_S, "the acquired frame")
+    app.wait(lambda: app.results_count() == count + 1, CHANGE_S, "the Results tab to count the frame")
+    assert "Live" in app.open_tabs()  # live view goes on after a frame
+    app.tab("Results")
+    app.wait(lambda: app.selected("Acquisition").startswith("Frame"), CHANGE_S, "the frame in Results")
+    assert not app.has_text_button("Download Z-stack")
+    assert "Max intensity projection" not in app.text()  # no stack views for a frame
     browser.call("Browser.setDownloadBehavior", session=None, behavior="allow", downloadPath=str(tmp_path))
-    app.click_text("Download snapshot")
-    app.wait(lambda: any(tmp_path.glob("*.zip")), CHANGE_S, "the snapshot download")
+    app.click_text("Download frame")
+    app.wait(lambda: any(tmp_path.glob("*.zip")), CHANGE_S, "the frame download")
     time.sleep(1.0)  # let the browser finish writing the file
     names = zipfile.ZipFile(next(Path(tmp_path).glob("*.zip"))).namelist()
     assert any(n.endswith(".png") for n in names)
@@ -294,4 +313,6 @@ def test_the_snapshot_downloads_image_raw_data_and_settings(app, browser, tmp_pa
     assert any(n.endswith(".json") for n in names)
     metadata = json.loads(zipfile.ZipFile(next(Path(tmp_path).glob("*.zip"))).read("metadata.json"))
     assert metadata["image_png_lut"].startswith("Normal")  # B17: the Hi/Lo switch is off
+    assert metadata["acquisition"]["shutter"].startswith("open")
     assert "metadata.csv" in names  # B2: the table students open in Excel
+    app.tab("Live")

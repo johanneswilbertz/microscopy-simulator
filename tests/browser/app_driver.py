@@ -91,8 +91,10 @@ class App:
             self.browser.call("Input.dispatchMouseEvent", type=kind, x=box[0], y=box[1], button="left", clickCount=1)
 
     def tab(self, name: str) -> None:
-        """Open a tab of the control panel or of the image (Live / Results)."""
-        finder = f"deepAll('[role=tab]').filter(visible).find(t=>t.innerText.trim()==={json.dumps(name)})"
+        """Open a tab of the control panel or of the image (Live / Results). "Results" also finds
+        "Results (3)": the tab shows how many acquisitions it holds."""
+        finder = (f"deepAll('[role=tab]').filter(visible).find(t=>t.innerText.trim()==={json.dumps(name)}"
+                  f" || t.innerText.trim().startsWith({json.dumps(name + ' (')}))")
         self._click_at(finder, f"the tab {name!r}")
         self.wait(lambda: self.js(f"{finder}.getAttribute('aria-selected')") == "true", 10, f"tab {name!r}")
 
@@ -151,6 +153,19 @@ class App:
     def button(self, label: str) -> None:
         self._control(label, "button")
         self._click_at(f"control({json.dumps(label)}, 'button')[0]", f"the button {label!r}")
+
+    _ACQUIRE = "button:not([role=switch])"  # the Acquire button, not the "Acquire as Z-stack" switch
+
+    def acquire(self) -> None:
+        """Click Acquire (above the control tabs)."""
+        self._control("Acquire", self._ACQUIRE)
+        self._click_at(f"control('Acquire', {json.dumps(self._ACQUIRE)})[0]", "the Acquire button")
+
+    def results_count(self) -> int:
+        """How many acquisitions the Results tab holds (its label "Results (3)"; 0 without a number)."""
+        label = self.js("(deepAll('[role=tab]').filter(visible).map(t=>t.innerText.trim())"
+                        ".find(t=>t.startsWith('Results')) || '')")
+        return int(label.split("(")[1].rstrip(")")) if "(" in label else 0
 
     def click_text(self, text: str) -> None:
         """Click a visible button or link whose text starts with `text` (e.g. a download button)."""

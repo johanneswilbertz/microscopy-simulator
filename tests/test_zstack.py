@@ -10,8 +10,8 @@ from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import axial_nyquist_step_um
 from microscope_sim.presets import OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT, ZSTACK_FRAME_WARNING
 from microscope_sim.zstack import (
-    ZStackPlan, axial_nyquist_step_for, brightest_row_px, max_intensity_projection, record_zstack, stack_cost,
-    stack_duration_s, xz_aspect_ratio, xz_section,
+    ZStackPlan, axial_nyquist_step_for, brightest_row_px, frame_plan, max_intensity_projection, record_frame,
+    record_zstack, stack_cost, stack_duration_s, stacks_to_keep, xz_aspect_ratio, xz_section,
 )
 
 CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
@@ -254,3 +254,36 @@ def test_open_shutter_stack_still_shows_the_specimen():
     assert stack.shutter_open
     assert float(stack.frames_adu["Camera"].mean()) > float(microscope.dark_frame(GFP_40X).mean()) + 20.0
 
+
+# Acquire (single frames): a frame is a one-plane stack at the current focus.
+def test_a_frame_is_one_exact_exposure_at_the_current_focus():
+    settings = replace(GFP_40X, focus_um=1.2)
+    frame = record_frame(VirtualMicroscope(seed=5), {"Camera": settings}, [(settings, 1.0)], 0.1)
+    assert frame.frames_adu["Camera"].shape == (1, 512, 512)
+    assert np.allclose(frame.planes_um, [1.2])
+    assert frame.duration_s == pytest.approx(0.1)  # one image, no focus move
+    same = VirtualMicroscope(seed=5).acquire(settings)  # what an exact live frame records with the same seed
+    assert np.array_equal(frame.frames_adu["Camera"][0], same)
+    assert frame_plan(1.2).n_planes == 1
+
+
+def test_a_frame_bleaches_the_sample_and_a_closed_shutter_gives_a_dark_frame():
+    microscope = VirtualMicroscope(seed=0)
+    bright = replace(GFP_40X, laser_power_mw=(50.0,), exposure_ms=500.0)
+    before = microscope.fluorescence_remaining(bright)["EGFP"]
+    record_frame(microscope, {"Camera": bright}, [(bright, 1.0)], 0.5)
+    assert microscope.fluorescence_remaining(bright)["EGFP"] < before  # a real exposure costs dye
+    lit = microscope.fluorescence_remaining(bright)["EGFP"]
+    dark = record_frame(microscope, {"Camera": bright}, [(bright, 1.0)], 0.5, shutter_open=False)
+    assert not dark.shutter_open
+    assert microscope.fluorescence_remaining(bright)["EGFP"] == pytest.approx(lit)  # no light, no bleaching
+    signal = record_frame(VirtualMicroscope(seed=0), {"Camera": bright}, [(bright, 1.0)], 0.5)
+    assert dark.frames_adu["Camera"].mean() < signal.frames_adu["Camera"].mean()
+
+
+def test_frames_and_stacks_share_the_results_limits():
+    microscope = VirtualMicroscope(seed=0)
+    frame = record_frame(microscope, {"Camera": GFP_40X}, [(GFP_40X, 1.0)], 0.1)
+    stack = _record(microscope, GFP_40X, ZStackPlan(0.0, 1.0, 0.5))
+    assert stacks_to_keep([frame] * 30, 20, 300.0) == 20  # frames: the count limit
+    assert stacks_to_keep([stack, frame, frame], 20, 1.2) == 2  # memory: the newest that fit (0.5 MB per frame)

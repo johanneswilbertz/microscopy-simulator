@@ -34,6 +34,7 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
 6. **$Z$-Stack Acquisition:**
    - Automated volumetric stepping across a user-defined $Z$-range and step size (`z_step_um`), reflecting cumulative photobleaching and Nyquist $Z$-sampling considerations.
    - Show the cost of a stack before recording it: acquisition time and light dose (bleaching, and phototoxicity in live cells).
+   - One **Acquire** button records either a single (multi-channel) frame or, with "Acquire as Z-stack" on, the planned stack; a line under it says what it will record or why it cannot.
    - Inspect recorded stacks with a plane browser, a **maximum intensity projection (MIP)**, and an **XZ side view** that reveals the elongated widefield PSF and out-of-focus blur.
 
 7. **Synthetic Specimens, Navigation & Guided Pedagogy:**
@@ -54,7 +55,7 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
 - **Zero Installation for Students:** Students must be able to open the simulator via a simple web URL on any laptop without installing Python, Conda, or dependencies.
 - **Architecture for WebAssembly / Static Hosting:** Build the UI using **Marimo** (`html-wasm` exportable) and keep dependencies strictly Pyodide/WebAssembly-compatible (`numpy`, `scipy`, `pillow`, `marimo`) so the entire app can run client-side in the browser on GitHub Pages with zero server bottlenecks during class.
 - **Fast Real-Time Interaction:** Precompute/cache 3D specimen ground-truth volumes (`512 x 512` XY grid) when a sample is selected; compute 2D focal slices, PSF blur, and detector noise on the fly so slider updates feel instantaneous (< 100 ms).
-- **Lab Submission Export:** Include a **"Download Snapshot + Metadata (PNG/JSON)"** button so students can export their acquired images along with their exact microscope settings for LMS (Canvas/Moodle) lab assignments.
+- **Lab Submission Export:** Every acquisition (frame or $Z$-stack) goes to the **Results** tab, where students inspect it and choose what to download: PNG as shown, raw 16-bit TIFFs and the exact microscope settings (JSON and CSV), for LMS (Canvas/Moodle) lab assignments. There is no download in the live view.
 
 ## 4. Execution Instructions for Claude Code
 1. First, ensure `CLAUDE.md` and `README.md` reflect these specifications and architectural rules (strict separation between `src/microscope_sim/` physics engine, `didactic_help.py` educational text, and UI; explicit physical units in variable names; typed dataclasses; deterministic RNG seeds; and `pytest` invariants).

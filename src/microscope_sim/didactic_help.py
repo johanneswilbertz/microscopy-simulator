@@ -378,20 +378,29 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Steps above the Nyquist step lose axial detail for good. Steps far below it cost "
         "light, bleaching and time without new information. High-NA objectives need much finer steps.",
     ),
-    "zstack_record": HelpEntry(
-        label="Record Z-stack",
-        physics="Moves the focus from bottom to top and records every channel at each plane. Widefield "
-        "light passes through the whole sample at every plane, so earlier planes bleach the later ones.",
-        image="Afterwards live view stops (the shutter closes) and the stack opens in the Results "
-        "tab. Open the shutter on the Live tab to continue.",
+    "zstack_mode": HelpEntry(
+        label="Acquire as Z-stack",
+        physics="On: Acquire moves the focus from bottom to top and records every channel at each plane. "
+        "Widefield light passes through the whole sample at every plane, so earlier planes bleach the later ones.",
+        image="After a stack, live view stops (the shutter closes) and the stack opens in the Results tab. "
+        "Off: Acquire takes one frame at the current focus.",
         trade_offs="Check the cost table first. Live cells receive the light dose of every plane, even "
         "with photobleaching off.",
     ),
+    "acquire": HelpEntry(
+        label="Acquire",
+        physics="Takes a real exposure with the current settings: one frame of every active channel, or the "
+        "Z-stack when Acquire as Z-stack is on. The line below says what it will record.",
+        image="The result goes to the Results tab, where you inspect it and choose what to download. "
+        "After a frame, live view goes on; after a stack it stops.",
+        trade_offs="Every acquisition costs light: it bleaches the dyes and doses live cells like live "
+        "viewing. With the shutter closed you record dark frames (camera noise only).",
+    ),
     "snapshot_download": HelpEntry(
-        label="Download snapshot (PNG + raw TIFF + settings)",
-        physics=("Saves the frame on screen as one ZIP: image.png as displayed (with scale bar), one 16-bit TIFF per "
-                 "channel with the raw camera values (ADU) and the pixel size for Fiji, and metadata.json with "
-                 "objective, light, exposure, camera, focus and stage."),
+        label="Download frame (PNG + raw TIFF + settings)",
+        physics=("Saves the chosen frame as one ZIP: image.png as shown here (with scale bar), one 16-bit TIFF per "
+                 "channel with the raw camera values (ADU) and the pixel size for Fiji, and metadata.json and "
+                 "metadata.csv with objective, light, exposure, camera, focus and stage."),
         image="Nothing changes on screen; the files hold exactly this frame, noise included.",
         trade_offs=("Measure only in the TIFFs: the PNG is stretched to 8 bits by the display levels, so its values "
                     "mean nothing. The TIFF values include the camera offset: subtract it before comparing signals. "
@@ -407,16 +416,17 @@ HELP: dict[str, HelpEntry] = {
     "control_tabs": HelpEntry(
         label="Settings / Objective / Light / Camera / Z-stack",
         physics="The controls, grouped in the order of an experiment: choose the sample, the lens, set "
-        "up the light and the camera, then record. Focus, shutter and light path stay above the tabs.",
+        "up the light and the camera, then Acquire. Focus, shutter, light path and Acquire stay above the tabs.",
         image="Switching tabs changes nothing in the image; only the settings inside them do.",
         trade_offs="Settings in a hidden tab still apply. ← / → focus the sample after a tab click.",
     ),
     "view_tabs": HelpEntry(
         label="Live / Results",
-        physics="Live shows what the camera sees now. Results keeps the Z-stacks you recorded, with "
-        "the settings they were recorded with.",
-        image="Results never changes when you change the microscope: recorded data stay as recorded.",
-        trade_offs="Only the 5 most recent stacks are kept, and all are lost when the page reloads.",
+        physics="Live shows what the camera sees now. Results keeps every frame and Z-stack you acquired, "
+        "with the settings they were acquired with, and is where you download them.",
+        image="Results never changes when you change the microscope: acquired data stay as acquired.",
+        trade_offs="Only the 20 most recent acquisitions are kept (fewer for large stacks), and all are "
+        "lost when the page reloads: download what you need.",
     ),
     "zstack_download": HelpEntry(
         label="Download Z-stack (PNG + raw TIFF stacks + settings)",
@@ -428,12 +438,12 @@ HELP: dict[str, HelpEntry] = {
                     "the focal plane moves more or less than that in the sample (see z_step_in_sample_um), so Fiji's "
                     "Z distances are off by that factor. Large stacks take seconds to pack."),
     ),
-    "results_stack": HelpEntry(
-        label="Z-stack",
-        physics="Chooses which recorded stack is shown. Each name lists specimen, objective, channels "
-        "and number of planes.",
-        image="The picture, histogram and table below all describe the chosen stack.",
-        trade_offs="Compare stacks with Manual display levels; Auto contrast hides real brightness "
+    "results_item": HelpEntry(
+        label="Acquisition",
+        physics="Chooses which acquired frame or Z-stack is shown, newest first. Each name lists specimen, "
+        "objective, channels and, for a stack, the number of planes.",
+        image="The picture, histogram and table below all describe the chosen acquisition.",
+        trade_offs="Compare acquisitions with Manual display levels; Auto contrast hides real brightness "
         "differences between them.",
     ),
     "results_channel_on": HelpEntry(
@@ -626,18 +636,35 @@ SHUTTER_CLOSED_NOTE = (
 # Z-stacks. Shown below the image while a recorded stack is displayed; placeholders
 # are filled by the app.
 RESULTS_EMPTY_NOTE = (
-    "No Z-stack recorded yet. Set the bottom and top of the stack in the Z-stack controls and press "
-    "**Record Z-stack**."
+    "Nothing acquired yet. Set up the microscope and press **Acquire** (above the control tabs): a "
+    "frame, or a Z-stack with **Acquire as Z-stack** on, appears here to inspect and download."
 )
 RESULTS_NOTE = (
     "Recorded in **{duration_s:.1f} s** of microscope time *(computed in {compute_s:.1f} s on this "
     "computer)*. Live view stopped after recording: open the shutter on the Live tab to continue."
 )
-# Results tab, when recording a stack removed older ones to stay within presets.ZSTACK_RESULTS_MEMORY_MB.
-RESULTS_MEMORY_NOTE = (
-    "*To save browser memory, the {count} oldest stack(s) were removed: the Results tab keeps at most "
-    "{budget_mb:.0f} MB of stacks (0.5 MB per frame).*"
+# Results tab, a single frame (live view went on after it).
+RESULTS_FRAME_NOTE = (
+    "One exposure of **{duration_s:.2f} s** at focus {focus_um:+.2f} µm, acquired at {time}. "
+    "Measure in the downloaded TIFFs, not in the picture."
 )
+# Results tab, when an acquisition removed older ones to stay within presets.RESULTS_KEPT / RESULTS_MEMORY_MB.
+RESULTS_MEMORY_NOTE = (
+    "*To save browser memory, the {count} oldest acquisition(s) were removed: the Results tab keeps at "
+    "most {kept} acquisitions and {budget_mb:.0f} MB (0.5 MB per frame).*"
+)
+# The line under the Acquire button: what a click will record now (filled in by the app), or why it
+# cannot. Always shown, also with hints off: students must know what they are about to record.
+ACQUIRE_PLAN: dict[str, str] = {
+    "frame": "Acquire takes **one frame**: {channels} ({time_s:.2f} s).",
+    "zstack": "Acquire records a **Z-stack**: {planes} planes x {channels} ({time_s:.1f} s).",
+    "dark": " **Shutter closed:** dark frames only (camera noise).",
+    "no_channel": "Switch on at least one channel to acquire.",
+    "zstack_not_set": "Acquire as Z-stack is on: set the bottom and top of the stack first (Z-stack tab).",
+    "zstack_refused": "This Z-stack cannot be recorded: see the Z-stack tab.",
+    "saved_frame": "Frame {number} is in the Results tab.",
+    "refused": "**Nothing was acquired:** see the reason above.",
+}
 # Under the live image when the manual display range turns most of a frame into one flat color.
 DISPLAY_CLIPPED_NOTE = (
     "**{frame}: most of the image is shown {color}** because it lies {side} the display range "
@@ -655,7 +682,6 @@ GREYED_OUT_REASONS: dict[str, str] = {
     "immersion": "This lens works {working_distance_mm:g} mm above the coverslip: no drop bridges that gap, "
     "so it always images through air.",
     "dic_bias_nm": "Needs the DIC turret position: without the Nomarski prisms there is no beam shear to bias.",
-    "zstack_record": "Set the bottom and the top of the stack first.",
     "illumination": "Fluorescence only for this specimen: how its thick tissue or gel bends and "
     "scatters the lamp light is not simulated. Brightfield, phase contrast and DIC work with the cells, "
     "beads and microspheres.",
@@ -682,6 +708,7 @@ TRANSMITTED_PROJECTION_NOTE = (
 # "frame_limit" are always shown; the sampling warnings follow the didactic-hints switch.
 ZSTACK_WARNINGS: dict[str, str] = {
     "not_set": "Focus to the bottom and the top of your sample and press **Set bottom** and **Set top**.",
+    "mode_off": "**Acquire as Z-stack** is off: Acquire takes a single frame. Turn it on to record this stack.",
     "shutter_closed": "**Shutter closed: the stack will contain dark frames only** (camera noise, no "
     "light on the sample). Open the shutter to record the specimen.",
     "no_channel": "Switch on at least one channel.",

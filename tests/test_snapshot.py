@@ -15,7 +15,7 @@ from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import field_of_view_um
 from microscope_sim.snapshot import (
     SnapshotContext, StackContext, metadata_csv, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
-    stack_tiff_bytes, tiff_bytes, tiff_name, zstack_metadata, zstack_zip,
+    stack_tiff_bytes, tiff_bytes, tiff_name, with_display, zstack_metadata, zstack_zip,
 )
 from microscope_sim.zstack import ZStack, ZStackCost, ZStackPlan, record_zstack, stack_cost
 
@@ -270,3 +270,16 @@ def test_stack_metadata_records_the_hi_lo_lut_of_its_png():
     stack = record_zstack(microscope, plan, acquisitions, schedule, 0.12)
     context = replace(_stack_context(), hilo_lut=True)
     assert zstack_metadata(microscope, acquisitions, stack, cost, context)["image_png_lut"].startswith("Hi/Lo")
+
+
+def test_display_chosen_in_results_is_added_without_changing_the_acquired_values():
+    """A frame's metadata is made when it is acquired; the Results tab's display levels and LUT
+    are filled in at download and change nothing else."""
+    microscope = VirtualMicroscope(seed=0)
+    acquired, _ = _metadata(microscope, {"Camera": _laser()})
+    shown = with_display(acquired, {"Camera": (200.0, 900.0)}, hilo_lut=True)
+    assert shown["channels"]["Camera"]["display_black_white_adu"] == [200.0, 900.0]
+    assert shown["image_png_lut"].startswith("Hi/Lo")
+    assert acquired["channels"]["Camera"]["display_black_white_adu"] == [110.0, 5000.0]  # the original is untouched
+    unchanged = {k: v for k, v in shown["channels"]["Camera"].items() if k != "display_black_white_adu"}
+    assert unchanged == {k: v for k, v in acquired["channels"]["Camera"].items() if k != "display_black_white_adu"}
