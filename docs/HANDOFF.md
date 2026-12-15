@@ -119,9 +119,8 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 **First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
 B7-B18 are done):
-- **B20 first (High, found by the user on the live site, 2026-12-15):** dragging the stage switches a
-  63x or 100x objective back to 40x Dry (fixed and live cells, single channel). Not investigated yet;
-  repro and first checks in AUDIT B20.
+- **B20 done** (2026-12-15): dragging the stage re-ran the menus cell (it named `stage_view`) and
+  reset the lens to 40x Dry. Lesson in §5 (a cell that names a control re-runs when it changes).
 - **Layout group B1/B4/B5/B6** next, designed together on top of W1 (small screens, thumbnails, image
   jumps, whole screen width). The four decisions are made (§4, 2026-12-15): image up to ~800 px,
   thumbnails under the image 2 per row, notes area fixed height with its own scroll, a solo view saves
@@ -246,6 +245,11 @@ widefield preview's crosses and dark pixels only).
   their own and the imaging controls cell reads `microscope_menu` (rebuilt on every microscope
   change). A state-driven rebuild reaches the page just *after* the new image: browser tests must
   `app.wait(...)` for it, not assert at once.
+- **Naming a control makes a cell re-run (B20):** marimo re-runs every cell that names a UI element
+  (as a parameter) whenever its value changes, even if the cell only places or configures it. A cell
+  that rebuilds student controls must never name a control that changes often (the stage, the focus);
+  reach such widgets through a plain container (`stage_box`, `thumbnails_box`), which is not reactive.
+  `tests/test_app_wiring.py` checks that nothing a student sets is downstream of `stage_view`.
 - **Widgets that get clicked must not be rebuilt (PR #97):** a marimo UI element rebuilt while a
   click is on its way loses the click (the click goes to the replaced element, `on_change` never
   runs), and a `mo.state` does not help. Keep such widgets (the control tab bar) in a cell that

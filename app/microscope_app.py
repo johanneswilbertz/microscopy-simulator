@@ -523,6 +523,11 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mic
     })
     # The camera image doubles as the XY stage control (drag to move).
     stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0])))
+    # The same widget in a plain container, for cells that only place or clamp it (B20): marimo
+    # re-runs every cell that names a control when the control changes, so a cell that named
+    # `stage_view` re-ran on every drag. The menus cell did, rebuilt the microscope menu, and that
+    # rebuilt the imaging controls with their default lens (63x jumped back to 40x Dry).
+    stage_box = {"view": stage_view}
     # Coarse and fine knobs on one focus drive (a pair of sliders cannot share one value).
     focus_drive = mo.ui.anywidget(FocusDrive(
         position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
@@ -536,14 +541,15 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mic
     # focus positions while the student is idle (browsers have no threads here).
     idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
     return (
-        current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label, stage_view,
+        current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label, stage_box,
+        stage_view,
     )
 
 
 @app.cell
 def _(
     HELP, SPECIMEN_FACTORIES, microscope, mo, presets, set_bleaching_default, set_display_range, set_immersion,
-    set_manual_levels, stage_view,
+    set_manual_levels, stage_box,
 ):
     # Specimen and microscope menus in their own cell. Choosing a microscope rebuilds
     # the imaging controls (next cell) with that microscope's defaults, while these
@@ -553,9 +559,9 @@ def _(
         set_display_range("Auto contrast")  # ... so the display starts in Auto (no stale manual levels)
         set_immersion("None (air)")  # a new slide: the immersion drop stayed on the old one
         # Each specimen has its own stage travel (a 1 mm worm needs more than a cell culture).
-        limit_um = microscope.stage_limit_um(name)
-        stage_view.widget.stage_limit_um = limit_um
-        stage_view.widget.stage_um = [max(-limit_um, min(limit_um, float(v))) for v in stage_view.widget.stage_um]
+        limit_um, stage = microscope.stage_limit_um(name), stage_box["view"].widget
+        stage.stage_limit_um = limit_um
+        stage.stage_um = [max(-limit_um, min(limit_um, float(v))) for v in stage.stage_um]
 
     def _on_microscope(_):
         set_immersion("None (air)")  # another stand: the immersion drop starts again from none
@@ -1783,7 +1789,7 @@ def _(mo):
 @app.cell
 def _(
     display_panel, get_results, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo,
-    panel, results_panel, stage_view, view_tab, with_help,
+    panel, results_panel, stage_box, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
     # Image column: a fixed one-line hint, the image and its notes stay pinned to
@@ -1804,7 +1810,7 @@ def _(
     # controls, and the only place to download them.
     # Each tab carries the page styles: tab contents are rendered apart from the page (shadow DOM).
     _live = mo.Html(
-        help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_view.text}{live_notes.text}</div>'
+        help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_box["view"].text}{live_notes.text}</div>'
         + live_details.text
         + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
         + "Display (changes only how the data are shown)</div>" + display_panel.text + "</div>"

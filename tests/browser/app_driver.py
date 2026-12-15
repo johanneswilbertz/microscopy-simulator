@@ -154,6 +154,22 @@ class App:
         self._control(label, "button")
         self._click_at(f"control({json.dumps(label)}, 'button')[0]", f"the button {label!r}")
 
+    def drag_stage(self, dx_px: int, dy_px: int, steps: int = 8) -> None:
+        """Drag the live image with the mouse by (dx_px, dy_px), like a student moving the stage."""
+        center = self.js("(()=>{const i=deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))"
+                         ".sort((a,b)=>b.width-a.width)[0]; if(!i) return null; const r=i.getBoundingClientRect();"
+                         " return [r.x + r.width/2, r.y + r.height/2]})()")
+        assert center, "could not find the live image"
+        x, y = center
+        self.browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        self.browser.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+        for i in range(1, steps + 1):
+            self.browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=x + dx_px * i / steps,
+                              y=y + dy_px * i / steps, button="left", buttons=1)
+            time.sleep(0.1)
+        self.browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=x + dx_px, y=y + dy_px,
+                          button="left", clickCount=1)
+
     _ACQUIRE = "button:not([role=switch])"  # the Acquire button, not the "Acquire as Z-stack" switch
 
     def acquire(self) -> None:
