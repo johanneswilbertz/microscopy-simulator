@@ -50,12 +50,6 @@ All pictures below are camera images recorded by the simulator itself.
 **What is shown:** (A) at the same laser power, the dye fades within seconds at 100x but hardly at 10x. (B) after two minutes of light, moving the stage shows the faded area (left of the dashed line) next to fresh, bright sample.\
 **What it means:** a strong objective squeezes the light into a small area, so the sample bleaches much faster; close the shutter whenever you are not recording.
 
-## What Students Learn
-
-- **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
-- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
-- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
-
 ![The same unstained cells in brightfield, phase contrast and DIC](docs/figures/fig6-transmitted-light.png)\
 **What is shown:** the same unstained live cell in brightfield, phase contrast and DIC, all three on the same contrast scale.\
 **What it means:** clear cells are almost invisible in plain brightfield; phase contrast and DIC turn their small optical differences into visible light and dark.
@@ -67,6 +61,12 @@ All pictures below are camera images recorded by the simulator itself.
 ![Zebrafish trunk at two depths and with three objectives, seen from above and from the side](docs/figures/fig8-zebrafish-depth.png)\
 **What is shown:** (A) the zebrafish trunk 62 µm deep with a 10x and a 63x lens, and 99 µm deep with the 63x, where the blood vessel on the far side of the fish is in focus. (B) side views from focus series through the same spot: the 10x smears each vessel over about 100 µm of depth, the 40x and 63x show the near and far vessel as separate spots, and the 63x oil lens cannot focus deeper than about 124 µm (hatched), because its front lens then touches the coverslip.\
 **What it means:** in a thick sample, light from above and below the focus adds haze; a stronger lens cuts a thinner slice but reaches less deep. Real tissue also scatters light, which the simulator leaves out, so deep planes look even worse in a real fish.
+
+## What Students Learn
+
+- **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
+- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
+- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
 
 Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
 
