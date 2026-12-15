@@ -144,8 +144,9 @@ B7-B18 are done):
    tests they were waiting for now exist).
 5. **Ideas for later** (user, 2026-12-15; not scheduled, order to be confirmed): T1 time-lapse,
    N1 single-mRNA live cell (MS2 / MCP-GFP), C0/C1 laser-scanning confocal, C2 spinning disk, C3
-   microscope choice at start-up. Proposals, options, evaluation, sources and five open questions
-   in [IDEAS_2026-12.md](IDEAS_2026-12.md) §7 (ask them before starting).
+   microscope choice at start-up, F1 "Report a problem" (prepares a GitHub issue; small, best before
+   the first class test). Proposals, options, evaluation, sources and six open questions in
+   [IDEAS_2026-12.md](IDEAS_2026-12.md) §8 (ask them before starting).
 6. **Later:** U6/U7 remaining grouping and readouts, U8 readouts, U10 accessibility, U11/U12
    responsiveness, U13 pinned image on small screens, cleanup P5, P7-P9 (all in AUDIT).
 

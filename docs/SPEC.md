@@ -47,6 +47,7 @@ Implement a modular Python physics engine (`src/microscope_sim/`) that generates
    - A live-cell specimen with single MS2-labelled mRNAs (MCP-GFP): diffusion in 3D, a bursting transcription site, nuclear background; teaches motion blur vs. exposure and signal vs. background.
    - A laser-scanning confocal (pinhole in Airy units, PMT / GaAsP detectors, scan time, pinhole light loss) and a spinning-disk confocal (fixed pinholes, crosstalk, camera speed), so students compare optical sectioning with widefield on the same specimens.
    - A microscope choice when the app starts (one app with lazy-loaded microscopes).
+   - A **Report a problem** button that prepares a GitHub issue (or a copyable report) with the app version, settings and last error; no access token in the page.
 
 ## 3. Ease of Use, Didactic UI & Zero-Friction Student Deployment
 - **Didactic Hover Info Windows (Rich Tooltips):**
