@@ -15,6 +15,7 @@ import json
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import pytest
@@ -381,6 +382,29 @@ def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, brows
     before = app.image_signature()
     app.radio("Acquisition", "Single channel")
     app.settle(before, CHANGE_S, "single channel")
+
+
+def test_report_a_problem_carries_the_settings_and_the_last_python_error(app, browser):
+    """F1: "Report a problem" in the header opens a panel; its GitHub link opens the app's issue form
+    with the report filled in: build, browser, the current settings and the last error that Python
+    printed (simulated here: in the published app such errors appear only in the console)."""
+    app.tab("Settings")
+    specimen = app.selected("Specimen")
+    app.click_text("Report a problem")
+    app.wait(lambda: app.box("[data-report-panel]") is not None, 10, "the report panel")
+    app.js("console.log('%c[STDERR]', 'color:red', 'Traceback (most recent call last):\\n  File \"x.py\"\\n"
+           "KeyError: from_the_test')")
+    time.sleep(1.0)  # let the browser report the log line, then drop it: it is not a real error
+    browser.errors[:] = [e for e in browser.errors if "from_the_test" not in e]
+    app.js("deepAll('[data-open]').filter(visible)[0].dispatchEvent(new Event('focus'))")
+    query = parse_qs(urlsplit(app.js("deepAll('[data-open]').filter(visible)[0].href")).query)
+    report = query["report"][0]
+    assert query["template"] == ["bug_from_app.yml"] and query["labels"] == ["bug"]
+    assert report.startswith("version: ") and "\nbrowser: " in report
+    assert f"specimen: {specimen}" in report and "objective: " in report
+    assert report.rstrip().endswith("KeyError: from_the_test")
+    app.click_text("Report a problem")  # a second click closes the panel
+    app.wait(lambda: app.box("[data-report-panel]") is None, 10, "the panel to close")
 
 
 def test_arrow_keys_move_the_fine_focus(app):

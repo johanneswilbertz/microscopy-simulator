@@ -1,0 +1,39 @@
+name: Problem in the simulator
+description: Report something that went wrong while using the simulator (opened from the app's "Report a problem" button).
+title: "Problem in the simulator"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. **This report is public:** please do not add names, e-mail
+        addresses or other personal details. A screenshot or a downloaded `image.png` helps: drag it
+        into the box "What happened".
+  - type: textarea
+    id: what-did-you-do
+    attributes:
+      label: What did you do?
+      description: The steps just before the problem, e.g. "chose the zebrafish, switched to 63x, dragged the stage".
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: false
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw instead (an error, an empty image, a control that did nothing...).
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report from the app
+      description: Filled in by the app (version, browser, settings, last error). Please leave it as it is.
+      render: text
+    validations:
+      required: false

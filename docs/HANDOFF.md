@@ -16,7 +16,7 @@ B23, then B22 (design first).*
 
 | Branch | State |
 |---|---|
-| `main` (a10c4a1) | Everything up to PR #106 merged (B21 Merged tile, L1 review column). Tests on computer A: **715 passed, 39 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **30 passed**. Timing tests can fail under load (see §3). |
+| `main` (a10c4a1) | Everything up to PR #106 merged (B21 Merged tile, L1 review column). Tests on computer A: **723 passed, 40 skipped** (with F1) (the skips include the browser tests, which plain `pytest` skips); browser suite **31 passed**. Timing tests can fail under load (see §3). |
 | `docs/d1-readme-figures` (pushed) | D1: the eight README figures redone (one commit on `main`, plus this handoff update). **First thing on the next computer:** ask whether the user has merged its PR; if not, give the compare link (on B: `gh pr create` after the user's OK). Only the figure script, PNGs, README captions and docs change; no app code. |
 | Remote branches | `main`, `docs/d1-readme-figures`, and the merged `fix/merged-thumbnail` (left over; the user may delete it on GitHub). Merged branches are usually deleted automatically (repository setting, 2026-12-14). |
 | Local branches, computer A | `main`, `fix/merged-thumbnail`, `feat/l1-review-column` (both merged, can be deleted) and `docs/d1-readme-figures`. |
@@ -35,6 +35,10 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **F1 Report a problem** (`feat/f1-report-problem`, 2026-12-15, details in AUDIT): header button,
+  panel with *Open on GitHub* (issue form `bug_from_app.yml`, report in the link) and *Copy report*.
+  The widget remembers the last Python error from the console (`[STDERR]` lines): in the published
+  app errors appear nowhere else. The issue form only works once it is on `main`.
 - **D1 README figures** (`docs/d1-readme-figures`, on top of L1, 2026-12-15, details in AUDIT):
   figure 1 redone with the cytoskeleton cells (2 x 2, nucleus centered, color key); all figures with
   larger text, at most three panels wide, a note on light and display levels, color-blind safe merges.
@@ -214,6 +218,8 @@ widefield preview's crosses and dark pixels only).
 
 ## 4. Decisions the user has made (do not re-ask)
 
+- **F1 Report a problem (2026-12-15):** the button sits in the page header; students without a GitHub
+  account use *Copy report* (clipboard only, no e-mail address stored in the app).
 - **Scope:** the simulator teaches acquisition; deconvolution and other post-processing are out.
 - **Display:** *changed 2026-12-14 (B8, built):* Auto contrast by default; Manual only while
   photobleaching is on (so fading stays visible); photobleaching starts off for every specimen.
@@ -322,7 +328,7 @@ git fetch --prune
 git branch -a                                # remote: only main (merged branches are deleted)
 git branch --merged main                     # local branches listed here can be deleted (git branch -d)
 .venv\Scripts\uv sync --locked --extra dev --extra validation   # exact versions of uv.lock
-.venv\Scripts\python -m pytest -q            # expect 715 passed, 39 skipped (timing tests: see §3)
+.venv\Scripts\python -m pytest -q            # expect 723 passed, 40 skipped (timing tests: see §3)
 ```
 
 On a computer whose `.venv` has no `uv` yet: `.venv\Scripts\python -m pip install -e ".[dev]"` once,
