@@ -237,6 +237,23 @@ def test_transmitted_light_on_the_axioobserver_starts_unsaturated(app):
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
 
 
+def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
+    """A tab clicked while Python is still busy (here rebuilding the controls for another
+    microscope) stays open. Before, the redraw already under way showed the old tab, and a
+    later redraw could jump to yet another one (the B9 and B14 tests failed this way in CI)."""
+    medium = HELP["immersion"].label
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    before = app.image_signature()
+    app.select("Microscope", "Zeiss AxioObserver Z1")  # Python is busy for a few seconds now
+    app.tab("Objective")  # clicked at once, while it works
+    app.settle(before, PREPARE_S, "the other microscope")
+    app.wait(lambda: "Objective" in app.open_tabs(), CHANGE_S, "the Objective tab to be open after the redraw")
+    app.selected(medium)  # its controls are shown
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+
+
 def test_arrow_keys_move_the_fine_focus(app):
     start_um = app.focus_um()
     app.fine_focus(+3)
