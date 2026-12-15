@@ -6,6 +6,10 @@ A virtual widefield microscope (fluorescence and transmitted light) that runs in
 
 > **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, photobleaching and phototoxicity, $Z$-stacks, transmitted light (brightfield, phase contrast, DIC), the camera and stage navigation work today; more specimens are next. See the [Roadmap](#project-roadmap).
 
+![The same live cells seen with a 10x, 40x, 63x and 100x objective](docs/figures/fig1-magnifications-live-cells.png)\
+**What is shown:** live cells with three colored labels (DNA cyan, cell body green, mitochondria magenta), imaged at four magnifications.\
+**What it means:** a stronger objective shows finer detail, such as single mitochondria, but a much smaller part of the sample.
+
 ---
 
 ## Why This Simulator? (The Gap It Fills)
@@ -26,11 +30,43 @@ Doing this on a real microscope takes booked instrument time, expensive samples 
 - **Uncluttered controls.** Settings are grouped in tabs in the order of an experiment (sample, objective, light, camera, $Z$-stack), with focus and shutter always at hand. Beginners see the essentials; *Show all* reveals the advanced settings. A control that cannot be used says why.
 - **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
 
+### What it looks like
+
+All pictures below are camera images recorded by the simulator itself ([script](scripts/make_readme_figures.py)).
+
+![Oil lens with and without oil; dry lens without liquid and with an oil drop](docs/figures/fig2-immersion-mistake.png)\
+**What is shown:** mitochondria seen through an oil lens with and without its oil, and through a dry lens kept dry and with a drop of oil by mistake. The two mistake images had to be brightened (17x and 2x) to show anything at all.\
+**What it means:** every objective is built for one medium between lens and cover glass; the wrong one gives a dim, smeared image that no camera setting can repair.
+
+![The same cell recorded with too little and with enough light](docs/figures/fig3-low-light-noise.png)\
+**What is shown:** the same cell recorded with very little light (about 11 photons per pixel) and with 25 times more light (about 276 photons).\
+**What it means:** light arrives as countable photons, so a dim image is grainy; more light or a longer exposure gives a cleaner picture, at the cost of more bleaching.
+
+![The mCherry channel recorded one color at a time and with all lasers on together](docs/figures/fig4-channel-crosstalk.png)\
+**What is shown:** the green dots of the GFP channel reappear in the red (mCherry) channel when all lasers are switched on together, but not when each color is recorded on its own. Both red images use the same display levels.\
+**What it means:** dyes glow in more than one color; recording the colors one after another keeps each channel clean, recording them together is faster but mixes them.
+
+![Fading at 10x and 100x, and the dark area left behind after the stage moves](docs/figures/fig5-photobleaching-combined.png)\
+**What is shown:** (A) at the same laser power, the dye fades within seconds at 100x but hardly at 10x. (B) after two minutes of light, moving the stage shows the faded area (left of the dashed line) next to fresh, bright sample.\
+**What it means:** a strong objective squeezes the light into a small area, so the sample bleaches much faster; close the shutter whenever you are not recording.
+
 ## What Students Learn
 
 - **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
 - **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
 - **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
+
+![The same unstained cells in brightfield, phase contrast and DIC](docs/figures/fig6-transmitted-light.png)\
+**What is shown:** the same unstained live cell in brightfield, phase contrast and DIC, all three on the same contrast scale.\
+**What it means:** clear cells are almost invisible in plain brightfield; phase contrast and DIC turn their small optical differences into visible light and dark.
+
+![A worm, a zebrafish embryo and a plant leaf, each at 10x and 63x](docs/figures/fig7-thick-samples.png)\
+**What is shown:** three whole living samples with their colored labels: a *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a zebrafish embryo (blood vessels green, muscle magenta) and an *Arabidopsis* seed leaf (cell outlines green, nuclei magenta, chlorophyll red), each at 10x and at 63x.\
+**What it means:** besides cells in a dish, students can explore organisms tens to hundreds of micrometers thick, where finding the right spot and the right depth is part of the task.
+
+![Zebrafish trunk at two depths and with three objectives, seen from above and from the side](docs/figures/fig8-zebrafish-depth.png)\
+**What is shown:** (A) the zebrafish trunk 62 µm deep with a 10x and a 63x lens, and 99 µm deep with the 63x, where the blood vessel on the far side of the fish is in focus. (B) side views from focus series through the same spot: the 10x smears each vessel over about 100 µm of depth, the 40x and 63x show the near and far vessel as separate spots, and the 63x oil lens cannot focus deeper than about 124 µm (hatched), because its front lens then touches the coverslip.\
+**What it means:** in a thick sample, light from above and below the focus adds haze; a stronger lens cuts a thinner slice but reaches less deep. Real tissue also scatters light, which the simulator leaves out, so deep planes look even worse in a real fish.
 
 Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
 
