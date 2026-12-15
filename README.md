@@ -4,7 +4,7 @@ A virtual widefield microscope (fluorescence and transmitted light) that runs in
 
 **Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads, with short microscopy tips meanwhile).
 
-> **Status:** in active development. Focus, objectives, immersion media, three-color samples with filter cubes and laser lines, multi-channel acquisition with false-color overlays, photobleaching and phototoxicity, $Z$-stacks, transmitted light (brightfield, phase contrast, DIC), the camera and stage navigation work today; more specimens are next. See the [Roadmap](#project-roadmap).
+> **Status:** in active development. See also the [Roadmap](#project-roadmap).
 
 ![The same live cells seen with a 10x, 40x, 63x and 100x objective](docs/figures/fig1-magnifications-live-cells.png)\
 **What is shown:** live cells with three colored labels (DNA cyan, cell body green, mitochondria magenta), imaged at four magnifications.\
@@ -32,7 +32,7 @@ Doing this on a real microscope takes booked instrument time, expensive samples 
 
 ### What it looks like
 
-All pictures below are camera images recorded by the simulator itself ([script](scripts/make_readme_figures.py)).
+All pictures below are camera images recorded by the simulator itself.
 
 ![Oil lens with and without oil; dry lens without liquid and with an oil drop](docs/figures/fig2-immersion-mistake.png)\
 **What is shown:** mitochondria seen through an oil lens with and without its oil, and through a dry lens kept dry and with a drop of oil by mistake. The two mistake images had to be brightened (17x and 2x) to show anything at all.\
