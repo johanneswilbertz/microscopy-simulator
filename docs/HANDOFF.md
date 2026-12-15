@@ -6,8 +6,9 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-15 (computer A: B21 on `fix/merged-thumbnail`, L1 review column on
-`feat/l1-review-column`, stacked on it; next D1, the README figures).*
+*Last updated: 2026-12-15, end of day on computer A: B21 (PR #105) and L1 (PR #106) merged; D1, the
+README figures, on `docs/d1-readme-figures`, pushed, PR to be opened and merged by the user. Next:
+B23, then B22 (design first).*
 
 ---
 
@@ -15,9 +16,10 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 
 | Branch | State |
 |---|---|
-| `main` (818997d) | Everything up to PR #104 merged. Tests on computer A with L1: **715 passed, 39 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **30 passed**. Timing tests can fail under load (see §3). |
-| Remote branches | Only `main`: merged branches are deleted on GitHub automatically (repository setting, turned on 2026-12-14). |
-| Local branches, computer A | `main`, `fix/merged-thumbnail` (B21 and the AUDIT findings B21-B23, L1, D1) and `feat/l1-review-column` (L1, on top of B21) until they are merged. |
+| `main` (a10c4a1) | Everything up to PR #106 merged (B21 Merged tile, L1 review column). Tests on computer A: **715 passed, 39 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **30 passed**. Timing tests can fail under load (see §3). |
+| `docs/d1-readme-figures` (pushed) | D1: the eight README figures redone (one commit on `main`, plus this handoff update). **First thing on the next computer:** ask whether the user has merged its PR; if not, give the compare link (on B: `gh pr create` after the user's OK). Only the figure script, PNGs, README captions and docs change; no app code. |
+| Remote branches | `main`, `docs/d1-readme-figures`, and the merged `fix/merged-thumbnail` (left over; the user may delete it on GitHub). Merged branches are usually deleted automatically (repository setting, 2026-12-14). |
+| Local branches, computer A | `main`, `fix/merged-thumbnail`, `feat/l1-review-column` (both merged, can be deleted) and `docs/d1-readme-figures`. |
 | Local branches, computer B | Only `main`. |
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
@@ -131,7 +133,23 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-**First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
+**First: the user's real-world findings** (AUDIT §"Real-world test of the live site"): B21, L1 and
+D1 are done. Next, in this order:
+- **B23** (small): reword the greyed-out Illumination note for thick specimens so it says that
+  *transmitted light* (brightfield, phase contrast, DIC) is not available, not that fluorescence
+  ignores scattering. Scattering of fluorescence belongs to B22.
+- **B22** (physics, *design first*, ask the user before building): thick bead block (and the other
+  thick samples) show no loss of sharpness or brightness with depth. Missing: depth-dependent
+  spherical aberration from oil (1.518) into water (~1.33), and light lost in the sample (absorption,
+  scattering). Lesson: the 63x / 1.20 Water Corr lens images deep into aqueous samples, an oil lens
+  does not. Details in AUDIT.
+- **Possible follow-up from D1** (not yet asked): the app shows Cy5 in red next to green GFP, which is
+  not color-blind safe (the README figures use magenta / grey). Ask the user whether to change it.
+- **Still to check by hand** after L1: the layout on a 1366 x 768 laptop, a full-HD screen and a
+  tablet (Claude checked 800-1920 px wide in headless Edge; at 1400 px the image is ~450 px, the
+  thumbnails ~150 px, two per row).
+
+**Earlier: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
 B7-B18 are done):
 - **B20 done** (2026-12-15): dragging the stage re-ran the menus cell (it named `stage_view`) and
   reset the lens to 40x Dry. Lesson in §5 (a cell that names a control re-runs when it changes).
