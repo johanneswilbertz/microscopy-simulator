@@ -206,14 +206,35 @@ def record_zstack(
                   shutter_open=shutter_open)
 
 
+def frame_plan(focus_um: float) -> ZStackPlan:
+    """A single (multi-channel) frame as a one-plane plan at `focus_um` (no focus move, the step is unused)."""
+    return ZStackPlan(focus_um, focus_um, 1.0)
+
+
+def record_frame(
+    microscope: VirtualMicroscope, acquisitions: dict[str, AcquisitionSettings], schedule: Schedule,
+    cycle_s: float, bleach: bool = True, shutter_open: bool = True,
+) -> ZStack:
+    """Acquire one (multi-channel) frame at the settings' own focus: a stack of one plane.
+
+    A real exposure, exactly as one plane of a stack: exact optics, the sample receives the
+    frame's light afterwards (bleaching if `bleach`, always the dose for living cells), and with
+    the shutter closed the frame is a dark frame. Each frame is an (1, height, width) array.
+    """
+    focus_um = next(iter(acquisitions.values())).focus_um
+    return record_zstack(microscope, frame_plan(focus_um), acquisitions, schedule, cycle_s,
+                         bleach=bleach, shutter_open=shutter_open)
+
+
 def stack_memory_mb(stack: ZStack) -> float:
     """Memory held by a recorded stack's frames (0.5 MB per 512 x 512 frame)."""
     return sum(frames.nbytes for frames in stack.frames_adu.values()) / 1e6
 
 
 def stacks_to_keep(stacks: list[ZStack], max_count: int, budget_mb: float) -> int:
-    """How many of the newest stacks (last in `stacks`) to keep in the Results tab: at most
-    `max_count`, and only as many as fit in `budget_mb` together, but always the newest."""
+    """How many of the newest acquisitions (last in `stacks`; a frame is a one-plane stack) to keep
+    in the Results tab: at most `max_count`, and only as many as fit in `budget_mb` together, but
+    always the newest."""
     kept, used_mb = 0, 0.0
     for stack in reversed(stacks[-max_count:]):
         used_mb += stack_memory_mb(stack)

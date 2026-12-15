@@ -207,6 +207,17 @@ def snapshot_metadata(
     }
 
 
+def with_display(metadata: dict, display_limits: dict[str, tuple[float, float]], hilo_lut: bool) -> dict:
+    """A copy of a frame's metadata with the display used for image.png at download time.
+
+    The metadata is made when the frame is acquired (dye left, photons and dose are those of that
+    moment); the display levels and LUT are chosen later in the Results tab and only shape image.png.
+    """
+    channels = {name: {**info, "display_black_white_adu": [round(float(v), 1) for v in display_limits[name]]}
+                for name, info in metadata["channels"].items()}
+    return {**metadata, "channels": channels, "image_png_lut": png_lut_info(hilo_lut)}
+
+
 def tiff_name(channel_name: str) -> str:
     """A safe file name for a channel's TIFF: "Cy5 / far red" -> "Cy5_far_red.tif"."""
     return re.sub(r"[^A-Za-z0-9.-]+", "_", channel_name).strip("_") + ".tif"

@@ -82,7 +82,7 @@ def _():
     from microscope_sim.didactic_help import (
         FOCUS_WARNINGS, HELP, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
         DISPLAY_BLEACHING_NOTE, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
-        RESULTS_MEMORY_NOTE,
+        RESULTS_MEMORY_NOTE, RESULTS_FRAME_NOTE, ACQUIRE_PLAN,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
         LED_SEQUENTIAL_NOTE,
@@ -100,11 +100,11 @@ def _():
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
         SnapshotContext, StackContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
-        zstack_metadata, zstack_zip,
+        with_display, zstack_metadata, zstack_zip,
     )
     from microscope_sim.zstack import (
-        ZStackPlan, brightest_row_px, max_intensity_projection, record_zstack, stack_cost, stacks_to_keep,
-        xz_aspect_ratio, xz_section,
+        ZStackPlan, brightest_row_px, frame_plan, max_intensity_projection, record_frame, record_zstack, stack_cost,
+        stacks_to_keep, xz_aspect_ratio, xz_section,
     )
 
     return (
@@ -125,6 +125,7 @@ def _():
         FIXED_CUBE_NOTE, LED_SEQUENTIAL, LED_SEQUENTIAL_NOTE,
         SnapshotContext, datetime, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
         StackContext, zstack_metadata, zstack_zip,
+        ACQUIRE_PLAN, RESULTS_FRAME_NOTE, frame_plan, record_frame, with_display,
     )
 
 
@@ -157,24 +158,27 @@ def _(VirtualMicroscope, in_browser, mo):
     # drop goes with the old one ("None (air)"). An objective change keeps it (it stays on the glass).
     get_immersion, set_immersion = mo.state("None (air)")
     # Z-stacks: the stored bottom and top focus positions (None until set), the
-    # recorded stacks shown in the Results tab (oldest first, each with the
-    # settings it was recorded with), and a counter that closes the shutter
+    # acquisitions (frames and stacks) shown in the Results tab (oldest first, each
+    # with the settings it was acquired with), and a counter that closes the shutter
     # after each stack (live view stops, as in acquisition software).
     get_z_bottom, set_z_bottom = mo.state(None)
     get_z_top, set_z_top = mo.state(None)
     get_results, set_results = mo.state([])
     get_live_stops, set_live_stops = mo.state(0)
-    zstack_clicks = {"handled": 0, "recorded": 0}  # Record clicks handled (each records once); stacks so far
+    # Acquire clicks handled (each acquires once), frames and stacks so far (their numbers in Results).
+    acquire_clicks = {"handled": 0, "frames": 0, "stacks": 0}
+    # The line under Acquire: what a click records now ("plan") and the outcome of the last click.
+    acquire_status = {"plan": "", "feedback": ""}
     # The open tab (Live / Results), kept across page rebuilds; bumping
     # tab_switch rebuilds the page with the tab in `view_tab` open.
     view_tab = {"tab": "Live"}
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
+        acquire_clicks, acquire_status,
         get_bleach_version, get_bleaching_default, get_display_range, get_immersion, get_live_stops, get_manual_levels,
         get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope,
         set_bleach_version, set_bleaching_default, set_display_range, set_immersion, set_live_stops, set_manual_levels,
         set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top, shown_frames, view_tab,
-        zstack_clicks,
     )
 
 
@@ -486,7 +490,8 @@ def _(anywidget, mo, traitlets):
     live_readout = mo.ui.anywidget(LiveHtml())
     live_zstack = mo.ui.anywidget(LiveHtml())  # Z-stack cost table and warnings
     live_results = mo.ui.anywidget(LiveHtml())  # Results tab: picture, histogram, metadata
-    return live_details, live_notes, live_readout, live_results, live_zstack
+    live_acquire = mo.ui.anywidget(LiveHtml())  # under Acquire: what a click records now, or why not
+    return live_acquire, live_details, live_notes, live_readout, live_results, live_zstack
 
 
 @app.cell
@@ -796,22 +801,32 @@ def _(HELP, current_focus_um, mo, presets, set_z_bottom, set_z_top):
         steps=list(presets.Z_STEP_OPTIONS_UM), value=0.5, show_value=True, full_width=True,
         label=HELP["zstack_step_um"].label,
     )
-    # A click counter (not a run button): the recording cell sets state, which
-    # re-runs cells while a run button would still read True and record again.
-    zstack_record = mo.ui.button(label=HELP["zstack_record"].label, value=0, on_click=lambda clicks: clicks + 1)
-    return zstack_record, zstack_set_bottom, zstack_set_top, zstack_step_um
+    # Whether Acquire records the stack (on) or one frame (off), like ZEN's Z-Stack checkbox.
+    zstack_mode = mo.ui.switch(value=False, label=HELP["zstack_mode"].label)
+    return zstack_mode, zstack_set_bottom, zstack_set_top, zstack_step_um
+
+
+@app.cell
+def _(HELP, mo):
+    # The one Acquire button, made once and never rebuilt (a rebuilt widget loses clicks that come
+    # while Python is busy, see the control tab bar). A click counter, not a run button: the
+    # acquiring cell sets state, which re-runs cells while a run button would still read True.
+    acquire_button = mo.ui.button(
+        label=HELP["acquire"].label, value=0, on_click=lambda clicks: clicks + 1, kind="success", full_width=True,
+    )
+    return (acquire_button,)
 
 
 @app.cell
 def _(HELP, get_results, mo):
-    # Results tab: which stack, and how to view it (newest stack first).
+    # Results tab: which acquisition (frames and stacks, newest first), and how to view a stack.
     _titles = [record["title"] for record in reversed(get_results())] or ["(none yet)"]
-    results_stack = mo.ui.dropdown(options=_titles, value=_titles[0], label=HELP["results_stack"].label, full_width=True)
+    results_item = mo.ui.dropdown(options=_titles, value=_titles[0], label=HELP["results_item"].label, full_width=True)
     results_view = mo.ui.radio(
         options=["Single plane", "Max intensity projection", "XZ side view"], value="Single plane", inline=True,
         label=HELP["results_view"].label,
     )
-    return results_stack, results_view
+    return results_item, results_view
 
 
 @app.cell
@@ -830,13 +845,14 @@ def _(HELP, mo):
 @app.cell
 def _(
     HELP, auto_contrast_limits, brightest_row_px, get_results, manual_range_steps_adu, max_intensity_projection,
-    microscope, mo, results_stack, results_view, snap_range_to_steps,
+    microscope, mo, results_item, results_view, snap_range_to_steps,
 ):
-    # The chosen stack, its plane slider (starting in the middle: the ends are
-    # usually blur) and manual levels. The levels start from the auto contrast
-    # of the view (projection, or the middle plane) and stay fixed while the
-    # student browses the planes, so bleaching between planes stays visible.
-    selected_result = next((r for r in get_results() if r["title"] == results_stack.value), None)
+    # The chosen acquisition, its plane slider (stacks: starting in the middle, the
+    # ends are usually blur) and manual levels. The levels start from the auto
+    # contrast of the view (projection, or the middle plane) and stay fixed while
+    # the student browses the planes, so bleaching between planes stays visible.
+    # A frame is a one-plane stack: no plane slider, projection or side view.
+    selected_result = next((r for r in get_results() if r["title"] == results_item.value), None)
     _n = 1 if selected_result is None else len(selected_result["stack"].planes_um)
     results_plane = mo.ui.slider(
         steps=list(range(1, _n + 1)), value=(_n + 1) // 2, show_value=True, full_width=True,
@@ -845,12 +861,13 @@ def _(
     _steps = manual_range_steps_adu(microscope.camera.max_adu)
     _reference, _rows, _start_row = {}, 1, 0
     if selected_result is not None:
-        if "mip" not in selected_result:  # computed once per stack
+        _is_stack = selected_result["kind"] == "zstack"
+        if _is_stack and "mip" not in selected_result:  # computed once per stack
             selected_result["mip"] = {n: max_intensity_projection(f) for n, f in selected_result["stack"].frames_adu.items()}
             selected_result["xz_row"] = brightest_row_px(sum(f.astype(float) for f in selected_result["mip"].values())[None])
         _rows = next(iter(selected_result["stack"].frames_adu.values())).shape[1]
-        _start_row = selected_result["xz_row"]
-        _mip = results_view.value == "Max intensity projection"
+        _start_row = selected_result.get("xz_row", 0)
+        _mip = _is_stack and results_view.value == "Max intensity projection"
         _reference = {n: selected_result["mip"][n] if _mip else f[(_n + 1) // 2 - 1]
                       for n, f in selected_result["stack"].frames_adu.items()}
     # The side view's row (1 = top row of the picture), starting where the signal is.
@@ -872,13 +889,25 @@ def _(
 @app.cell
 def _(
     HELP, StackContext, datetime, download_link, microscope, mo, png_with_scale_bar, selected_result,
-    shown_frames, snapshot_filename, zstack_metadata, zstack_zip,
+    shown_frames, snapshot_filename, snapshot_zip, with_display, zstack_metadata, zstack_zip,
 ):
-    # Download of the chosen stack: built only on click, with the Results picture shown at that moment.
+    # Download of the chosen acquisition: built only on click, with the Results picture shown at that
+    # moment. The only place to download: what to keep is decided here, on acquired data.
+    _frame = selected_result is not None and selected_result["kind"] == "frame"
+
     def _now():
         return datetime.datetime.now().isoformat(timespec="seconds")
 
-    def _stack_zip():
+    def _frame_zip():
+        record, picture = selected_result, shown_frames["results_picture"]
+        metadata = with_display(record["metadata"], picture["limits"], picture["hilo_lut"])
+        png = png_with_scale_bar(picture["rgb"], picture["bar_um"], picture["fov_um"], picture["label"])
+        frames = {name: planes[0] for name, planes in record["stack"].frames_adu.items()}
+        return download_link(snapshot_zip(png, frames, metadata), "application/zip")
+
+    def _zip():
+        if _frame:
+            return _frame_zip()
         record, picture = selected_result, shown_frames["results_picture"]
         context = StackContext(
             created=_now(), multi_channel=record["multi_channel"], excitation_mode=record["excitation_mode"],
@@ -889,20 +918,23 @@ def _(
         png = png_with_scale_bar(picture["rgb"], picture["bar_um"], picture["fov_um"], picture["label"])
         return download_link(zstack_zip(png, record["stack"], metadata), "application/zip")
 
-    def _stack_name():
-        return snapshot_filename(next(iter(selected_result["acquisitions"].values())).specimen_name, _now(), "zstack")
+    def _name():
+        specimen = next(iter(selected_result["acquisitions"].values())).specimen_name
+        return snapshot_filename(specimen, _now(), "snapshot" if _frame else "zstack")
 
-    zstack_download = mo.download(
-        data=_stack_zip, filename=_stack_name, mimetype="application/zip", label=HELP["zstack_download"].label,
+    results_download = mo.download(
+        data=_zip, filename=_name, mimetype="application/zip",
+        label=HELP["snapshot_download"].label if _frame else HELP["zstack_download"].label,
         disabled=selected_result is None,
     )
-    return (zstack_download,)
+    download_help = "snapshot_download" if _frame else "zstack_download"
+    return download_help, results_download
 
 
 @app.cell
-def _(HELP, get_results, mo, results_stack):
-    # Which channels the merged Results picture shows (multi-channel stacks only).
-    _record = next((r for r in get_results() if r["title"] == results_stack.value), None)
+def _(HELP, get_results, mo, results_item):
+    # Which channels the merged Results picture shows (multi-channel acquisitions only).
+    _record = next((r for r in get_results() if r["title"] == results_item.value), None)
     _names = list(_record["stack"].frames_adu) if _record is not None and _record["multi_channel"] else []
     results_channels = mo.ui.dictionary({
         name: mo.ui.checkbox(value=True, label=HELP["results_channel_on"].label.format(channel=name))
@@ -1068,8 +1100,6 @@ def _(
     _bar_um = scale_bar_length_um(field_of_view_um(presets.IMAGE_SIZE_PX, camera.pixel_size_um, _magnification))
     stage_view.widget.scale_bar_um = _bar_um
     stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
-    shown_frames["picture"] = {  # for snapshots
-        "rgb": _rgb, "bar_um": _bar_um, "label": scale_bar_label(_bar_um), "hilo_lut": bool(_hilo)}
     # The frame carries the stage position it was recorded at (see StageView).
     stage_view.widget.frame = {
         "src": png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
@@ -1244,9 +1274,9 @@ def _(
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion, microscope_menu, specimen_menu,
-    DISPLAY_BLEACHING_NOTE, display_controls, display_range, focus_drive, get_z_bottom, get_z_top, html, live_zstack,
-    manual_display_from_image, manual_display_range, manual_range_label, microscope,
-    mo, photobleaching, presets, shutter, show_all, zstack_record, zstack_set_bottom, zstack_set_top,
+    DISPLAY_BLEACHING_NOTE, acquire_button, display_controls, display_range, focus_drive, html, live_acquire,
+    live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
+    mo, photobleaching, presets, shutter, show_all, zstack_mode, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
 ):
     # Compact hover cards: appear after a short pause over a control, never
@@ -1408,19 +1438,21 @@ def _(
             _advanced("binning", 1, f'{controls["binning"].value} x {controls["binning"].value}'),
             _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
         ], gap=1.1),
-        # Range from two focus positions, step, cost table (live_zstack), record.
-        "Z-stack": mo.vstack([mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
+        # Whether Acquire records a stack, range from two focus positions, step, cost table (live_zstack).
+        "Z-stack": mo.vstack([with_help("zstack_mode", zstack_mode, hints_on),
+                              mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
                                          with_help("zstack_set_top", zstack_set_top, hints_on)],
                                         justify="start", gap=0.6),
-                              with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack,
-                              _greyed(with_help("zstack_record", zstack_record, hints_on),
-                                      get_z_bottom() is not None and get_z_top() is not None,
-                                      GREYED_OUT_REASONS["zstack_record"])], gap=1.1),
+                              with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack], gap=1.1),
     }
     # The pages of the control tabs; the tab bar itself (control_tabs) is never rebuilt, see its cell.
     panel_pages = {name: mo.Html(help_css + content.text) for name, content in _tab_contents.items()}
+    # Acquire sits in the strip, visible whatever tab is open; the line under it says what it records.
+    _acquire = mo.Html('<div style="border-top:1px solid #e5e7eb;padding-top:8px">'
+                       + with_help("acquire", acquire_button, hints_on).text
+                       + f'<div style="font-size:12px;line-height:1.35;margin-top:4px">{live_acquire.text}</div></div>')
     _strip = mo.vstack([with_help("focus_drive", focus_drive, hints_on), with_help("shutter", shutter, hints_on),
-                        _greyed(_item("illumination"), _lamp_possible, GREYED_OUT_REASONS["illumination"])],
+                        _greyed(_item("illumination"), _lamp_possible, GREYED_OUT_REASONS["illumination"]), _acquire],
                        gap=0.8)
     panel_strip = mo.Html('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;'
                           'background:#f9fafb">' + _strip.text + "</div>")
@@ -1529,13 +1561,14 @@ def _(
 
 @app.cell
 def _(
-    hints_on, live_results, mo, presets, results_channels, results_display, results_levels, results_plane,
-    results_stack, results_view, results_xz_row,
-    selected_result, with_help, zstack_download,
+    download_help, hints_on, live_results, mo, presets, results_channels, results_display, results_download,
+    results_item, results_levels, results_plane, results_view, results_xz_row,
+    selected_result, with_help,
 ):
-    # Results tab controls around the picture (live_results).
-    _items = [with_help("results_stack", results_stack, hints_on)]
-    if selected_result is not None:
+    # Results tab controls around the picture (live_results). Stacks get the view choice, plane
+    # and side-view sliders; a frame is shown as it is. Downloads happen only here.
+    _items = [with_help("results_item", results_item, hints_on)]
+    if selected_result is not None and selected_result["kind"] == "zstack":
         _items.append(with_help("results_view", results_view, hints_on))
         if results_view.value != "Max intensity projection":
             _items.append(with_help("zstack_plane", results_plane, hints_on))
@@ -1543,7 +1576,7 @@ def _(
             _items.append(with_help("results_xz_row", results_xz_row, hints_on))
     _items.append(live_results)
     if selected_result is not None:
-        _items.append(with_help("zstack_download", zstack_download, hints_on))
+        _items.append(with_help(download_help, results_download, hints_on))
         _boxes = []
         for _name in results_channels:
             _r, _g, _b = (int(255 * c) for c in presets.channel_color_rgb(_name))
@@ -1571,20 +1604,21 @@ def _(
 
 @app.cell
 def _(
-    RESULTS_EMPTY_NOTE, RESULTS_MEMORY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, auto_contrast_limits, compose_image,
-    field_of_view_um, histogram_html,
+    RESULTS_EMPTY_NOTE, RESULTS_FRAME_NOTE, RESULTS_MEMORY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE,
+    auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
     live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, shown_frames, side_view_html,
 ):
-    # The Results picture: one plane or the projection, with its own contrast,
-    # a scale bar, the histogram and what the stack was recorded with. A plain
-    # picture: recorded data cannot be dragged like the live stage.
+    # The Results picture: a frame, one plane or the projection, with its own contrast,
+    # a scale bar, the histogram and what it was acquired with. A plain
+    # picture: acquired data cannot be dragged like the live stage.
     if selected_result is None:
         live_results.widget.html = mo.md(RESULTS_EMPTY_NOTE).text
     else:
         _stack, _first = selected_result["stack"], next(iter(selected_result["acquisitions"].values()))
-        _mip = results_view.value == "Max intensity projection"
+        _is_stack = selected_result["kind"] == "zstack"
+        _mip = _is_stack and results_view.value == "Max intensity projection"
         _k = results_plane.value - 1
         _frames = selected_result["mip"] if _mip else {n: f[_k] for n, f in _stack.frames_adu.items()}
         _manual = results_display["display_range"].value == "Manual"
@@ -1609,13 +1643,14 @@ def _(
         )
         _planes = _stack.planes_um
         _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
-                    if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm")
+                    if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm" if _is_stack
+                    else f"{selected_result['title'].split(' · ')[0]} · focus {_planes[0]:+.2f} µm")
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
-        shown_frames["results_picture"] = {  # for "Download Z-stack"
+        shown_frames["results_picture"] = {  # for the download button
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
-            "hilo_lut": bool(_hilo),
+            "hilo_lut": bool(_hilo), "limits": _limits,
         }
-        if results_view.value == "XZ side view":
+        if _is_stack and results_view.value == "XZ side view":
             _row = results_xz_row.value - 1
             _rows = next(iter(_frames.values())).shape[0]
             _line_top_px = 512 * (_row + 0.5) / _rows
@@ -1626,10 +1661,14 @@ def _(
             _side = {n: xz_section(f, _row) for n, f in _stack.frames_adu.items()
                      if results_channels.value.get(n, True)}
             _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um, _camera)
-        _note = mo.md(RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"])).text
+        _note = mo.md(
+            RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"]) if _is_stack
+            else RESULTS_FRAME_NOTE.format(duration_s=_stack.duration_s, focus_um=float(_planes[0]),
+                                           time=selected_result["time"])).text
         if selected_result.get("dropped_for_memory"):
             _note += mo.md(RESULTS_MEMORY_NOTE.format(count=selected_result["dropped_for_memory"],
-                                                      budget_mb=presets.ZSTACK_RESULTS_MEMORY_MB)).text
+                                                      kept=presets.RESULTS_KEPT,
+                                                      budget_mb=presets.RESULTS_MEMORY_MB)).text
         if _mip and any(s.transmitted for s in selected_result["acquisitions"].values()):
             _note = mo.md(TRANSMITTED_PROJECTION_NOTE).text + _note
         _meta = results_metadata(selected_result)
@@ -1692,7 +1731,7 @@ def _(mo):
         return f"Lamp {settings.lamp_percent:g} % · {turret} · aperture NA {settings.condenser_na:g}"
 
     def results_metadata(record):
-        """Collapsible table of what a recorded stack was recorded with."""
+        """Collapsible table of what an acquired frame or stack was acquired with."""
         stack, cost = record["stack"], record["cost"]
         first = next(iter(record["acquisitions"].values()))
         def channel_text(c):
@@ -1725,8 +1764,10 @@ def _(mo):
             ("Light and exposure", light),
             ("Camera", f"binning {first.binning} x {first.binning} · pixel {1000 * stack.pixel_size_um:.0f} nm at the sample"),
             ("Z range", f"{stack.planes_um[0]:+.2f} to {stack.planes_um[-1]:+.2f} µm · step {stack.z_step_um:g} µm · "
-                        f"{len(stack.planes_um)} planes (Nyquist step {cost.nyquist_step_um:.2f} µm)"),
-            ("Acquisition time", f"{stack.duration_s:.1f} s (light on {cost.light_on_s:.1f} s)"),
+                        f"{len(stack.planes_um)} planes (Nyquist step {cost.nyquist_step_um:.2f} µm)")
+            if record["kind"] == "zstack" else ("Focus", f"{stack.planes_um[0]:+.2f} µm"),
+            ("Acquisition time", f"{stack.duration_s:.2f} s (light on {cost.light_on_s:.2f} s)"),
+            ("Shutter", "open" if stack.shutter_open else "closed (dark frames: camera noise only)"),
             ("Fluorescence left after", "unchanged (lamp light does not bleach)" if lamp_only
              else left + ("" if record["bleaching_on"] else " (photobleaching off)")),
         ]
@@ -1741,53 +1782,8 @@ def _(mo):
 
 @app.cell
 def _(
-    acquisitions, bleaching_on, display_limits, excitation_mode, frames_adu, live_setup, multi_channel,
-    phototox_status, preview_reasons, settings, shown_frames, shutter_open,
-):
-    # What "Download snapshot" saves: the frames on screen and how they were made.
-    # Only references are kept here; the ZIP is built when the button is clicked.
-    shown_frames["snapshot"] = {
-        "acquisitions": acquisitions or {"Camera": settings},  # no channel on: the settings still count
-        "frames_adu": frames_adu, "display_limits": display_limits,
-        "context": dict(
-            multi_channel=multi_channel, excitation_mode=excitation_mode, time_per_image_s=live_setup["cycle_s"],
-            shutter_open=shutter_open, photobleaching_on=bleaching_on, preview_names=tuple(preview_reasons),
-            phototoxicity=phototox_status,
-        ),
-    }
-    return
-
-
-@app.cell
-def _(
-    HELP, SnapshotContext, datetime, download_link, microscope, mo, png_with_scale_bar, shown_frames,
-    snapshot_filename, snapshot_metadata, snapshot_zip,
-):
-    # Built once; the ZIP is made on click from the frame on screen at that moment.
-    def _now():
-        return datetime.datetime.now().isoformat(timespec="seconds")
-
-    def _snapshot_zip():
-        shot, picture = shown_frames["snapshot"], shown_frames["picture"]
-        context = SnapshotContext(created=_now(), hilo_lut=picture["hilo_lut"], **shot["context"])
-        metadata = snapshot_metadata(microscope, shot["acquisitions"], shot["frames_adu"], shot["display_limits"], context)
-        png = png_with_scale_bar(picture["rgb"], picture["bar_um"], metadata["field_of_view_um"], picture["label"])
-        return download_link(snapshot_zip(png, shot["frames_adu"], metadata), "application/zip")
-
-    def _snapshot_name():
-        return snapshot_filename(next(iter(shown_frames["snapshot"]["acquisitions"].values())).specimen_name, _now())
-
-    snapshot_download = mo.download(
-        data=_snapshot_zip, filename=_snapshot_name, mimetype="application/zip",
-        label=HELP["snapshot_download"].label,
-    )
-    return (snapshot_download,)
-
-
-@app.cell
-def _(
-    display_panel, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo, panel,
-    results_panel, snapshot_download, stage_view, view_tab, with_help,
+    display_panel, get_results, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo,
+    panel, results_panel, stage_view, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
     # Image column: a fixed one-line hint, the image and its notes stay pinned to
@@ -1804,19 +1800,22 @@ def _(
     .ms-display { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
     @media (max-width: 880px) { .ms-image-column { order: -1; } .ms-pinned { position: static; } }
     </style>"""
-    # Live: the microscope as it is now. Results: recorded stacks, never changed by the controls.
+    # Live: the microscope as it is now. Results: acquired frames and stacks, never changed by the
+    # controls, and the only place to download them.
     # Each tab carries the page styles: tab contents are rendered apart from the page (shadow DOM).
     _live = mo.Html(
         help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_view.text}{live_notes.text}</div>'
         + live_details.text
         + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
         + "Display (changes only how the data are shown)</div>" + display_panel.text + "</div>"
-        + '<div style="margin-top:10px">' + with_help("snapshot_download", snapshot_download, hints_on).text + "</div>"
         + live_readout.text
     )
+    _count = len(get_results())
+    _results_tab = f"Results ({_count})" if _count else "Results"  # the tab says how many acquisitions it holds
     view_tabs = mo.ui.tabs(
-        {"Live": _live, "Results": mo.Html(help_css + _css + results_panel.text)}, value=view_tab["tab"],
-        on_change=lambda tab: view_tab.update(tab=tab),
+        {"Live": _live, _results_tab: mo.Html(help_css + _css + results_panel.text)},
+        value="Live" if view_tab["tab"] == "Live" else _results_tab,
+        on_change=lambda tab: view_tab.update(tab=tab.split(" (")[0]),
     )
     mo.Html(
         help_css + _css
@@ -1832,8 +1831,9 @@ def _(
 
 @app.cell
 def _(
-    ZSTACK_WARNINGS, ZStackPlan, bleaching_on, get_z_bottom, get_z_top, hints_on, live_setup, live_zstack, microscope,
-    mo, presets, shutter_open, stack_cost, zstack_step_um,
+    ACQUIRE_PLAN, ZSTACK_WARNINGS, ZStackPlan, acquire_status, bleaching_on, get_z_bottom, get_z_top, hints_on,
+    live_acquire, live_setup, live_zstack, microscope, mo, presets, shutter_open, stack_cost, zstack_mode,
+    zstack_step_um,
 ):
     # The cost of the planned stack, shown before recording (SPEC: time and light dose).
     _bottom_um, _top_um = get_z_bottom(), get_z_top()
@@ -1878,65 +1878,126 @@ def _(
             _warnings.append(("warn", ZSTACK_WARNINGS["undersampled"].format(nyquist_um=_c.nyquist_step_um)))
         elif hints_on and zstack_plan.z_step_um * presets.ZSTACK_OVERSAMPLING_FACTOR < _c.nyquist_step_um:
             _warnings.append(("info", ZSTACK_WARNINGS["oversampled"].format(nyquist_um=_c.nyquist_step_um)))
+    if zstack_plan is not None and not zstack_mode.value:  # always: otherwise the student gets a frame by mistake
+        _warnings.insert(0, ("info", ZSTACK_WARNINGS["mode_off"]))
     _set = " · ".join(f"{name}: **{'not set' if z is None else f'{z:+.2f} µm'}**"
                       for name, z in (("Bottom", _bottom_um), ("Top", _top_um)))
     _table = mo.md(_set).text + (mo.md("| Planned stack | |\n|---|---|\n" + _rows).text if _rows else "")
     live_zstack.widget.html = '<div style="font-size:12px">' + _table + "".join(
         mo.callout(mo.md(text), kind=kind).text for kind, text in _warnings) + "</div>"
-    return zstack_cost, zstack_plan
+
+    # The line under Acquire (always shown): what a click records now, or why it cannot (acquire_blocker).
+    _acquisitions = live_setup["acquisitions"]
+    _n_channels = len(_acquisitions)
+    acquire_blocker = None
+    if not _acquisitions:
+        acquire_blocker = ACQUIRE_PLAN["no_channel"]
+    elif zstack_mode.value and zstack_plan is None:
+        acquire_blocker = ACQUIRE_PLAN["zstack_not_set"]
+    elif zstack_mode.value and (zstack_cost.lens_touches_coverslip
+                                or zstack_plan.n_planes * _n_channels > presets.ZSTACK_FRAME_LIMIT):
+        acquire_blocker = ACQUIRE_PLAN["zstack_refused"]
+    if acquire_blocker is not None:
+        _plan = acquire_blocker
+    elif zstack_mode.value:
+        _plan = ACQUIRE_PLAN["zstack"].format(planes=zstack_plan.n_planes, time_s=zstack_cost.duration_s,
+                                              channels=f"{_n_channels} channel{'s' if _n_channels > 1 else ''}")
+    else:
+        _first = next(iter(_acquisitions.values()))
+        _channels = (" · ".join(_acquisitions) if live_setup["multi_channel"] else
+                     "transmitted light" if _first.transmitted else _first.filter_cube_name.split(" (")[0])
+        _plan = ACQUIRE_PLAN["frame"].format(channels=_channels, time_s=live_setup["cycle_s"])
+    if acquire_blocker is None and not shutter_open:
+        _plan += ACQUIRE_PLAN["dark"]
+    _plan_html = mo.md(_plan).text
+    if _plan_html != acquire_status["plan"]:  # the setup changed: the last click's outcome is old news
+        acquire_status.update(plan=_plan_html, feedback="")
+    live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+    return acquire_blocker, zstack_cost, zstack_plan
 
 
 @app.cell
 def _(
-    bleaching_on, live_clock, live_setup, microscope, mo, presets, record_zstack, set_live_stops, set_results,
-    set_tab_switch, shutter_open, stacks_to_keep, time, view_tab, zstack_clicks, zstack_cost, zstack_plan,
-    zstack_record,
+    ACQUIRE_PLAN, SnapshotContext, acquire_blocker, acquire_button, acquire_clicks, acquire_status,
+    auto_contrast_limits, bleaching_on, datetime, frame_plan, live_acquire, live_clock, live_setup, microscope, mo,
+    presets, record_frame, record_zstack, set_live_stops, set_results, set_tab_switch, shutter_open,
+    snapshot_metadata, stack_cost, stacks_to_keep, time, view_tab, zstack_cost, zstack_mode, zstack_plan,
 ):
-    # Records once per click of the Record button (the counter is ahead of the
-    # clicks handled). Stacks that would drive the lens into the coverslip, or have
-    # more frames than the browser limit, are not recorded (the cost box says why).
-    if zstack_clicks.get("button") != id(zstack_record):  # a rebuilt button counts from zero again
-        zstack_clicks.update(button=id(zstack_record), handled=0)
-    _clicked = zstack_record.value > zstack_clicks["handled"]
-    zstack_clicks["handled"] = zstack_record.value
-    _allowed = (zstack_plan is not None and not zstack_cost.lens_touches_coverslip
-                and zstack_plan.n_planes * len(live_setup["acquisitions"]) <= presets.ZSTACK_FRAME_LIMIT)
-    if _clicked and _allowed:
+    # Acquires once per click of Acquire (the counter is ahead of the clicks handled): one frame of
+    # every active channel, or the planned stack with "Acquire as Z-stack" on. Every acquisition goes
+    # to the Results tab. Nothing is acquired when the line under the button gives a reason
+    # (acquire_blocker: no channel on, no stack range, lens contact, too many frames).
+    _clicked = acquire_button.value > acquire_clicks["handled"]
+    acquire_clicks["handled"] = acquire_button.value
+    if _clicked and acquire_blocker is not None:
+        acquire_status["feedback"] = mo.callout(mo.md(ACQUIRE_PLAN["refused"]), kind="warn").text
+        live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+    elif _clicked:
+        _acquisitions, _is_stack = live_setup["acquisitions"], zstack_mode.value
+        _first = next(iter(_acquisitions.values()))
+        _plan = zstack_plan if _is_stack else frame_plan(_first.focus_um)
+        _cost = zstack_cost if _is_stack else stack_cost(
+            microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+            bleach=bleaching_on, shutter_open=shutter_open)
         _t0 = time.perf_counter()
-        with mo.status.progress_bar(
-            total=zstack_plan.n_planes, title="Recording Z-stack",
-            subtitle=f"{zstack_plan.n_planes} planes x {len(live_setup['acquisitions'])} channel(s)",
-            remove_on_exit=True,
-        ) as _bar:
-            _stack = record_zstack(
-                microscope, zstack_plan, live_setup["acquisitions"], live_setup["schedule"], live_setup["cycle_s"],
-                bleach=bleaching_on, on_plane=lambda done, total: _bar.update(), shutter_open=shutter_open,
-            )
+        if _is_stack:
+            with mo.status.progress_bar(
+                total=_plan.n_planes, title="Recording Z-stack",
+                subtitle=f"{_plan.n_planes} planes x {len(_acquisitions)} channel(s)", remove_on_exit=True,
+            ) as _bar:
+                _stack = record_zstack(
+                    microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+                    bleach=bleaching_on, on_plane=lambda done, total: _bar.update(), shutter_open=shutter_open,
+                )
+        else:
+            with mo.status.spinner(title="Acquiring frame"):
+                _stack = record_frame(microscope, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+                                      bleach=bleaching_on, shutter_open=shutter_open)
         _compute_s = time.perf_counter() - _t0
-        zstack_clicks["recorded"] += 1
-        _first = next(iter(live_setup["acquisitions"].values()))
-        _channels = ("/".join(live_setup["acquisitions"]) if live_setup["multi_channel"]
-                     else _first.filter_cube_name.split(" (")[0])
+        _kind = "zstack" if _is_stack else "frame"
+        acquire_clicks["stacks" if _is_stack else "frames"] += 1
+        _number = acquire_clicks["stacks" if _is_stack else "frames"]
+        _channels = ("/".join(_acquisitions) if live_setup["multi_channel"]
+                     else "Transmitted" if _first.transmitted else _first.filter_cube_name.split(" (")[0])
+        _now = datetime.datetime.now()
         _record = {
-            **live_setup, "stack": _stack, "compute_s": _compute_s, "cost": zstack_cost, "bleaching_on": bleaching_on,
-            "remaining_after": {k: v for s in live_setup["acquisitions"].values()
+            **live_setup, "kind": _kind, "stack": _stack, "compute_s": _compute_s, "cost": _cost,
+            "bleaching_on": bleaching_on, "time": _now.strftime("%H:%M:%S"),
+            "remaining_after": {k: v for s in _acquisitions.values()
                                 for k, v in microscope.fluorescence_remaining(s).items()},
-            "title": (f"Z-stack {zstack_clicks['recorded']} · {_first.specimen_name.split(' (')[0]} · "
-                      f"{_first.objective_name.split(' /')[0]} · {_channels} · {zstack_plan.n_planes} planes"
+            "title": (f"{'Z-stack' if _is_stack else 'Frame'} {_number} · {_first.specimen_name.split(' (')[0]} · "
+                      f"{_first.objective_name.split(' /')[0]} · {_channels}"
+                      + (f" · {_plan.n_planes} planes" if _is_stack else "")
                       + ("" if shutter_open else " · shutter closed (dark frames)")),
         }
+        if not _is_stack:  # a frame's settings and readouts as of now (dye left, photons, dose), for its download
+            _frames = {name: planes[0] for name, planes in _stack.frames_adu.items()}
+            _context = SnapshotContext(
+                created=_now.isoformat(timespec="seconds"), multi_channel=live_setup["multi_channel"],
+                excitation_mode=live_setup["excitation_mode"], time_per_image_s=live_setup["cycle_s"],
+                shutter_open=shutter_open, photobleaching_on=bleaching_on,
+                phototoxicity=(microscope.phototoxicity_status(live_setup["schedule"])
+                               if shutter_open and live_setup["schedule"] else None),
+            )
+            _record["metadata"] = snapshot_metadata(
+                microscope, _acquisitions, _frames, {n: auto_contrast_limits(f) for n, f in _frames.items()}, _context)
+
         def _keep_newest(results):
-            """The newest stacks that fit the Results tab's count and memory limits (zstack.stacks_to_keep)."""
+            """The newest acquisitions that fit the Results tab's count and memory limits (zstack.stacks_to_keep)."""
             results = results + [_record]
-            kept = stacks_to_keep([r["stack"] for r in results], presets.ZSTACK_RESULTS_KEPT,
-                                  presets.ZSTACK_RESULTS_MEMORY_MB)
-            _record["dropped_for_memory"] = min(len(results), presets.ZSTACK_RESULTS_KEPT) - kept
+            kept = stacks_to_keep([r["stack"] for r in results], presets.RESULTS_KEPT, presets.RESULTS_MEMORY_MB)
+            _record["dropped_for_memory"] = len(results) - kept
             return results[-kept:]
         set_results(_keep_newest)
-        set_live_stops(lambda n: n + 1)  # closes the shutter: live view stops
-        view_tab["tab"] = "Results"
-        set_tab_switch(lambda n: n + 1)  # rebuild the page with the Results tab open
-        live_clock["t"] = time.monotonic()  # the stack's sample time was already counted by record_zstack
+        if _is_stack:
+            set_live_stops(lambda n: n + 1)  # closes the shutter: live view stops
+            view_tab["tab"] = "Results"
+            set_tab_switch(lambda n: n + 1)  # rebuild the page with the Results tab open
+        else:  # live view goes on; the line under Acquire says where the frame went
+            acquire_status["feedback"] = mo.callout(
+                mo.md(ACQUIRE_PLAN["saved_frame"].format(number=_number)), kind="success").text
+            live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+        live_clock["t"] = time.monotonic()  # the acquisition's sample time was already counted by record_zstack
     return
 
 

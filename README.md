@@ -208,17 +208,26 @@ The *Microscope* choice (Settings tab) switches between the teaching microscope 
 
 ### $Z$-stacks *(implemented)*
 
+- **Acquire as Z-stack:** a switch in the $Z$-stack tab (like ZEN's *Z-Stack* checkbox). On, the *Acquire* button records the stack; off, it takes a single frame.
 - **Range:** students focus to the bottom and the top of the sample and press *Set bottom* / *Set top*, so they must first explore where the information lies. The step is checked against the axial Nyquist step $\lambda / \left(2\,(n - \sqrt{n^2 - \text{NA}^2})\right)$: coarser steps miss detail, much finer ones (> 3x) cost light without adding information. Both are focus-drive travel, with $n$ the index of the liquid actually under the lens (paraxially the drive then moves the focus as in that liquid); with an index mismatch the table also shows both steps in the sample (times `axial_scale`).
 - **Cost before recording:** time (all exposures, filter and light-path changes, 0.05 s focus settling per plane), the light on the sample, and the fluorescence left after the stack. Widefield light passes through the whole sample at every plane, so bleaching accumulates and the last planes are dimmer. Live cells collect the stack's dose (phototoxicity).
 - **Shutter:** with the shutter closed a stack records dark frames (camera noise only, no light on the sample); the $Z$-stack tab warns before recording.
 - **Limits:** a warning above 200 frames (planes x channels) and no recording above 600, to keep school laptops responsive.
-- **Results tab:** live view stops after recording (as in ZEN), so stacks can be studied without more light. Plane browser, maximum intensity projection, XZ side view, and a table of the settings used. The last 5 stacks are kept. A note explains why a maximum projection does not suit transmitted light.
+- **Results tab:** live view stops after recording (as in ZEN), so stacks can be studied without more light. Plane browser, maximum intensity projection, XZ side view, and a table of the settings used. A note explains why a maximum projection does not suit transmitted light.
+
+### Acquire and Results *(implemented)*
+
+Setting up, acquiring and keeping data are three separate steps, as in acquisition software:
+
+1. **Set up** the microscope in the control tabs (specimen, objective and immersion, light, camera, $Z$ range and step) while watching the live image.
+2. **Acquire** (a green button above the control tabs, always visible) takes a real exposure with the current settings: one frame of every active channel, or the planned stack with *Acquire as Z-stack* on. The line under the button always says what a click will record (*one frame: GFP · mCherry (0.35 s)*, *Z-stack: 21 planes x 2 channels (7.4 s)*), or why it cannot (no channel on, no $Z$ range, a stack that would touch the coverslip or has more than 600 frames). With the shutter closed it records dark frames, as the live view shows. Each acquisition bleaches and doses the sample like live viewing. After a frame the live view goes on (*Frame 3 is in the Results tab*); after a stack it stops and the Results tab opens.
+3. **Results** keeps every acquisition, newest first (the tab reads *Results (3)*): frames are shown as acquired, stacks with the plane browser, projection and side view, each with its own display settings and a table of what it was acquired with. The last 20 acquisitions are kept, fewer if stacks fill 300 MB of browser memory (a note says so); all are lost when the page reloads. Downloads happen only here.
 
 ### Snapshot and Z-stack export *(implemented)*
 
-*Download snapshot* (below the display controls) saves the frame on screen as one ZIP, built only when clicked:
+*Download frame* (Results tab) saves the chosen frame as one ZIP, built only when clicked. Its settings and readouts (fluorescence left, photons, dose) are those of the moment it was acquired; only the display levels and LUT come from the Results tab:
 
-- `image.png`: the picture as displayed (contrast, false colors) with a scale bar. For reports, not for measuring: its 8-bit values depend on the display levels.
+- `image.png`: the picture as displayed in the Results tab (contrast, false colors, chosen channels) with a scale bar. For reports, not for measuring: its 8-bit values depend on the display levels.
 - One 16-bit TIFF per channel (`Camera.tif`, or `DAPI.tif`, `GFP.tif`, ...): the raw camera values in ADU, camera offset included. The pixel size at the sample is stored the way ImageJ / Fiji reads it, so measurements come out in µm.
 - `metadata.json`: microscope, objective (NA, immersion, working distance, usable NA, aberration), camera (read noise, gain, offset, QE, full well), focus and stage position, field of view, acquisition mode and time per image, shutter state; per channel the light (lasers in mW or LEDs in %, cube, irradiance; or lamp and condenser), exposure, binning, pixel size, brightest pixel, saturation, display levels, photons per molecule and fluorescence remaining; for live cells the light dose and stressed cells; and whether `image.png` was drawn with the Hi/Lo LUT (`image_png_lut`).
 - `metadata.csv`: the same values as a two-column table (*setting; value*) that opens in Excel, units in the setting name and channel settings prefixed with the channel (`GFP: exposure_ms`). It is `;`-separated with a `sep=;` first line, so Excel splits it correctly in any language setting.
@@ -242,10 +251,10 @@ In the browser the ZIP is handed to the page as a `blob:` link (one memory copy)
 
 The layout follows usability research on progressive disclosure (Nielsen Norman Group), the workflow tabs and *Show All* mode of ZEISS ZEN, and the PhET guidelines for teaching simulations (few controls, in small groups, separate from the play area).
 
-- **Always visible:** coarse and fine focus (also ← / → anywhere on the page, Shift for coarse), shutter and light path (fluorescence / transmitted light); on the right, the image, channel strip, histogram and the time and dose readouts.
-- **Workflow tabs:** *Settings* (specimen, photobleaching, didactic hints, Show all), *Objective* (lens, immersion medium), *Light* (channels with laser power and exposure, or lamp, condenser and DIC bias), *Camera* (camera facts, binning), *$Z$-stack* (range, step, cost, record). The open tab stays open while settings change.
+- **Always visible:** coarse and fine focus (also ← / → anywhere on the page, Shift for coarse), shutter, light path (fluorescence / transmitted light) and *Acquire*; on the right, the image, channel strip, histogram and the time and dose readouts.
+- **Workflow tabs:** *Settings* (specimen, photobleaching, didactic hints, Show all), *Objective* (lens, immersion medium), *Light* (channels with laser power and exposure, or lamp, condenser and DIC bias), *Camera* (camera facts, binning), *$Z$-stack* (Acquire as Z-stack, range, step, cost). The open tab stays open while settings change. *Acquire* sits above the tabs.
 - **Show all** (off by default): reveals sequential / simultaneous excitation, the condenser aperture and camera binning. Hidden, they keep their defaults; one changed and then hidden is named in a note, so nothing changes the image unseen.
-- **Hidden vs. greyed out:** controls of the inactive mode are hidden. A control that cannot be used for a physical reason is greyed out with the reason underneath: the immersion medium of a lens working farther from the coverslip than a drop can bridge, the DIC bias without the DIC prisms, *Record* before the $Z$ range is set.
+- **Hidden vs. greyed out:** controls of the inactive mode are hidden. A control that cannot be used for a physical reason is greyed out with the reason underneath: the immersion medium of a lens working farther from the coverslip than a drop can bridge, the DIC bias without the DIC prisms. *Acquire* is never greyed out: the line under it gives the reason instead.
 
 ### Specimens & labels
 
@@ -332,7 +341,7 @@ Build and preview the browser (WebAssembly) version that students use:
 
 Then open http://127.0.0.1:8000. GitHub Actions runs the tests and this build for every pull request; publishing to GitHub Pages is switched on with the repository variable `DEPLOY_PAGES = true`.
 
-End-to-end browser tests (`tests/browser/`) open the browser version in a headless Edge or Chrome and use it like a student: the app starts, every specimen loads, every objective, filter cube and condenser position gives an image, multi-channel, the arrow-key focus, a Z-stack with its projections, and the snapshot download. The browser runs 32-bit Python (Pyodide), where some numpy calls fail that pass in the normal tests; the page then shows no error, the image simply does not change. Each browser test therefore also fails on any Python error in the browser and prints its traceback. They take a few minutes, so plain `pytest` skips them:
+End-to-end browser tests (`tests/browser/`) open the browser version in a headless Edge or Chrome and use it like a student: the app starts, every specimen loads, every objective, filter cube and condenser position gives an image, multi-channel, the arrow-key focus, acquiring a frame and a Z-stack, the Results tab with its projections, and the download from there. The browser runs 32-bit Python (Pyodide), where some numpy calls fail that pass in the normal tests; the page then shows no error, the image simply does not change. Each browser test therefore also fails on any Python error in the browser and prints its traceback. They take a few minutes, so plain `pytest` skips them:
 
 ```
 .venv\Scripts\python -m pytest tests\browser --browser             (builds site\ first)

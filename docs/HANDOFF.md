@@ -6,8 +6,8 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-15 (computer B, after PRs #92-#98: B15-B18, the zebrafish crash fix, the
-lost-tab-click fix and the README figures).*
+*Last updated: 2026-12-15 (computer A: W1, the Acquire / Results workflow, on
+`feat/acquire-results-workflow`; layout decisions recorded).*
 
 ---
 
@@ -17,7 +17,7 @@ lost-tab-click fix and the README figures).*
 |---|---|
 | `main` (6fd0e6f) | Everything up to PR #98 merged. Tests on computer B: **706 passed, 34 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **25 passed**. Timing tests can fail under load (see §3). |
 | Remote branches | Only `main`: merged branches are deleted on GitHub automatically (repository setting, turned on 2026-12-14). |
-| Local branches, computer A | Probably merged branches from PRs #81-#91: `git branch --merged main` lists the ones that can go (`git branch -d`). |
+| Local branches, computer A | `main` and `feat/acquire-results-workflow` (W1) until it is merged. |
 | Local branches, computer B | Only `main`. |
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
@@ -33,6 +33,12 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **W1 Acquire / Results workflow** (`feat/acquire-results-workflow`, 2026-12-15, details in AUDIT §W1):
+  one green **Acquire** button above the control tabs takes a frame of every active channel, or the
+  planned stack with **Acquire as Z-stack** on (Z-stack tab); a line under it says what a click
+  records or why not. Every acquisition goes to **Results** ("Results (n)", newest first, 20 kept within
+  300 MB); downloads only there ("Download frame" / "Download Z-stack"). The Live tab's "Download
+  snapshot" and the Z-stack tab's "Record Z-stack" are gone.
 - **README figures** (PR #98, 2026-12-15): eight figures in the README's first part, each with a
   "What is shown" / "What it means" caption: magnifications, immersion mistakes, low light,
   bleed-through, photobleaching, transmitted light, the three thick samples at 10x/63x, zebrafish
@@ -113,13 +119,11 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 **First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
 B7-B18 are done):
-- **Layout group B1/B4/B5/B6** next, designed together (small screens, thumbnails, image jumps,
-  whole screen width). Claude proposed a design on 2026-12-14; the user asked to finish the README
-  first and then be **asked again for these four decisions** before any layout work:
-  1. maximum image size on wide screens (~800 px or 640 px);
-  2. Results thumbnails under the image, 2 per row, or in a side column;
-  3. the notes area under the image: fixed height with scrolling, or a collapsed bar;
-  4. whether a snapshot taken in a single-channel ("solo") view saves that solo picture.
+- **Layout group B1/B4/B5/B6** next, designed together on top of W1 (small screens, thumbnails, image
+  jumps, whole screen width). The four decisions are made (§4, 2026-12-15): image up to ~800 px,
+  thumbnails under the image 2 per row, notes area fixed height with its own scroll, a solo view saves
+  its solo picture. The Live/Results columns, the Acquire line and the Results download are W1's, so
+  the layout arranges them; it does not move them again.
 - **Waiting for the user:** open one `metadata.csv` in the lab's French Excel (B2): numbers with a
   "." decimal mark may open as text there.
 
@@ -180,6 +184,12 @@ widefield preview's crosses and dark pixels only).
   specimen, stage and focus and resets everything else; B13 a specimen change clears the immersion
   drop, an objective change keeps it (Claude's proposal, not contradicted); B2 CSV next to JSON,
   not instead of it.
+- **Acquire / Results (W1, 2026-12-15):** one Acquire button in the always-visible strip; an
+  "Acquire as Z-stack" switch decides frame or stack; after a frame live view goes on, after a stack it
+  stops and Results opens; downloads only in Results. A closed shutter records dark frames for both.
+- **Layout (2026-12-15):** image up to ~800 px on wide screens; Results/channel thumbnails under the
+  image, 2 per row; notes area of fixed height with its own scroll; a snapshot in solo view saves the
+  solo picture as image.png.
 - **Memory warning:** generic wording without MB numbers ("Large setup: ..."). *Changed 2026-12-14
   (B15):* warn only close to where the browser really runs out of memory, with reserve to back off:
   predicted peak (`microscope.predicted_browser_peak_mb`) above 3 GB of Pyodide's 4 GiB
@@ -233,7 +243,8 @@ widefield preview's crosses and dark pixels only).
   click is on its way loses the click (the click goes to the replaced element, `on_change` never
   runs), and a `mo.state` does not help. Keep such widgets (the control tab bar) in a cell that
   never re-runs and show the changing content beside them. The Live/Results tabs are still rebuilt
-  (they must be switched from code after a Z-stack).
+  (they must be switched from code after a Z-stack). The Acquire button (W1) is made once in a cell
+  of its own; what it will record is a LiveHtml line updated in place, never the button's label.
 - **marimo quirks:** changing `disabled` recreates a control (use CSS grey-out instead); the
   `inert` attribute is stripped (use opacity + `pointer-events: none`); a control that moves up
   after a hidden one can render blank (keep controls in place, hide content); `run_button` can
