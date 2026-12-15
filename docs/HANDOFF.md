@@ -33,6 +33,9 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **D1 README figures** (`docs/d1-readme-figures`, on top of L1, 2026-12-15, details in AUDIT):
+  figure 1 redone with the cytoskeleton cells (2 x 2, nucleus centered, color key); all figures with
+  larger text, at most three panels wide, a note on light and display levels, color-blind safe merges.
 - **L1 review column** (`feat/l1-review-column`, 2026-12-15, details in AUDIT): controls left, image
   in the middle, everything for reviewing and downloading in a column right of it (thumbnails on top,
   histogram, Display, numbers; in Results also "Recorded with" and Download), in both tabs; under the

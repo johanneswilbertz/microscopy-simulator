@@ -28,9 +28,19 @@ from microscope_sim.optics import field_of_view_um
 OUT = Path("docs/figures")
 LIVE = "Live cells (Hoechst, EGFP, mito-mCherry)"
 FIXED = "Fixed cells (DAPI, EGFP, mCherry)"
+CYTOSKELETON = "Fixed cells, cytoskeleton (DAPI, actin, tubulin)"
 PANEL_PX = presets.IMAGE_SIZE_PX  # one camera frame, shown 1:1
-GAP_PX, MARGIN_PX, HEADER_PX = 10, 12, 34
+GAP_PX, MARGIN_PX, HEADER_PX = 10, 12, 44
 INK, MUTED, BACKGROUND = (17, 24, 39), (75, 85, 99), (255, 255, 255)
+# Figure conventions (D1): at most three panels side by side (1580 px), so that GitHub, which
+# shows the README about 880 px wide, draws these sizes at 12-16 px: still legible.
+TITLE_PT, SCALE_PT, TAG_PT, SECTION_PT, NOTE_PT = 28, 26, 24, 30, 22
+# Color-blind safe merges: blue, green and magenta (never red with green); a fourth label grey.
+# The app shows Cy5 in red; the figures use magenta for it unless mCherry is in the same image.
+BLUE, GREEN, MAGENTA, GREY = (0.25, 0.45, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 1.0), (0.6, 0.6, 0.6)
+FIGURE_COLORS = {"DAPI": BLUE, "GFP": GREEN, "mCherry": MAGENTA, "Cy5": MAGENTA}
+AUTO_LEVELS = "linear, each channel from its 20th to its 99.9th percentile, set per panel"
+GREY_LEVELS = "linear, grey, each panel from its 0.1st to its 99.9th percentile"
 
 
 # --- recording ------------------------------------------------------------------------------
@@ -51,20 +61,22 @@ def multichannel(microscope, base, channels, mode=SEQUENTIAL):
     return {name: microscope.acquire(s) for name, s in channel_acquisitions(base, channels, mode).items()}
 
 
-def overlay_limits(frame_adu: np.ndarray) -> tuple[float, float]:
-    """Black at the 20th percentile, white at the 99.9th but at least 8 noise standard deviations
-    above black, so a channel with hardly any signal shows dark instead of tinting the field.
-    Noise from neighbouring-pixel differences: std(a - b) / sqrt(2)."""
-    black, white = auto_contrast_limits(frame_adu, low_percentile=20.0)
+def overlay_limits(frame_adu: np.ndarray, high_percentile: float = 99.9) -> tuple[float, float]:
+    """Black at the 20th percentile, white at the 99.9th (or `high_percentile`) but at least 8 noise
+    standard deviations above black, so a channel with hardly any signal shows dark instead of
+    tinting the field. Noise from neighbouring-pixel differences: std(a - b) / sqrt(2)."""
+    black, white = auto_contrast_limits(frame_adu, low_percentile=20.0, high_percentile=high_percentile)
     noise_adu = float(np.std(np.diff(frame_adu.astype(np.float32), axis=1))) / np.sqrt(2.0)
     return black, max(white, black + 8.0 * noise_adu)
 
 
-def overlay(frames: dict[str, np.ndarray]) -> np.ndarray:
-    """False-color merge of the channels (see overlay_limits for the display levels)."""
-    names = list(frames)
-    return false_color_overlay([frames[n] for n in names], [overlay_limits(frames[n]) for n in names],
-                               [presets.channel_color_rgb(n) for n in names])
+def overlay(frames: dict[str, np.ndarray], colors: dict | None = None, high_percentile: float = 99.9) -> np.ndarray:
+    """False-color merge of the channels (see overlay_limits for the display levels), in the
+    figure colors (FIGURE_COLORS, or `colors` for some channels)."""
+    names, palette = list(frames), {**FIGURE_COLORS, **(colors or {})}
+    limits = [overlay_limits(frames[n], high_percentile) for n in names]
+    return false_color_overlay([frames[n] for n in names], limits,
+                               [palette[n] for n in names])
 
 
 # --- drawing ----------------------------------------------------------------------------------
@@ -93,21 +105,22 @@ def draw_scale_bar(image: Image.Image, field_um: float) -> None:
     bar_um = scale_bar_length_um(field_um)
     bar_px = round(image.width * bar_um / field_um)
     draw, label = ImageDraw.Draw(image), micro(scale_bar_label(bar_um))
-    x1, y1 = image.width - 16, image.height - 16
-    draw.rectangle([x1 - bar_px - 1, y1 - 7, x1 + 1, y1 + 1], fill=(0, 0, 0))
-    draw.rectangle([x1 - bar_px, y1 - 6, x1, y1], fill=(255, 255, 255))
-    text_font = font(17, bold=True)
+    x1, y1 = image.width - 18, image.height - 18
+    draw.rectangle([x1 - bar_px - 1, y1 - 9, x1 + 1, y1 + 1], fill=(0, 0, 0))
+    draw.rectangle([x1 - bar_px, y1 - 8, x1, y1], fill=(255, 255, 255))
+    text_font = font(SCALE_PT, bold=True)
     width = draw.textlength(label, font=text_font)
-    draw.text((x1 - bar_px / 2 - width / 2, y1 - 30), label, font=text_font, fill=(255, 255, 255),
-              stroke_width=2, stroke_fill=(0, 0, 0))
+    x_text = min(x1 - bar_px / 2 - width / 2, x1 - width)  # a short bar: the label ends at the bar's end
+    draw.text((x_text, y1 - 14 - SCALE_PT), label, font=text_font, fill=(255, 255, 255),
+              stroke_width=3, stroke_fill=(0, 0, 0))
 
 
 def draw_tag(image: Image.Image, text: str) -> None:
     """A short callout in the top left corner of a panel (on a dark box)."""
-    draw, text_font = ImageDraw.Draw(image), font(16)
-    left, top, right, bottom = draw.textbbox((10, 10), text, font=text_font)
-    draw.rounded_rectangle([left - 6, top - 5, right + 6, bottom + 5], radius=4, fill=(0, 0, 0, 160))
-    draw.text((10, 10), text, font=text_font, fill=(255, 255, 255))
+    draw, text_font = ImageDraw.Draw(image), font(TAG_PT)
+    left, top, right, bottom = draw.textbbox((12, 12), text, font=text_font)
+    draw.rounded_rectangle([left - 7, top - 6, right + 7, bottom + 6], radius=5, fill=(0, 0, 0, 170))
+    draw.text((12, 12), text, font=text_font, fill=(255, 255, 255))
 
 
 def panel(rgb: np.ndarray, title: str, field_um: float | None = None, tag: str | None = None) -> Image.Image:
@@ -119,11 +132,64 @@ def panel(rgb: np.ndarray, title: str, field_um: float | None = None, tag: str |
         overlay_layer = Image.new("RGBA", picture.size)
         draw_tag(overlay_layer, tag)
         picture = Image.alpha_composite(picture, overlay_layer)
-    tile = Image.new("RGB", (picture.width, picture.height + HEADER_PX), BACKGROUND)
+    title_font = font(TITLE_PT, bold=True)
+    title_px = round(ImageDraw.Draw(picture).textlength(micro(title), font=title_font)) + 4
+    # a narrow picture (a side view) gets a wider tile, so its title is never cut off
+    tile = Image.new("RGB", (max(picture.width, title_px), picture.height + HEADER_PX), BACKGROUND)
     draw = ImageDraw.Draw(tile)
-    draw.text((2, 6), micro(title), font=font(19, bold=True), fill=INK)
+    draw.text((2, 6), micro(title), font=title_font, fill=INK)
     tile.paste(picture.convert("RGB"), (0, HEADER_PX))
     return tile
+
+
+def grid(tiles: list[Image.Image], columns: int) -> Image.Image:
+    """Panels in rows of `columns`."""
+    return column([row(tiles[i:i + columns]) for i in range(0, len(tiles), columns)], gap_px=GAP_PX)
+
+
+def _wrap(draw: ImageDraw.ImageDraw, text: str, text_font, width_px: int) -> list[str]:
+    """Greedy word wrap to lines of at most width_px."""
+    lines = [""]
+    for word in text.split():
+        trial = f"{lines[-1]} {word}".strip()
+        if draw.textlength(trial, font=text_font) <= width_px or not lines[-1]:
+            lines[-1] = trial
+        else:
+            lines.append(word)
+    return lines
+
+
+def note(block: Image.Image, text: str) -> Image.Image:
+    """The figure with a small grey note below it (light, display levels: stated, not hidden)."""
+    text_font, probe = font(NOTE_PT), ImageDraw.Draw(block)
+    lines = _wrap(probe, micro(text), text_font, block.width)
+    line_px = round(NOTE_PT * 1.35)
+    out = Image.new("RGB", (block.width, block.height + 10 + line_px * len(lines)), BACKGROUND)
+    out.paste(block, (0, 0))
+    draw = ImageDraw.Draw(out)
+    for i, line in enumerate(lines):
+        draw.text((0, block.height + 10 + i * line_px), line, font=text_font, fill=MUTED)
+    return out
+
+
+def legend(block: Image.Image, items: list[tuple[tuple[float, float, float], str]]) -> Image.Image:
+    """A color key under the figure: a square in each channel's merge color, then its label."""
+    text_font, line_px, square_px = font(NOTE_PT), round(NOTE_PT * 1.6), NOTE_PT - 4
+    probe, x, y, places = ImageDraw.Draw(block), 0, 0, []
+    for color, label in items:
+        width = square_px + 8 + probe.textlength(label, font=text_font)
+        if x and x + width > block.width:
+            x, y = 0, y + line_px
+        places.append((x, y, color, label))
+        x += width + 28
+    out = Image.new("RGB", (block.width, block.height + 12 + y + line_px), BACKGROUND)
+    out.paste(block, (0, 0))
+    draw, top = ImageDraw.Draw(out), block.height + 12
+    for x, y, color, label in places:
+        fill = tuple(round(255 * c) for c in color)
+        draw.rectangle([x, top + y + 4, x + square_px, top + y + 4 + square_px], fill=fill, outline=INK)
+        draw.text((x + square_px + 8, top + y), label, font=text_font, fill=INK)
+    return out
 
 
 def row(tiles: list[Image.Image], gap_px: int = GAP_PX) -> Image.Image:
@@ -148,8 +214,10 @@ def column(blocks: list[Image.Image], gap_px: int = 2 * GAP_PX) -> Image.Image:
 
 def section(title: str, block: Image.Image) -> Image.Image:
     """A labelled group of panels (e.g. "A  Fading at 10x and 100x")."""
-    head = Image.new("RGB", (block.width, 36), BACKGROUND)
-    ImageDraw.Draw(head).text((0, 4), title, font=font(22, bold=True), fill=MUTED)
+    title_font = font(SECTION_PT, bold=True)
+    width_px = max(block.width, round(ImageDraw.Draw(block).textlength(title, font=title_font)) + 4)
+    head = Image.new("RGB", (width_px, SECTION_PT + 18), BACKGROUND)
+    ImageDraw.Draw(head).text((0, 4), title, font=title_font, fill=MUTED)
     return column([head, block], gap_px=4)
 
 
@@ -172,27 +240,36 @@ FOCUS_UM = 1.5  # the app's start focus: the cells' middle plane
 # panel, even at 100x, has a cell in the middle
 NUCLEUS_XY_UM = (24.0, -18.7)  # live cells
 FIXED_NUCLEUS_XY_UM = (14.3, 25.1)  # fixed cells
+CYTOSKELETON_NUCLEUS_XY_UM = (-4.3, -4.1)  # cytoskeleton cells: the nucleus nearest the origin
+CYTOSKELETON_PLANE_UM = 0.35  # focal plane in the sample: the stress fibres near the glass (z 0.2-0.4 µm)
 
 
 def fig1_magnifications() -> Image.Image:
-    """Live cells, three colors, the same spot at four magnifications."""
+    """Fixed cells (DAPI, actin, tubulin), one nucleus centered, at four magnifications."""
     microscope = VirtualMicroscope(seed=1)
-    channels = [ChannelSetting(name, 0.05, 100.0) for name in THREE_COLORS]
+    channels = [ChannelSetting(name, 0.05, 100.0) for name in ("DAPI", "GFP", "Cy5")]
     tiles = []
     for objective in OBJECTIVES_4:
-        base = AcquisitionSettings(LIVE, objective, FOCUS_UM, 0.05, 100.0, stage_xy_um=NUCLEUS_XY_UM)
+        base = AcquisitionSettings(CYTOSKELETON, objective, 0.0, 0.05, 100.0, stage_xy_um=CYTOSKELETON_NUCLEUS_XY_UM)
+        # every lens refocused on the fibres, as a user would (their parfocal errors differ)
+        base = replace(base, focus_um=focus_for_depth(microscope, base, CYTOSKELETON_PLANE_UM))
         frames = multichannel(microscope, base, channels)
         na = presets.OBJECTIVES[objective].numerical_aperture
-        tiles.append(panel(overlay(frames), f"{objective.split(' /')[0]}  ·  NA {na:.2f}", fov_um(base, microscope)))
-    return row(tiles)
+        tiles.append(panel(overlay(frames, high_percentile=99.0), f"{objective.split(' /')[0]}  ·  NA {na:.2f}",
+                           fov_um(base, microscope)))
+    keyed = legend(grid(tiles, 2), [(BLUE, "DAPI (DNA)"), (GREEN, "phalloidin-Alexa 488 (actin)"),
+                                    (MAGENTA, "anti-tubulin-Alexa 647 (microtubules)")])
+    return note(keyed, "Same light in every panel: 0.05 mW per laser, 100 ms, one color at a time. Each lens "
+                       "focused on the actin fibres near the coverslip. Display: linear, each channel from its "
+                       "20th to its 99th percentile, set per panel.")
 
 
 def fig2_immersion() -> Image.Image:
     """Mitochondria (mito-mCherry): oil lens with and without oil; dry lens dry and with a stray oil drop."""
     microscope = VirtualMicroscope(seed=2)
     cube = dict(filter_cube_name="mCherry (561 / 610-60)", lasers_on_nm=(561.0,))
-    pairs = [("63x / 1.40 Oil", [(None, "63x oil lens, with oil"), ("Air", "63x oil lens, oil forgotten")]),
-             ("40x / 0.75 Dry", [(None, "40x dry lens, no liquid"), ("Immersion oil", "40x dry lens, oil drop")])]
+    pairs = [("63x / 1.40 Oil", [(None, "63x oil lens, with oil"), ("Air", "63x oil lens, no oil")]),
+             ("40x / 0.75 Dry", [(None, "40x dry lens, dry"), ("Immersion oil", "40x dry lens, oil drop")])]
     groups = []
     for objective, cases in pairs:
         settings = AcquisitionSettings(LIVE, objective, FOCUS_UM, 0.1, 100.0, stage_xy_um=NUCLEUS_XY_UM, **cube)
@@ -203,13 +280,15 @@ def fig2_immersion() -> Image.Image:
         field = fov_um(settings, microscope)
         groups.append(row([panel(grey(frames[0], good), cases[0][1], field),
                            panel(grey(frames[1], bad), cases[1][1], field, tag=f"display brightened {boost:.0f}x")]))
-    return row(groups, gap_px=4 * GAP_PX)
+    return note(column(groups, gap_px=GAP_PX),
+                "Mitochondria (mCherry channel), 0.1 mW, 100 ms. Display: "
+                f"{GREY_LEVELS}; the tag says how much more the mistake was brightened than its good partner.")
 
 
 def fig3_low_light() -> Image.Image:
     """The same cells with too little light and with enough light (EGFP, 40x)."""
     microscope = VirtualMicroscope(seed=3)
-    cases = [(0.02, 20.0, "Too little light: 0.02 mW, 20 ms"), (0.05, 200.0, "Enough light: 0.05 mW, 200 ms")]
+    cases = [(0.02, 20.0, "Too little light"), (0.05, 200.0, "Enough light")]
     tiles = []
     for power_mw, exposure_ms, title in cases:
         settings = AcquisitionSettings(LIVE, "40x / 0.75 Dry", FOCUS_UM, power_mw, exposure_ms,
@@ -217,8 +296,9 @@ def fig3_low_light() -> Image.Image:
         frame = microscope.acquire(settings)
         peak = float(np.percentile(microscope.mean_photon_image(settings), 99.9))
         tiles.append(panel(grey(frame, auto_contrast_limits(frame)), title, fov_um(settings, microscope),
-                           tag=f"~{peak:.0f} photons per pixel at the brightest spots"))
-    return row(tiles)
+                           tag=f"{power_mw:g} mW · {exposure_ms:g} ms · ~{peak:.0f} photons"))
+    return note(row(tiles), "EGFP channel, 40x. Photons: mean per pixel at the brightest spots (99.9th "
+                            f"percentile). Display: {GREY_LEVELS}.")
 
 
 def fig4_crosstalk() -> Image.Image:
@@ -231,15 +311,17 @@ def fig4_crosstalk() -> Image.Image:
     field = fov_um(base, microscope)
     # both mCherry frames on the same levels: from the background up to the brightest leak
     limits = (float(np.median(sequential["mCherry"])), float(np.percentile(simultaneous["mCherry"], 99.5)))
-    return row([
-        panel(grey(sequential["GFP"], auto_contrast_limits(sequential["GFP"])), "GFP channel (EGFP)", field),
-        panel(grey(sequential["mCherry"], limits), "mCherry channel, sequential", field, tag="561 nm only"),
-        panel(grey(simultaneous["mCherry"], limits), "mCherry channel, simultaneous", field,
-              tag="405 + 488 + 561 nm on together"),
+    tiles = row([
+        panel(grey(sequential["GFP"], auto_contrast_limits(sequential["GFP"])), "GFP channel", field),
+        panel(grey(sequential["mCherry"], limits), "mCherry, sequential", field, tag="561 nm only"),
+        panel(grey(simultaneous["mCherry"], limits), "mCherry, simultaneous", field, tag="405 + 488 + 561 nm"),
     ])
+    return note(tiles, "Fixed cells, 63x, 0.05 mW per laser, 100 ms. Display: linear, grey; GFP from its 0.1st "
+                       "to its 99.9th percentile; both mCherry panels on the same levels (from the background "
+                       "to the 99.5th percentile of the simultaneous frame).")
 
 
-BLEACH_TIMES_S = (0.0, 5.0, 15.0, 30.0)
+BLEACH_TIMES_S = (0.0, 10.0, 30.0)
 
 
 def bleaching_series(objective: str, seed: int) -> list[Image.Image]:
@@ -252,7 +334,7 @@ def bleaching_series(objective: str, seed: int) -> list[Image.Image]:
         elapsed_s = t_s
         frame = microscope.acquire(settings)
         limits = limits or auto_contrast_limits(frame)
-        tiles.append(panel(grey(frame, limits), f"{objective.split(' /')[0]}, {t_s:g} s of light",
+        tiles.append(panel(grey(frame, limits), f"{objective.split(' /')[0]}  ·  {t_s:g} s of light",
                            fov_um(settings, microscope)))
     return tiles
 
@@ -280,10 +362,12 @@ def fig5_photobleaching() -> Image.Image:
     shifted = panel(grey(microscope.acquire(moved), limits), "Stage moved half a field", field,
                     tag="bleached  |  fresh")
     draw_boundary(shifted, PANEL_PX // 2)  # the edge of the old field of view
-    part_b = row([panel(grey(before, limits), "40x, fresh field", field),
-                  panel(grey(microscope.acquire(here), limits), "40x, after 120 s of light", field), shifted])
-    return column([section("A   Same laser power (1 mW), fixed display levels", part_a),
-                   section("B   Shutter left open, then the stage moves on", part_b)])
+    part_b = row([panel(grey(before, limits), "40x  ·  fresh field", field),
+                  panel(grey(microscope.acquire(here), limits), "40x  ·  after 120 s", field), shifted])
+    return note(column([section("A   Same laser power (1 mW) at 10x and 100x", part_a),
+                        section("B   Shutter left open, then the stage moves on", part_b)]),
+                "Fixed cells, EGFP channel, 1 mW, 100 ms frames. Display: linear, grey; in each row every "
+                "frame on the levels of its first frame (0.1st to 99.9th percentile).")
 
 
 def fig6_transmitted() -> Image.Image:
@@ -300,7 +384,8 @@ def fig6_transmitted() -> Image.Image:
         background = float(np.median(frame))
         limits = (0.4 * background, 1.6 * background)  # the same +/-60 % around the background for all three
         tiles.append(panel(grey(frame, limits), title, fov_um(settings, microscope)))
-    return row(tiles)
+    return note(row(tiles), "Unstained live cells, 40x, transmitted light, 20 ms. Display: linear, grey, the "
+                            "same range for all three: the background ± 60 %.")
 
 
 # (sample, short name, labels recorded, (10x focus, stage), (63x focus, stage)): focus is the
@@ -322,9 +407,13 @@ def fig7_thick_samples() -> Image.Image:
         for objective, (focus_um, stage_xy_um) in zip(("10x / 0.30 Dry", "63x / 1.40 Oil"), views):
             base = AcquisitionSettings(specimen, objective, focus_um, 0.5, 100.0, stage_xy_um=stage_xy_um)
             frames = multichannel(microscope, base, channels)
-            tiles.append(panel(overlay(frames), f"{short}  ·  {objective.split(' /')[0]}", fov_um(base, microscope)))
+            # chlorophyll (Cy5) grey: the leaf's mCherry nuclei are already magenta
+            tiles.append(panel(overlay(frames, colors={"Cy5": GREY}), f"{short}  ·  {objective.split(' /')[0]}",
+                               fov_um(base, microscope)))
         columns.append(column(tiles, gap_px=GAP_PX))
-    return row(columns)
+    return note(row(columns), "Colors: blue DAPI channel, green GFP, magenta mCherry, grey Cy5 (chlorophyll). "
+                              "0.5 mW per laser, 100 ms, one color at a time. Display: "
+                              f"{AUTO_LEVELS}.")
 
 
 # --- figure 8: a thick sample (zebrafish embryo) ---------------------------------------------
@@ -377,7 +466,7 @@ def side_view(depths_um, sections, field_um, width_um, title) -> Image.Image:
         lateral = np.array([np.interp(out_x, in_x, r) for r in sections[name]])  # (planes, out width)
         nearest = np.abs(depths_um[:, None] - out_depth[None, :]).argmin(axis=0)
         grids.append(lateral[nearest])  # each recorded plane shown as one band, as in the app's side view
-    rgb = false_color_overlay(grids, [overlay_limits(g) for g in grids], [presets.channel_color_rgb(n) for n in FISH_LABELS])
+    rgb = false_color_overlay(grids, [overlay_limits(g) for g in grids], [FIGURE_COLORS[n] for n in FISH_LABELS])
     stopped_early = depths_um[-1] < SIDE_DEPTH_UM - 5.0  # the lens touched the coverslip before 180 um
     unreachable = (out_depth > depths_um[-1] + SIDE_UM_PER_PX) & stopped_early
     stripes = (np.add.outer(np.arange(len(out_depth)), np.arange(len(out_x))) // 6) % 2 == 0
@@ -401,12 +490,16 @@ def fig8_zebrafish_depth() -> Image.Image:
         depths_um, sections = side_section(microscope, base, step_um)
         width_um = SIDE_WIDTH_UM.get(objective.split(" /")[0], field_um)
         strips.append(side_view(depths_um, sections, field_um, width_um, title))
-    return column([section("A   Same fish, two objectives, two depths (trunk)", part_a),
-                   section("B   Side views from Z-stacks (true proportions, coverslip at the bottom)", row(strips))])
+    return note(column([section("A   Same fish, two objectives, two depths (trunk)", part_a),
+                        section("B   Side views from Z-stacks (true proportions, coverslip at the bottom)",
+                                row(strips))]),
+                "Green: blood vessels (GFP), magenta: muscle (mCherry); 0.5 mW per laser, 100 ms. Display: "
+                f"{AUTO_LEVELS}. Side views: each recorded plane is one band; hatched: deeper than the lens "
+                "can focus.")
 
 
 FIGURES = {
-    1: ("fig1-magnifications-live-cells.png", fig1_magnifications),
+    1: ("fig1-magnifications-cytoskeleton.png", fig1_magnifications),
     2: ("fig2-immersion-mistake.png", fig2_immersion),
     3: ("fig3-low-light-noise.png", fig3_low_light),
     4: ("fig4-channel-crosstalk.png", fig4_crosstalk),
