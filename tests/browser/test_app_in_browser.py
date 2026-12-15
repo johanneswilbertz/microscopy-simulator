@@ -314,7 +314,8 @@ def test_a_low_window_does_not_pin_the_image_over_the_controls(app, browser):
 
 def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, browser, tmp_path):
     """B4: large grey thumbnails, two per row; a click shows that channel alone (grey) in the
-    image, a second click the merge. In Results a download saves image.png as shown."""
+    image, a second click the merge. While one is alone a "Merged" tile comes first and brings the
+    merge back too. In Results a download saves image.png as shown."""
     app.tab("Light")
     before = app.image_signature()
     app.radio("Acquisition", "Multi-channel")
@@ -327,6 +328,7 @@ def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, brows
     first = tiles[0]["name"]
     app.click_thumbnail(first)
     app.wait(lambda: app.image().ndim == 2, CHANGE_S, f"{first} alone in grey")
+    app.wait(lambda: app.thumbnails()[0]["name"] == "", CHANGE_S, "the Merged tile first")
     app.acquire()
     app.wait(lambda: "is in the Results tab" in app.text(), PREPARE_S, "the acquired frame")
     app.click_thumbnail(first)
@@ -344,7 +346,10 @@ def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, brows
     assert json.loads(archive.read("metadata.json"))["image_png_shows"].endswith(f"{first} alone")
     png = np.asarray(Image.open(io.BytesIO(archive.read("image.png"))).convert("RGB"))
     assert np.array_equal(png[..., 0], png[..., 1]) and np.array_equal(png[..., 1], png[..., 2])  # grey: the solo
-    app.click_thumbnail(first)  # back to the merge for the next tests
+    app.wait(lambda: app.thumbnails()[0]["name"] == "", CHANGE_S, "the Merged tile in Results")
+    app.click_thumbnail("")  # the Merged tile: back to the merge (and for the next tests)
+    app.wait(lambda: f"{first} alone" not in app.text(), CHANGE_S, "the merged image again in Results")
+    assert app.image().ndim == 3 and all(t["name"] for t in app.thumbnails())  # Merged tile gone
     app.tab("Live")
     app.tab("Light")
     before = app.image_signature()

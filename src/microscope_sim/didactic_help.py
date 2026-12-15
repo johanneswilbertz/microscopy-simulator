@@ -441,8 +441,8 @@ HELP: dict[str, HelpEntry] = {
     "live_thumbnails": HelpEntry(
         label="Channel thumbnails",
         physics="Each channel's camera frame on its own, in grey: white is bright, black is dark, with "
-        "that channel's display levels. Click one to show it alone in the large image; click it again "
-        "for the merged color image.",
+        "that channel's display levels. Click one to show it alone in the large image; a color "
+        "\"Merged\" tile then appears first: click it for all channels together again.",
         image="Grey on black shows a channel's levels best: faint signal, clipped blacks and "
         "saturated whites are easier to judge than in the color overlay.",
         trade_offs="Only the display changes: the camera records the same frames. In the merged image a "
@@ -450,8 +450,8 @@ HELP: dict[str, HelpEntry] = {
     ),
     "results_thumbnails": HelpEntry(
         label="Channel thumbnails",
-        physics="Each acquired channel on its own, in grey. Click one to show it alone in the picture "
-        "above; click it again for the merged color image.",
+        physics="Each acquired channel on its own, in grey. Click one to show it alone in the large "
+        "picture; a color \"Merged\" tile then appears first: click it for the merged color image.",
         image="Downloads save image.png as shown: one channel alone if you chose one. The raw TIFFs "
         "always hold every channel.",
         trade_offs="For a figure, show each channel alone in grey next to the merge: colors hide "
