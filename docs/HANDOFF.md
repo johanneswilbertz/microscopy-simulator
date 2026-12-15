@@ -6,8 +6,8 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-14 (computer B, B15-B18 on four branches: `fix/b17-hilo-in-metadata`,
-`fix/b16-nyquist-units`, `docs/b18-bleed-through-wording`, `fix/b15-memory-warning`).*
+*Last updated: 2026-12-15 (computer B, after PRs #92-#98: B15-B18, the zebrafish crash fix, the
+lost-tab-click fix and the README figures).*
 
 ---
 
@@ -15,10 +15,10 @@ queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPE
 
 | Branch | State |
 |---|---|
-| `main` (587a5d4) | Everything up to PR #90 merged. Tests on computer A: **700 passed, 33 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **24 passed**. One timing test can fail under load (see §3). |
+| `main` (6fd0e6f) | Everything up to PR #98 merged. Tests on computer B: **706 passed, 34 skipped** (the skips include the browser tests, which plain `pytest` skips); browser suite **25 passed**. Timing tests can fail under load (see §3). |
 | Remote branches | Only `main`: merged branches are deleted on GitHub automatically (repository setting, turned on 2026-12-14). |
-| Local branches, computer A | Only `main`. |
-| Local branches, computer B | Probably older merged branches: `git branch --merged main` lists the ones that can go (`git branch -d`). |
+| Local branches, computer A | Probably merged branches from PRs #81-#91: `git branch --merged main` lists the ones that can go (`git branch -d`). |
+| Local branches, computer B | Only `main`. |
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
 and is slower.
@@ -33,6 +33,21 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **README figures** (PR #98, 2026-12-15): eight figures in the README's first part, each with a
+  "What is shown" / "What it means" caption: magnifications, immersion mistakes, low light,
+  bleed-through, photobleaching, transmitted light, the three thick samples at 10x/63x, zebrafish
+  depth effects (haze, side views at 10x/40x/63x, the 63x reach limit). All made by
+  `scripts/make_readme_figures.py` (fixed seeds; `... make_readme_figures.py 3 5` for single
+  figures; figure 8 takes ~10 min on computer B). The user asked for cells centered in every panel,
+  above all at high magnification.
+- **Lost control-tab clicks** (PR #97): the random `browser-tests` failures since the B9/B14 merges
+  (and the skipped deploys of main) came from the app, not the tests. The control tab widget was
+  rebuilt on every control change, and a click that came while Python was busy went to the replaced
+  widget and was lost. The tab bar is now made once and never rebuilt (see §5). New browser test
+  `test_a_tab_clicked_while_the_app_is_busy_stays_open` (failed before the fix).
+- **Zebrafish crash** (PR #96): the 63x lens over the lower half of the yolk (stage ~ -810, +150 um)
+  raised an IndexError in `zebrafish._muscle_intervals` (muscle layer outside the window); fixed,
+  with a regression test.
 - **Browser test findings, small items** (computer B, 2026-12-14, one branch and PR each): **B17**
   `image_png_lut` in snapshot and Z-stack metadata; **B16** the Nyquist step uses the liquid under the
   lens and is labelled as focus travel, plus `nyquist_step_in_sample_um` (table shows both in the sample
@@ -99,7 +114,12 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 **First: the rest of the browser test findings** (AUDIT §"Browser test findings"; B2, B3 and
 B7-B18 are done):
 - **Layout group B1/B4/B5/B6** next, designed together (small screens, thumbnails, image jumps,
-  whole screen width).
+  whole screen width). Claude proposed a design on 2026-12-14; the user asked to finish the README
+  first and then be **asked again for these four decisions** before any layout work:
+  1. maximum image size on wide screens (~800 px or 640 px);
+  2. Results thumbnails under the image, 2 per row, or in a side column;
+  3. the notes area under the image: fixed height with scrolling, or a collapsed bar;
+  4. whether a snapshot taken in a single-channel ("solo") view saves that solo picture.
 - **Waiting for the user:** open one `metadata.csv` in the lab's French Excel (B2): numbers with a
   "." decimal mark may open as text there.
 
@@ -209,6 +229,11 @@ widefield preview's crosses and dark pixels only).
   their own and the imaging controls cell reads `microscope_menu` (rebuilt on every microscope
   change). A state-driven rebuild reaches the page just *after* the new image: browser tests must
   `app.wait(...)` for it, not assert at once.
+- **Widgets that get clicked must not be rebuilt (PR #97):** a marimo UI element rebuilt while a
+  click is on its way loses the click (the click goes to the replaced element, `on_change` never
+  runs), and a `mo.state` does not help. Keep such widgets (the control tab bar) in a cell that
+  never re-runs and show the changing content beside them. The Live/Results tabs are still rebuilt
+  (they must be switched from code after a Z-stack).
 - **marimo quirks:** changing `disabled` recreates a control (use CSS grey-out instead); the
   `inert` attribute is stripped (use opacity + `pointer-events: none`); a control that moves up
   after a hidden one can render blank (keep controls in place, hide content); `run_button` can
@@ -238,7 +263,7 @@ git fetch --prune
 git branch -a                                # remote: only main (merged branches are deleted)
 git branch --merged main                     # local branches listed here can be deleted (git branch -d)
 .venv\Scripts\uv sync --locked --extra dev --extra validation   # exact versions of uv.lock
-.venv\Scripts\python -m pytest -q            # expect 700 passed, 33 skipped (timing tests: see §3)
+.venv\Scripts\python -m pytest -q            # expect 706 passed, 34 skipped (timing tests: see §3)
 ```
 
 On a computer whose `.venv` has no `uv` yet: `.venv\Scripts\python -m pip install -e ".[dev]"` once,
