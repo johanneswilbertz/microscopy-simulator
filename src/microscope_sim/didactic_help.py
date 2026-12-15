@@ -438,6 +438,25 @@ HELP: dict[str, HelpEntry] = {
                     "the focal plane moves more or less than that in the sample (see z_step_in_sample_um), so Fiji's "
                     "Z distances are off by that factor. Large stacks take seconds to pack."),
     ),
+    "live_thumbnails": HelpEntry(
+        label="Channel thumbnails",
+        physics="Each channel's camera frame on its own, in grey: white is bright, black is dark, with "
+        "that channel's display levels. Click one to show it alone in the large image; click it again "
+        "for the merged color image.",
+        image="Grey on black shows a channel's levels best: faint signal, clipped blacks and "
+        "saturated whites are easier to judge than in the color overlay.",
+        trade_offs="Only the display changes: the camera records the same frames. In the merged image a "
+        "bright channel can hide a dim one; check each channel alone before you acquire.",
+    ),
+    "results_thumbnails": HelpEntry(
+        label="Channel thumbnails",
+        physics="Each acquired channel on its own, in grey. Click one to show it alone in the picture "
+        "above; click it again for the merged color image.",
+        image="Downloads save image.png as shown: one channel alone if you chose one. The raw TIFFs "
+        "always hold every channel.",
+        trade_offs="For a figure, show each channel alone in grey next to the merge: colors hide "
+        "dim structures and are hard to read for color-blind readers.",
+    ),
     "results_item": HelpEntry(
         label="Acquisition",
         physics="Chooses which acquired frame or Z-stack is shown, newest first. Each name lists specimen, "

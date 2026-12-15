@@ -207,15 +207,20 @@ def snapshot_metadata(
     }
 
 
-def with_display(metadata: dict, display_limits: dict[str, tuple[float, float]], hilo_lut: bool) -> dict:
+def with_display(
+    metadata: dict, display_limits: dict[str, tuple[float, float]], hilo_lut: bool, shows: str | None = None,
+) -> dict:
     """A copy of a frame's metadata with the display used for image.png at download time.
 
     The metadata is made when the frame is acquired (dye left, photons and dose are those of that
     moment); the display levels and LUT are chosen later in the Results tab and only shape image.png.
+    `shows`: what image.png shows, e.g. "Frame 2 · focus +1.50 µm · GFP alone" (one channel shown
+    alone, in grey, B4); the raw TIFFs always hold every channel.
     """
     channels = {name: {**info, "display_black_white_adu": [round(float(v), 1) for v in display_limits[name]]}
                 for name, info in metadata["channels"].items()}
-    return {**metadata, "channels": channels, "image_png_lut": png_lut_info(hilo_lut)}
+    shown = {} if shows is None else {"image_png_shows": shows}
+    return {**metadata, "channels": channels, "image_png_lut": png_lut_info(hilo_lut), **shown}
 
 
 def tiff_name(channel_name: str) -> str:

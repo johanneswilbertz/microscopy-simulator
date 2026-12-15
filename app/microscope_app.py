@@ -206,13 +206,18 @@ def _(anywidget, traitlets):
 
         _esm = r"""
         function render({ model, el }) {
-          const size = model.get("display_px");
+          // Shown size (B6): the column's width, at most 800 px, and (while the image is pinned)
+          // small enough to leave room below it for the controls (B1). Python works in units of
+          // `display_px` (512, the simulation grid); `k` converts to the pixels on screen.
+          const base = model.get("display_px");
+          let size = base;
+          const k = () => base / size;
           const box = document.createElement("div");
-          box.style.cssText = `width:${size}px;height:${size}px;overflow:hidden;position:relative;` +
+          box.style.cssText = "overflow:hidden;position:relative;" +
             "background:#111;cursor:grab;touch-action:none;user-select:none;border-radius:4px";
           const img = document.createElement("img");
           img.draggable = false;
-          img.style.cssText = `width:${size}px;height:${size}px;display:block;image-rendering:pixelated`;
+          img.style.cssText = "display:block;image-rendering:pixelated";
           const note = document.createElement("div");
           note.textContent = "Moving stage...";
           note.style.cssText = "position:absolute;left:8px;top:8px;display:none;color:#fff;" +
@@ -231,7 +236,7 @@ def _(anywidget, traitlets):
           const drawBar = () => {
             const length_um = model.get("scale_bar_um");
             bar.style.display = length_um > 0 ? "block" : "none";
-            barLine.style.width = `${length_um / model.get("um_per_display_px")}px`;
+            barLine.style.width = `${length_um / (model.get("um_per_display_px") * k())}px`;
             barLabel.textContent = model.get("scale_bar_label");
           };
           model.on("change:scale_bar_um", drawBar);
@@ -243,10 +248,10 @@ def _(anywidget, traitlets):
           let target = null;                  // stage position under the pointer while dragging
           let dragFrom = null;                // [pointer x, pointer y, stage x, stage y] at drag start
           let waiting = false, waitTimer = null;
-          const umPerPx = () => model.get("um_per_display_px");
+          const umPerPx = () => model.get("um_per_display_px") * k();  // micrometers per pixel on screen
           const differs = (a, b) => Math.abs(a[0] - b[0]) >= umPerPx() || Math.abs(a[1] - b[1]) >= umPerPx();
           const place = () => {  // slide the picture so its content sits under the pointer
-            const shown = frame.stage_um, t = target || shown, scale = frame.um_per_px || umPerPx();
+            const shown = frame.stage_um, t = target || shown, scale = (frame.um_per_px || model.get("um_per_display_px")) * k();
             img.style.transform = `translate(${(shown[0] - t[0]) / scale}px,${(shown[1] - t[1]) / scale}px)`;
           };
           const request = () => {  // send the newest position and drag state, one request at a time
@@ -307,6 +312,21 @@ def _(anywidget, traitlets):
           };
           box.addEventListener("pointerup", release);
           box.addEventListener("pointercancel", release);
+          const resize = () => {  // same rule as the .ms-pinned media query of the page layout
+            const pinned = window.matchMedia("(min-height: 760px) and (min-width: 881px)").matches;
+            const room = window.innerHeight - (pinned ? 400 : 140);  // pinned: a row of thumbnails fits below
+            const width = el.getBoundingClientRect().width || base;
+            const next = Math.round(Math.max(320, Math.min(width, 800, room)));
+            if (next === size && box.style.width) return;
+            size = next;
+            for (const e of [box, img]) { e.style.width = `${size}px`; e.style.height = `${size}px`; }
+            drawBar();
+            place();
+          };
+          el.style.display = "block";
+          new ResizeObserver(resize).observe(el);
+          window.addEventListener("resize", resize);
+          resize();
         }
         export default { render };
         """
@@ -491,7 +511,68 @@ def _(anywidget, mo, traitlets):
     live_zstack = mo.ui.anywidget(LiveHtml())  # Z-stack cost table and warnings
     live_results = mo.ui.anywidget(LiveHtml())  # Results tab: picture, histogram, metadata
     live_acquire = mo.ui.anywidget(LiveHtml())  # under Acquire: what a click records now, or why not
-    return live_acquire, live_details, live_notes, live_readout, live_results, live_zstack
+    live_results_info = mo.ui.anywidget(LiveHtml())  # Results tab: histogram, notes, settings table
+    return live_acquire, live_details, live_notes, live_readout, live_results, live_results_info, live_zstack
+
+
+@app.cell
+def _(anywidget, mo, traitlets):
+    class ChannelThumbs(anywidget.AnyWidget):
+        """Grey thumbnails of every channel, two per row under the image (B4). Grey on black is the
+        best way to judge one channel's levels. A click shows that channel alone in the image
+        (`solo`), a second click goes back to the merged image. Python sets `tiles`
+        ([{name, src, color}]); the widget is made once, so a click is never lost."""
+
+        _esm = r"""
+        function render({ model, el }) {
+          const draw = () => {
+            const tiles = model.get("tiles"), solo = model.get("solo");
+            el.replaceChildren();
+            if (!tiles.length) return;
+            const grid = document.createElement("div");
+            grid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;" +
+              "max-width:430px;margin:10px 0 4px 0";
+            for (const t of tiles) {
+              const on = t.name === solo;
+              const tile = document.createElement("button");
+              tile.type = "button";
+              tile.dataset.channel = t.name;
+              tile.setAttribute("aria-pressed", on ? "true" : "false");
+              tile.style.cssText = "all:unset;box-sizing:border-box;cursor:pointer;display:block;text-align:center;" +
+                "font:12px sans-serif;padding:3px;border-radius:5px;" +
+                (on ? "outline:3px solid #2563eb" : "outline:1px solid #e5e7eb");
+              const img = document.createElement("img");
+              img.src = t.src;
+              img.style.cssText = "display:block;width:100%;aspect-ratio:1;border-radius:3px;image-rendering:pixelated";
+              const label = document.createElement("div");
+              const mark = document.createElement("span");
+              mark.textContent = "\u25A0 ";
+              mark.style.cssText = `color:${t.color};font-weight:600`;
+              label.append(mark, t.name + (on ? " (shown alone)" : ""));
+              tile.append(img, label);
+              tile.addEventListener("click", () => { model.set("solo", on ? "" : t.name); model.save_changes(); });
+              grid.append(tile);
+            }
+            const hint = document.createElement("div");
+            hint.textContent = solo ? "Click the outlined channel again for the merged image."
+              : "Click a channel to see it alone, in grey, in the image.";
+            hint.style.cssText = "font:12px sans-serif;color:#6b7280;margin-bottom:4px";
+            el.append(grid, hint);
+          };
+          draw();
+          model.on("change:tiles", draw);
+          model.on("change:solo", draw);
+        }
+        export default { render };
+        """
+        tiles = traitlets.List([]).tag(sync=True)
+        solo = traitlets.Unicode("").tag(sync=True)  # channel shown alone; "" = merged image
+
+    live_thumbnails = mo.ui.anywidget(ChannelThumbs())
+    results_thumbnails = mo.ui.anywidget(ChannelThumbs())
+    # For the cells that only place them on the page: naming a widget re-runs a cell on every click.
+    thumbnails_box = {"live": live_thumbnails, "results": results_thumbnails}
+    return live_thumbnails, results_thumbnails, thumbnails_box
 
 
 @app.cell
@@ -906,7 +987,7 @@ def _(
 
     def _frame_zip():
         record, picture = selected_result, shown_frames["results_picture"]
-        metadata = with_display(record["metadata"], picture["limits"], picture["hilo_lut"])
+        metadata = with_display(record["metadata"], picture["limits"], picture["hilo_lut"], picture["view"])
         png = png_with_scale_bar(picture["rgb"], picture["bar_um"], picture["fov_um"], picture["label"])
         frames = {name: planes[0] for name, planes in record["stack"].frames_adu.items()}
         return download_link(snapshot_zip(png, frames, metadata), "application/zip")
@@ -1073,8 +1154,8 @@ def _(
 def _(
     auto_contrast_limits, compose_image, contact_focus_position_um, display_controls, display_range, field_of_view_um,
     focus_drive, frames_adu, get_manual_levels, manual_display_range, manual_range_label, microscope, mo, multi_channel,
-    pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um, set_manual_levels, settings,
-    shown_frames, stage_view,
+    live_thumbnails, pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um,
+    set_manual_levels, settings, shown_frames, stage_view,
 ):
     camera = microscope.camera_for(settings)  # each microscope has its own camera
     _hilo = display_controls["hilo_lut"].value
@@ -1096,8 +1177,9 @@ def _(
     # Display limits of every frame (each channel is stretched on its own).
     display_limits = {name: _limits(name, adu) for name, adu in frames_adu.items()}
     shown_frames["adu"] = frames_adu
-    _rgb, _strip = compose_image(frames_adu, display_limits, multi_channel, _hilo, camera)
-    channel_strip = mo.Html(_strip)
+    # A thumbnail click (live_thumbnails) re-runs only this cell: the display, never a new frame.
+    _rgb, live_thumbnails.widget.tiles = compose_image(
+        frames_adu, display_limits, multi_channel, _hilo, camera, live_thumbnails.widget.solo)
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
     _um_per_display_px = _sample_pixel_um * presets.IMAGE_SIZE_PX / stage_view.widget.display_px
@@ -1114,7 +1196,7 @@ def _(
     # them the frame is done, so they may send the next focus position.
     focus_drive.widget.limit_um = contact_focus_position_um(presets.OBJECTIVES[settings.objective_name])
     focus_drive.widget.ack = focus_drive.widget.ack + 1
-    return channel_strip, display_limits
+    return (display_limits,)
 
 
 @app.cell
@@ -1140,27 +1222,24 @@ def _(
         image.save(buffer, format="PNG", compress_level=1)
         return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
 
-    def compose_image(frames_adu, limits, multi_channel, hilo, camera):
-        """(RGB picture, HTML strip of channel thumbnails): one grey frame, or a false-color overlay
-        (`camera`: the one that recorded the frames, for its saturation level)."""
+    def compose_image(frames_adu, limits, multi_channel, hilo, camera, solo=""):
+        """(RGB picture, channel thumbnails [{name, src, color}]): one grey frame, or a false-color
+        overlay with a grey thumbnail per channel (`camera`: the one that recorded the frames, for its
+        saturation level). `solo`: a channel to show alone, in grey (B4); unknown names are ignored."""
         if not multi_channel:
-            return to_display_rgb(frames_adu["Camera"], *limits["Camera"], camera, hilo=hilo), ""
+            return to_display_rgb(frames_adu["Camera"], *limits["Camera"], camera, hilo=hilo), []
         if not frames_adu:  # no channel switched on: a dark field
-            return np.zeros((presets.IMAGE_SIZE_PX, presets.IMAGE_SIZE_PX, 3), dtype=np.uint8), ""
-        names = list(frames_adu)
+            return np.zeros((presets.IMAGE_SIZE_PX, presets.IMAGE_SIZE_PX, 3), dtype=np.uint8), []
+        names, grays, tiles = list(frames_adu), {}, []
+        for name in names:
+            grays[name] = to_display_rgb(frames_adu[name], *limits[name], camera, hilo=hilo)
+            r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
+            tiles.append({"name": name, "src": png_src(grays[name], 256), "color": f"rgb({r},{g},{b})"})
+        if solo in grays:
+            return grays[solo], tiles
         rgb = false_color_overlay([frames_adu[n] for n in names], [limits[n] for n in names],
                                   [presets.channel_color_rgb(n) for n in names])
-        thumb_px, tiles = 122, []
-        for name in names:
-            gray = to_display_rgb(frames_adu[name], *limits[name], camera, hilo=hilo)
-            r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
-            tiles.append(
-                f'<div style="text-align:center;font:12px sans-serif">'
-                f'<img src="{png_src(gray, thumb_px)}" width="{thumb_px}" height="{thumb_px}" '
-                f'style="display:block;border-radius:3px;image-rendering:pixelated">'
-                f'<span style="color:rgb({r},{g},{b});font-weight:600">&#9632;</span> {name}</div>'
-            )
-        return rgb, '<div style="display:flex;gap:8px;margin:8px 0 4px 0">' + "".join(tiles) + "</div>"
+        return rgb, tiles
 
     def histogram_html(frames_adu, limits, multi_channel, camera):
         """Overlaid histograms of all frames with brightest value and saturated fraction (`camera`: the one
@@ -1488,7 +1567,7 @@ def _(CONTROL_TABS, control_tabs, mo, panel_pages, panel_strip):
 def _(
     DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
     NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, excitation_band_edges_nm,
-    PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, channel_strip, display_clipping,
+    PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, display_clipping,
     acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
     shutter_open, with_help,
@@ -1557,7 +1636,7 @@ def _(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
     live_notes.widget.html = help_css + _warning
-    live_details.widget.html = help_css + channel_strip.text + with_help("histogram", histogram_view, hints_on).text
+    live_details.widget.html = help_css + with_help("histogram", histogram_view, hints_on).text
     live_readout.widget.html = (
         '<details data-key="details" style="margin-top:10px"><summary style="cursor:pointer;'
         'font:600 13px sans-serif;color:#374151">Details (all numbers)</summary>' + readout.text + "</details>"
@@ -1567,9 +1646,9 @@ def _(
 
 @app.cell
 def _(
-    download_help, hints_on, live_results, mo, presets, results_channels, results_display, results_download,
-    results_item, results_levels, results_plane, results_view, results_xz_row,
-    selected_result, with_help,
+    download_help, hints_on, live_results, live_results_info, mo, presets, results_channels, results_display,
+    results_download, results_item, results_levels, results_plane, results_view, results_xz_row,
+    selected_result, thumbnails_box, with_help,
 ):
     # Results tab controls around the picture (live_results). Stacks get the view choice, plane
     # and side-view sliders; a frame is shown as it is. Downloads happen only here.
@@ -1580,7 +1659,7 @@ def _(
             _items.append(with_help("zstack_plane", results_plane, hints_on))
         if results_view.value == "XZ side view":
             _items.append(with_help("results_xz_row", results_xz_row, hints_on))
-    _items.append(live_results)
+    _items += [live_results, with_help("results_thumbnails", thumbnails_box["results"], hints_on), live_results_info]
     if selected_result is not None:
         _items.append(with_help(download_help, results_download, hints_on))
         _boxes = []
@@ -1612,7 +1691,8 @@ def _(
 def _(
     RESULTS_EMPTY_NOTE, RESULTS_FRAME_NOTE, RESULTS_MEMORY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE,
     auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
-    live_results, microscope, mo, png_src, presets, results_channels, results_display, results_levels,
+    live_results, live_results_info, microscope, mo, png_src, presets, results_channels, results_display,
+    results_levels, results_thumbnails,
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, shown_frames, side_view_html,
 ):
@@ -1621,6 +1701,8 @@ def _(
     # picture: acquired data cannot be dragged like the live stage.
     if selected_result is None:
         live_results.widget.html = mo.md(RESULTS_EMPTY_NOTE).text
+        live_results_info.widget.html = ""
+        results_thumbnails.widget.tiles = []
     else:
         _stack, _first = selected_result["stack"], next(iter(selected_result["acquisitions"].values()))
         _is_stack = selected_result["kind"] == "zstack"
@@ -1632,37 +1714,41 @@ def _(
                    for n, a in _frames.items()}
         _hilo, _multi = results_display["hilo_lut"].value, selected_result["multi_channel"]
         _camera = microscope.camera_for(_first)  # the camera that recorded the stack
-        _strip = compose_image(_frames, _limits, _multi, _hilo, _camera)[1]  # thumbnails of every channel
-        _visible = {n: f for n, f in _frames.items() if results_channels.value.get(n, True)}
-        _rgb = compose_image(_visible, _limits, _multi, _hilo, _camera)[0]  # merged picture: chosen channels only
+        _solo = results_thumbnails.widget.solo if results_thumbnails.widget.solo in _frames else ""
+        results_thumbnails.widget.tiles = compose_image(_frames, _limits, _multi, _hilo, _camera)[1]  # every channel
+        _visible = {n: f for n, f in _frames.items() if results_channels.value.get(n, True) or n == _solo}
+        # Merged picture of the chosen channels, or one channel alone in grey (B4); image.png saves what is shown.
+        _rgb = compose_image(_visible, _limits, _multi, _hilo, _camera, _solo)[0]
         _objective = presets.OBJECTIVES[_first.objective_name]
         _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, microscope.camera.pixel_size_um, _objective.magnification)
         _bar_um = scale_bar_length_um(_fov_um)
-        _picture = (
-            '<div style="position:relative;width:512px;height:512px">'
-            f'<img src="{png_src(_rgb)}" width="512" height="512" style="display:block;border-radius:4px;'
+        _picture = (  # the column's width (B6, at most 800 px); scale bar in percent of the picture
+            '<div style="position:relative;width:100%;max-width:800px;aspect-ratio:1">'
+            f'<img src="{png_src(_rgb)}" style="display:block;width:100%;height:100%;border-radius:4px;'
             'image-rendering:pixelated">'
             '<div style="position:absolute;right:12px;bottom:12px;color:#fff;font:600 13px sans-serif;'
             'text-align:center;text-shadow:0 0 3px #000">'
-            f'{scale_bar_label(_bar_um)}<div style="width:{512 * _bar_um / _fov_um:.1f}px;height:5px;'
+            f'{scale_bar_label(_bar_um)}<div style="width:{100 * _bar_um / _fov_um:.2f}cqw;height:5px;'
             'background:#fff;box-shadow:0 0 3px #000;margin-top:2px"></div></div></div>'
         )
+        _picture = '<div style="container-type:inline-size;max-width:800px">' + _picture + "</div>"
         _planes = _stack.planes_um
         _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
                     if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm" if _is_stack
                     else f"{selected_result['title'].split(' · ')[0]} · focus {_planes[0]:+.2f} µm")
+        _caption += f" · {_solo} alone" if _solo else ""
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
         shown_frames["results_picture"] = {  # for the download button
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
-            "hilo_lut": bool(_hilo), "limits": _limits,
+            "hilo_lut": bool(_hilo), "limits": _limits, "solo": _solo,
         }
         if _is_stack and results_view.value == "XZ side view":
             _row = results_xz_row.value - 1
             _rows = next(iter(_frames.values())).shape[0]
-            _line_top_px = 512 * (_row + 0.5) / _rows
+            _line_top_pct = 100 * (_row + 0.5) / _rows
             _picture = (  # the cut line, inside the picture's box
-                _picture[: -len("</div>")] + f'<div style="position:absolute;left:0;right:0;top:{_line_top_px - 1:.1f}px;'
-                'height:2px;background:#facc15;box-shadow:0 0 2px #000"></div></div>'
+                _picture[: -len("</div></div>")] + f'<div style="position:absolute;left:0;right:0;top:{_line_top_pct:.2f}%;'
+                'height:2px;margin-top:-1px;background:#facc15;box-shadow:0 0 2px #000"></div></div></div>'
             )
             _side = {n: xz_section(f, _row) for n, f in _stack.frames_adu.items()
                      if results_channels.value.get(n, True)}
@@ -1678,8 +1764,9 @@ def _(
         if _mip and any(s.transmitted for s in selected_result["acquisitions"].values()):
             _note = mo.md(TRANSMITTED_PROJECTION_NOTE).text + _note
         _meta = results_metadata(selected_result)
-        live_results.widget.html = (
-            _picture + _caption_html + _strip + histogram_html(_frames, _limits, selected_result["multi_channel"], _camera)
+        live_results.widget.html = _picture + _caption_html
+        live_results_info.widget.html = (  # below the thumbnails (results_thumbnails)
+            histogram_html(_frames, _limits, selected_result["multi_channel"], _camera)
             + f'<div style="font-size:12px;color:#374151">{_note}</div>' + _meta
         )
     return
@@ -1706,24 +1793,25 @@ def _(compose_image, np, png_src, scale_bar_label, xz_aspect_ratio):
             scale = "true proportions"
         else:
             scale = f"Z shown {height_px / true_px:.1f}x {'stretched' if height_px > true_px else 'compressed'}"
-        tick = (f"position:absolute;top:{marker_px - 1:.1f}px;width:12px;height:3px;background:#f59e0b;"
+        tick = (f"position:absolute;top:{100 * marker_px / height_px:.2f}%;margin-top:-1px;width:12px;height:3px;background:#f59e0b;"
                 "box-shadow:0 0 2px #000")
-        return (
+        return (  # its own size container: the scale bar is given in percent of this width (cqw)
+            '<div style="container-type:inline-size;max-width:800px">'
             f'<div style="font:600 13px sans-serif;color:#374151;margin:12px 0 2px 0">XZ side view along the yellow '
             f"line (row {row_px + 1}) · Z upwards, {scale}</div>"
             f'<div style="{small}">top: {stack.planes_um[-1]:+.2f} µm</div>'
-            f'<div style="position:relative;width:512px;height:{height_px}px;flex:none">'
-            f'<img src="{png_src(rgb)}" style="display:block;width:512px;height:{height_px}px;max-width:none;'
+            f'<div style="position:relative;width:100%;max-width:800px;aspect-ratio:512/{height_px};flex:none">'
+            f'<img src="{png_src(rgb)}" style="display:block;width:100%;height:100%;'
             'border-radius:2px;image-rendering:pixelated">'
             f'<div style="{tick};left:0"></div><div style="{tick};right:0"></div></div>'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;width:512px;{small}">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;max-width:800px;{small}">'
             f'<span>bottom: {stack.planes_um[0]:+.2f} µm · <span style="color:#b45309;font-weight:600">'
             f"orange ticks: plane {plane_index + 1}</span></span>"
             f'<span style="text-align:center;font-weight:600">{scale_bar_label(bar_um)}<div style="width:'
-            f'{512 * bar_um / fov_um:.1f}px;height:4px;background:#374151;margin-top:2px"></div></span></div>'
+            f'{100 * bar_um / fov_um:.2f}cqw;height:4px;background:#374151;margin-top:2px"></div></span></div>'
             f'<div style="font:12px sans-serif;color:#6b7280;margin-top:4px">{n_planes} planes, '
             f"{stack.z_step_um:g} µm apart ({n_planes * stack.z_step_um:.1f} µm deep, focus positions) across "
-            f"{fov_um:.0f} µm.</div>"
+            f"{fov_um:.0f} µm.</div></div>"
         )
 
     return (side_view_html,)
@@ -1789,9 +1877,13 @@ def _(mo):
 @app.cell
 def _(
     display_panel, get_results, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo,
-    panel, results_panel, stage_box, view_tab, with_help,
+    panel, results_panel, stage_box, thumbnails_box, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
+    # Image column (B6): the width left next to the 360 px panel, at most 800 px; the live image
+    # sizes itself to it (StageView). Pinned only in windows at least 760 px tall (B1): in lower
+    # windows a pinned image would cover the controls below it. The notes area has a fixed
+    # height with its own scroll bar (B5), so a note appearing never moves what is below.
     # Image column: a fixed one-line hint, the image and its notes stay pinned to
     # the top of the window (position: sticky), so the image stays in view while
     # the student scrolls the controls on the left. The column stretches to the
@@ -1804,13 +1896,17 @@ def _(
     .output-area:has(.ms-layout) { overflow: visible !important; max-height: none !important; }
     .ms-pinned { position: sticky; top: 0; z-index: 5; background: #fff; padding-bottom: 4px; }
     .ms-display { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
+    .ms-notes { height: 96px; overflow-y: auto; margin-top: 4px; }
+    .ms-image-column svg { max-width: 100%; height: auto; }
     @media (max-width: 880px) { .ms-image-column { order: -1; } .ms-pinned { position: static; } }
+    @media (max-height: 759px) { .ms-pinned { position: static; } }
     </style>"""
     # Live: the microscope as it is now. Results: acquired frames and stacks, never changed by the
     # controls, and the only place to download them.
     # Each tab carries the page styles: tab contents are rendered apart from the page (shadow DOM).
     _live = mo.Html(
-        help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_box["view"].text}{live_notes.text}</div>'
+        help_css + _css + f'<div class="ms-pinned">{_drag_hint.text}{stage_box["view"].text}<div class="ms-notes">{live_notes.text}</div></div>'
+        + with_help("live_thumbnails", thumbnails_box["live"], hints_on).text
         + live_details.text
         + '<div class="ms-display"><div style="font:600 13px sans-serif;color:#374151;margin-bottom:6px">'
         + "Display (changes only how the data are shown)</div>" + display_panel.text + "</div>"
@@ -1828,7 +1924,7 @@ def _(
         + '<div style="font-size:1.7em;font-weight:600;margin:0 0 14px 0">Widefield microscope</div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 360px;max-width:360px;align-self:flex-start">{panel.text}</div>'
-        + '<div class="ms-image-column" style="flex:0 0 auto;width:512px;max-width:512px">'
+        + '<div class="ms-image-column" style="flex:1 1 520px;min-width:320px;max-width:800px">'
         + view_tabs.text + "</div>"
         + "</div>"
     )

@@ -283,3 +283,7 @@ def test_display_chosen_in_results_is_added_without_changing_the_acquired_values
     assert acquired["channels"]["Camera"]["display_black_white_adu"] == [110.0, 5000.0]  # the original is untouched
     unchanged = {k: v for k, v in shown["channels"]["Camera"].items() if k != "display_black_white_adu"}
     assert unchanged == {k: v for k, v in acquired["channels"]["Camera"].items() if k != "display_black_white_adu"}
+    assert "image_png_shows" not in shown
+    solo = with_display(acquired, {"Camera": (200.0, 900.0)}, hilo_lut=False, shows="Frame 1 · GFP alone")
+    assert solo["image_png_shows"] == "Frame 1 · GFP alone"  # B4: a channel shown alone is saved as shown
+    assert "image_png_shows;Frame 1 · GFP alone" in metadata_csv(solo).decode("cp1252")

@@ -10,12 +10,15 @@ The tests share one page and run in file order, like one student session.
 Run them with:  .venv\\Scripts\\python -m pytest tests/browser --browser
 """
 
+import io
 import json
 import time
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
@@ -274,6 +277,79 @@ def test_dragging_the_stage_keeps_the_objective_and_the_specimen(app):
     assert app.selected("Specimen").startswith("Live cells")
     app.drag_stage(-120, -60)  # back to the starting spot for the next tests
     app.select("Specimen", "Fixed cells (DAPI, EGFP, mCherry)")
+
+
+def test_the_image_fills_its_column_and_notes_do_not_move_what_is_below(app):
+    """B6: the live image takes the column's width, at most 800 px, and while pinned at most the
+    window height - 400 px, so a row of thumbnails and the controls below stay reachable. B5: a note
+    appearing under the image (here the closed-shutter note) never moves the histogram below it."""
+    app.tab("Live")
+    app.wait(lambda: app.box(".ms-pinned") is not None and app.box("img[draggable=false]") is not None,
+             CHANGE_S, "the pinned image area")
+    assert app.box(".ms-pinned")["position"] == "sticky"  # a tall window: the image stays in view
+    column = app.box(".ms-image-column")["width"]
+    expected = max(320, min(column, 800, app.js("window.innerHeight") - 400))
+    image = app.box("img[draggable=false]")
+    assert image["width"] == pytest.approx(expected, abs=1) and image["height"] == pytest.approx(image["width"])
+    histogram = ("deepAll('svg').filter(visible).sort((a,b)=>b.getBoundingClientRect().width"
+                 "-a.getBoundingClientRect().width)[0].getBoundingClientRect().top")  # the widest chart
+    histogram_y = app.js(histogram)
+    app.radio("Shutter", "Closed")
+    app.wait(lambda: "Shutter closed" in app.text(), CHANGE_S, "the closed-shutter note")
+    assert app.js(histogram) == pytest.approx(histogram_y, abs=1)
+    app.radio("Shutter", "Open (live)")
+    app.wait(lambda: "Shutter closed" not in app.text(), CHANGE_S, "the note to go")
+
+
+def test_a_low_window_does_not_pin_the_image_over_the_controls(app, browser):
+    """B1: in a window lower than 760 px a pinned image would cover the display controls below it."""
+    browser.call("Emulation.setDeviceMetricsOverride", width=1366, height=700, deviceScaleFactor=1, mobile=False)
+    try:
+        app.wait(lambda: app.box(".ms-pinned")["position"] == "static", 10, "the image to be unpinned")
+        assert app.box("img[draggable=false]")["width"] <= 700 - 140 + 1  # it fits the window
+    finally:
+        browser.call("Emulation.clearDeviceMetricsOverride")
+    app.wait(lambda: app.box(".ms-pinned")["position"] == "sticky", 10, "the image to be pinned again")
+
+
+def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, browser, tmp_path):
+    """B4: large grey thumbnails, two per row; a click shows that channel alone (grey) in the
+    image, a second click the merge. In Results a download saves image.png as shown."""
+    app.tab("Light")
+    before = app.image_signature()
+    app.radio("Acquisition", "Multi-channel")
+    app.settle(before, PREPARE_S, "multi-channel")
+    app.wait(lambda: len(app.thumbnails()) >= 2, CHANGE_S, "the channel thumbnails")
+    tiles = app.thumbnails()
+    assert all(t["width"] >= 200 for t in tiles)
+    assert tiles[0]["top"] == pytest.approx(tiles[1]["top"])  # two per row
+    assert app.image().ndim == 3  # the merged color image
+    first = tiles[0]["name"]
+    app.click_thumbnail(first)
+    app.wait(lambda: app.image().ndim == 2, CHANGE_S, f"{first} alone in grey")
+    app.acquire()
+    app.wait(lambda: "is in the Results tab" in app.text(), PREPARE_S, "the acquired frame")
+    app.click_thumbnail(first)
+    app.wait(lambda: app.image().ndim == 3, CHANGE_S, "the merged image again")
+    app.tab("Results")
+    app.wait(lambda: app.selected("Acquisition").startswith("Frame"), CHANGE_S, "the frame in Results")
+    app.wait(lambda: len(app.thumbnails()) >= 2, CHANGE_S, "the Results thumbnails")
+    app.click_thumbnail(first)
+    app.wait(lambda: f"{first} alone" in app.text(), CHANGE_S, "the solo caption in Results")
+    browser.call("Browser.setDownloadBehavior", session=None, behavior="allow", downloadPath=str(tmp_path))
+    app.click_text("Download frame")
+    app.wait(lambda: any(tmp_path.glob("*.zip")), CHANGE_S, "the frame download")
+    time.sleep(1.0)  # let the browser finish writing the file
+    archive = zipfile.ZipFile(next(Path(tmp_path).glob("*.zip")))
+    assert json.loads(archive.read("metadata.json"))["image_png_shows"].endswith(f"{first} alone")
+    png = np.asarray(Image.open(io.BytesIO(archive.read("image.png"))).convert("RGB"))
+    assert np.array_equal(png[..., 0], png[..., 1]) and np.array_equal(png[..., 1], png[..., 2])  # grey: the solo
+    app.click_thumbnail(first)  # back to the merge for the next tests
+    app.tab("Live")
+    app.tab("Light")
+    before = app.image_signature()
+    app.radio("Acquisition", "Single channel")
+    app.settle(before, CHANGE_S, "single channel")
 
 
 def test_arrow_keys_move_the_fine_focus(app):

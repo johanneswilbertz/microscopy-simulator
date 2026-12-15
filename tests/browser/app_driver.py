@@ -68,8 +68,10 @@ class App:
                        ".map(i=>i.src.length + ':' + i.src.slice(-48)).join('|')") or ""
 
     def image(self) -> np.ndarray:
-        """The live image as the student sees it (grey levels or RGB)."""
-        src = self.js("deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))[0].src")
+        """The main image as the student sees it (grey levels or RGB): the largest one shown, not a
+        channel thumbnail."""
+        src = self.js("deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))"
+                      ".sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0].src")
         return np.asarray(Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))))
 
     def settle(self, before: str | None, timeout_s: float, what: str) -> None:
@@ -79,12 +81,13 @@ class App:
         self.wait(lambda: PREVIEW_TEXT not in self.text(), timeout_s, f"the exact image ({what})")
 
     # --- acting ----------------------------------------------------------------------
-    def _click_at(self, finder: str, what: str) -> None:
+    def _click_at(self, finder: str, what: str, block: str = "center") -> None:
         """Real mouse click (press and release) in the middle of the element `finder` returns.
-        The mouse first leaves the page, so no help card (shown on hover) covers the target."""
+        The mouse first leaves the page, so no help card (shown on hover) covers the target.
+        `block="end"` scrolls the target to the bottom of the window: below the pinned image."""
         self.browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
         time.sleep(0.4)
-        box = self.js(f"(()=>{{const e={finder}; if(!e) return null; e.scrollIntoView({{block:'center'}});"
+        box = self.js(f"(()=>{{const e={finder}; if(!e) return null; e.scrollIntoView({{block:'{block}'}});"
                       "const r=e.getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]})()")
         assert box, f"could not find {what}"
         for kind in ("mousePressed", "mouseReleased"):
@@ -169,6 +172,23 @@ class App:
             time.sleep(0.1)
         self.browser.call("Input.dispatchMouseEvent", type="mouseReleased", x=x + dx_px, y=y + dy_px,
                           button="left", clickCount=1)
+
+    def thumbnails(self) -> list[dict]:
+        """The visible channel thumbnails (B4): name, width in px, whether shown alone."""
+        return self.js("deepAll('button[data-channel]').filter(visible).map(b=>({name: b.dataset.channel,"
+                       " width: b.getBoundingClientRect().width, top: b.getBoundingClientRect().top,"
+                       " solo: b.getAttribute('aria-pressed') === 'true'}))") or []
+
+    def click_thumbnail(self, name: str) -> None:
+        """Click a channel thumbnail: shows that channel alone, or the merge again."""
+        self._click_at(f"deepAll('button[data-channel]').filter(visible).find(b=>b.dataset.channel==={json.dumps(name)})",
+                       f"the {name} thumbnail", block="end")
+
+    def box(self, selector: str) -> dict | None:
+        """Position and size of the first visible element matching `selector` (in any shadow DOM)."""
+        return self.js(f"(()=>{{const e=deepAll({json.dumps(selector)}).filter(visible)[0]; if(!e) return null;"
+                       " const r=e.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height,"
+                       " position: getComputedStyle(e).position}})()")
 
     _ACQUIRE = "button:not([role=switch])"  # the Acquire button, not the "Acquire as Z-stack" switch
 

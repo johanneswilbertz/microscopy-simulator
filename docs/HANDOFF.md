@@ -121,11 +121,11 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 B7-B18 are done):
 - **B20 done** (2026-12-15): dragging the stage re-ran the menus cell (it named `stage_view`) and
   reset the lens to 40x Dry. Lesson in §5 (a cell that names a control re-runs when it changes).
-- **Layout group B1/B4/B5/B6** next, designed together on top of W1 (small screens, thumbnails, image
-  jumps, whole screen width). The four decisions are made (§4, 2026-12-15): image up to ~800 px,
-  thumbnails under the image 2 per row, notes area fixed height with its own scroll, a solo view saves
-  its solo picture. The Live/Results columns, the Acquire line and the Results download are W1's, so
-  the layout arranges them; it does not move them again.
+- **Layout group B1/B4/B5/B6 done** (2026-12-15, `feat/layout-group`): image column up to 800 px and
+  sized to the window, pinned only in windows >= 760 px tall, notes area of fixed height, clickable grey
+  channel thumbnails (solo view, saved as shown). Still to check by hand: a 1366 x 768 laptop, a
+  full-HD screen, a tablet. All browser test findings are now closed: next are the decisions and
+  tasks below, then the guided challenges.
 - **Waiting for the user:** open one `metadata.csv` in the lab's French Excel (B2): numbers with a
   "." decimal mark may open as text there.
 
@@ -245,6 +245,10 @@ widefield preview's crosses and dark pixels only).
   their own and the imaging controls cell reads `microscope_menu` (rebuilt on every microscope
   change). A state-driven rebuild reaches the page just *after* the new image: browser tests must
   `app.wait(...)` for it, not assert at once.
+- **Live image size (B6):** Python renders and reasons on the 512 px grid (`display_px`); the
+  StageView widget picks the shown size in the browser and scales drag distances and the scale bar by
+  `display_px / shown size`. Never read the shown size back into Python: that would re-run the frame
+  cell (a new noise realization) on every window resize.
 - **Naming a control makes a cell re-run (B20):** marimo re-runs every cell that names a UI element
   (as a parameter) whenever its value changes, even if the cell only places or configures it. A cell
   that rebuilds student controls must never name a control that changes often (the stage, the focus);
