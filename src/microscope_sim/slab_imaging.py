@@ -54,9 +54,11 @@ Memory (what is stored, all without visible loss)
 - Plane spectra are stored as float16 pairs, scaled per plane: a relative
   error of <= 5e-4 per frequency, ~0.03 % of the image, far below shot noise.
 
-Simplifications: the haze ignores the aberration of a wrong immersion
-medium (it uses only the usable NA); depth effects inside tissue
-(scattering, aberration growing with depth) are not modeled here.
+Simplifications: the haze ignores the aberrations of a wrong immersion
+medium and of depth (aberrations.py; it uses only the usable NA and the
+sample's index): far from focus the blur is set by the ray angles, and the
+aberration only reshapes an already featureless glow. Light lost in the
+sample is not modeled here.
 """
 
 import math
@@ -69,7 +71,6 @@ import numpy as np
 import scipy.fft as sfft
 from scipy.special import j0
 
-from .aberrations import effective_numerical_aperture
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
 )
@@ -114,8 +115,7 @@ class SlabPlan:
 
 
 def _usable_na_and_index(setup: ImagingSetup) -> tuple[float, float]:
-    medium = setup.lens_medium or setup.objective.immersion
-    return effective_numerical_aperture(setup.objective, medium), setup.objective.immersion.refractive_index
+    return setup.usable_numerical_aperture, setup.sample_refractive_index
 
 
 def tan_max(setup: ImagingSetup) -> float:

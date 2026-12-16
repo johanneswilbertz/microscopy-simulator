@@ -69,7 +69,7 @@ import numpy as np
 import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promotes to double)
 
 from microscope_sim import optics
-from microscope_sim.aberrations import effective_numerical_aperture, is_matched
+from microscope_sim.aberrations import has_depth_aberration, is_matched, usable_numerical_aperture
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import PixelIntegrator, ProfileRequest, scaled_profile_steps
 from microscope_sim.sampling import cubic_weights
@@ -99,6 +99,23 @@ class ImagingSetup:
     lens_medium: ImmersionMedium | None = None  # medium under the lens; None = design medium
     allow_subpixels: bool = True  # False for quick previews: always compute on the camera grid
     exact_beads: bool = True  # False for quick previews: beads drawn on the pixel grid (see below)
+    sample_index: float | None = None  # refractive index of the sample; None = matched to the lens design
+    depth_travel_waves: float = 0.0  # objective travel into the sample, in emission wavelengths (depth step)
+
+    @property
+    def sample_refractive_index(self) -> float:
+        """Index of the sample the light comes from (the lens design's immersion if not given)."""
+        return self.objective.immersion.refractive_index if self.sample_index is None else self.sample_index
+
+    @property
+    def usable_numerical_aperture(self) -> float:
+        """NA of the fluorescence PSF (aberrations.usable_numerical_aperture)."""
+        return usable_numerical_aperture(self.objective, self.lens_medium or self.objective.immersion,
+                                         self.sample_index)
+
+    @property
+    def depth_travel_um(self) -> float:
+        return self.depth_travel_waves * self.emission_wavelength_nm / 1000.0
 
     @property
     def pixel_size_nm(self) -> float:
@@ -164,8 +181,10 @@ def otf_defocus_um(
 def psf_mirror_symmetric(setup: ImagingSetup) -> bool:
     """True if every PSF plane at defocus -dz equals the one at +dz: in the scalar
     model the defocus phase k dz n cos(theta) only changes sign, which leaves the
-    intensity unchanged unless an immersion-mismatch aberration is added."""
-    return is_matched(setup.objective, setup.lens_medium or setup.objective.immersion)
+    intensity unchanged unless an aberration is added (wrong immersion medium, or depth)."""
+    lens_medium = setup.lens_medium or setup.objective.immersion
+    return is_matched(setup.objective, lens_medium) and not has_depth_aberration(
+        lens_medium, setup.sample_refractive_index, setup.depth_travel_um)
 
 
 def otf_table_defocus_um(setup: ImagingSetup, defocus_um: np.ndarray) -> np.ndarray:
@@ -199,14 +218,20 @@ class ProfileBuilder:
     for several dyes (psf.ScaledProfiles), in short steps (`advance`)."""
 
     def __init__(self, jobs: list[tuple[ImagingSetup, np.ndarray]]) -> None:
-        """`jobs`: (setup, defocus_um) of every dye sharing the table (same objective and medium)."""
+        """`jobs`: (setup, defocus_um) of every dye sharing the table (same objective, media and depth step)."""
         first = jobs[0][0]
-        if any((s.objective, s.lens_medium) != (first.objective, first.lens_medium) for s, _ in jobs):
-            raise ValueError("shared profiles need one objective and one lens medium")
+
+        def shared(s):
+            return s.objective, s.lens_medium, s.sample_index, s.depth_travel_waves
+
+        if any(shared(s) != shared(first) for s, _ in jobs):
+            raise ValueError("shared profiles need one objective, lens medium, sample and depth step")
         requests = [ProfileRequest(s.emission_wavelength_nm, s.internal_pixel_size_nm, s.internal_padded_size_px,
                                    tuple(np.asarray(dz, dtype=float))) for s, dz in jobs]
         self.profiles = None
-        self._steps = scaled_profile_steps(first.objective, first.lens_medium, requests)
+        self._steps = scaled_profile_steps(first.objective, first.lens_medium, requests,
+                                           sample_index=first.sample_index,
+                                           depth_travel_waves=first.depth_travel_waves)
 
     @property
     def done(self) -> bool:
@@ -295,7 +320,7 @@ class OtfBuilder:
                 s = self.setup
                 self._integrator = PixelIntegrator(
                     self.profiles.profiles, s.objective, s.lens_medium, s.emission_wavelength_nm,
-                    s.internal_pixel_size_nm, s.internal_padded_size_px,
+                    s.internal_pixel_size_nm, s.internal_padded_size_px, sample_index=s.sample_index,
                 )
             else:
                 self._compute(self._next_planes(wanted))
@@ -343,9 +368,7 @@ def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray, sampled: bool = F
     pixels) is still large: that cut gives dark fringes and crosses around
     bright points.
     """
-    medium = setup.lens_medium or setup.objective.immersion
-    na = effective_numerical_aperture(setup.objective, medium)
-    n = setup.objective.immersion.refractive_index
+    na, n = setup.usable_numerical_aperture, setup.sample_refractive_index
     pixel_um = setup.internal_pixel_size_nm / 1000.0
     size = setup.internal_padded_size_px
     sigma0_um = 0.21 * setup.emission_wavelength_nm / 1000.0 / na
