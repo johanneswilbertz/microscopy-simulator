@@ -50,13 +50,17 @@ or literature estimates that stay placeholders until the user supplies figures.*
 
 ## 2. Why this is also faster
 
-- **Shared optics tables:** the engine caches PSF/OTF tables by `ImagingSetup` (objective,
-  wavelength, pixel size, lens medium).
-  - With the same lenses and camera everywhere, switching between the laser and LED widefield
-    microscopes reuses every cached table and focus image.
-  - Only the photon factors change, so the switch is instant instead of a rebuild.
-- **Less memory:** the 20x/0.80 WD lens (~285 MB per color, the heaviest view) goes. Fewer lenses
-  means fewer tables competing for the 400 MB cache budget.
+- **Shared optics tables, where the light is the same:** the engine caches PSF/OTF tables by
+  `ImagingSetup` (objective, wavelength, pixel size, lens medium).
+  - With the same lenses and camera everywhere, both widefield microscopes use the same field and
+    stage grid, and the transmitted-light optics are shared.
+  - The fluorescence tables are *not* shared: set 90 HE's emission bands give other detected
+    wavelengths than the teaching cubes, so a microscope switch rebuilds them, as before S1
+    (corrected 2026-12-16 after S1 measured it).
+- **Less memory, fewer lenses:** the 20x/0.80 WD lens (~285 MB per color) goes, and fewer lenses
+  compete for the 400 MB cache budget. The new 40x/1.20 W is undersampled by the 6.5 µm pixels and
+  needs the same 2x2 subpixel grid, so it costs about as much as the old 20x; three colors on it can
+  still show "Large setup".
 - **One diffraction integral per lens and medium:** a confocal PSF is built from the same widefield
   Debye profiles (`psf.ScaledProfiles`) at the excitation and detection wavelengths. The expensive
   integral is shared by the widefield, disk and LSCM views of a lens.
@@ -64,6 +68,8 @@ or literature estimates that stay placeholders until the user supplies figures.*
   sampling grid. Keyed by the grid, it is reused when switching between widefield and confocal at the
   same lens and stage position; only the OTF tables are new.
 - **Fewer tests:** the ORCA and WD-lens tests go, so the suite and CI run shorter.
+- **Confocal views share less than widefield:** the confocal benefits above (one Debye integral,
+  shared plane spectra) hold per lens and dye; every pinhole step still needs its own OTF tables.
 
 ## 3. Physics model of the confocals (shared base, C0)
 
@@ -193,8 +199,8 @@ per-|dz| OTF tables, the focus-image cache, the slab engine and the previews all
   - the microscope-model and LED tests rewritten for "same lenses and camera, LED vs laser";
   - the ORCA tests removed;
   - channel, imaging and snapshot tests adjusted;
-  - new: switching microscope reuses the cached optics; both widefield microscopes give the same
-    image for the same lens, dye and photons;
+  - new: both widefield microscopes give the same transmitted-light image, and a similar default
+    fluorescence brightness;
   - technical check 4;
   - browser tests renamed, with the shorter lens list.
 - Docs: the README hardware section and any figure that shows a removed lens; HANDOFF §4; AUDIT H1-H4.
