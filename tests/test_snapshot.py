@@ -21,7 +21,7 @@ from microscope_sim.zstack import ZStack, ZStackCost, ZStackPlan, record_zstack,
 
 CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
 CREATED = "2026-12-13T14:05:09"
-AXIO_63X = "63x / 1.40 Oil, WD 0.19 mm"
+LED_63X = "63x / 1.40 Oil"
 
 
 def _laser(**changes):
@@ -29,7 +29,8 @@ def _laser(**changes):
 
 
 def _led(**changes):
-    return replace(AcquisitionSettings(CELLS, AXIO_63X, 0.0, (), 50.0, filter_cube_name=presets.SET_90_HE.name,
+    return replace(AcquisitionSettings(CELLS, LED_63X, 0.0, (), 50.0, filter_cube_name=presets.SET_90_HE.name,
+                                       microscope_name=presets.LED_MICROSCOPE,
                                        lasers_on_nm=(), leds_on_nm=(470.0,), led_intensity_percent=(30.0,)), **changes)
 
 
@@ -85,12 +86,12 @@ def test_pixel_size_is_field_of_view_over_pixels_and_doubles_with_binning():
     assert binned["channels"]["Camera"]["binning"] == 2
 
 
-def test_led_metadata_on_the_axioobserver():
+def test_led_metadata_on_the_led_microscope():
     microscope = VirtualMicroscope(seed=0)
     metadata, _ = _metadata(microscope, {"Camera": _led()})
     light = metadata["channels"]["Camera"]["light"]
-    assert metadata["microscope"] == "Zeiss AxioObserver Z1"
-    assert metadata["camera"]["name"] == "Hamamatsu ORCA-Flash4.0 LT"
+    assert metadata["microscope"] == presets.LED_MICROSCOPE
+    assert metadata["camera"]["name"] == presets.SCMOS_CAMERA.name
     assert light["type"] == "LED (Colibri 7)" and light["intensity_percent"] == {"470 nm": 30.0}
     assert light["filter_cube"] == presets.SET_90_HE.name and "power_mw" not in light
 

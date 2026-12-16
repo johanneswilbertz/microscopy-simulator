@@ -105,11 +105,11 @@ def test_transmitted_light_in_every_condenser_position(app):
 
 
 def test_led_microscope_adds_a_transmitted_frame_in_multi_channel(app):
-    """B7: on the AxioObserver, ticking the transmitted-light frame in multi-channel mode raised
+    """B7: on the LED widefield microscope, ticking the transmitted-light frame in multi-channel mode raised
     "give one value per light line that is on" in the browser (any specimen)."""
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
-    _choose(app, "Microscope", "Zeiss AxioObserver Z1", PREPARE_S)
+    _choose(app, "Microscope", presets.LED_MICROSCOPE, PREPARE_S)
     app.tab("Light")
     before = app.image_signature()
     app.radio("Acquisition", "Multi-channel")
@@ -173,15 +173,15 @@ def test_immersion_notes_follow_the_medium_and_a_new_slide_clears_the_drop(app):
     medium = HELP["immersion"].label
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
-    _choose(app, "Microscope", "Zeiss AxioObserver Z1", PREPARE_S)
     app.tab("Objective")
-    _choose(app, "Objective", "63x / 1.40 Oil, WD 0.19 mm", PREPARE_S)
+    first = app.selected("Objective")
+    _choose(app, "Objective", "63x / 1.40 Oil", PREPARE_S)
     for liquid, note in [("Water", "Wrong immersion liquid"), ("Immersion oil", None),
                          ("None (air)", "No immersion oil under"), ("Immersion oil", None),
                          ("Water", "Wrong immersion liquid")]:
         _choose(app, medium, liquid, PREPARE_S)
         app.wait(lambda: _immersion_note_is(app, note), CHANGE_S, f"the note for {liquid}: {note}")
-    _choose(app, "Objective", "63x / 1.20 Water Corr, WD 0.28 mm", PREPARE_S)
+    _choose(app, "Objective", "40x / 1.20 Water", PREPARE_S)
     assert app.selected(medium) == "Water"  # the drop stays on the coverslip
     _choose(app, medium, "None (air)", PREPARE_S)
     app.wait(lambda: _immersion_note_is(app, "No water under"), CHANGE_S, "the water lens asking for water")
@@ -191,15 +191,16 @@ def test_immersion_notes_follow_the_medium_and_a_new_slide_clears_the_drop(app):
     _choose(app, "Specimen", "Live cells (Hoechst, EGFP, mito-mCherry)", PREPARE_S)
     app.tab("Objective")
     app.wait(lambda: app.selected(medium) == "None (air)", CHANGE_S, "a new slide without the drop")
+    _choose(app, "Objective", first, PREPARE_S)
     app.tab("Settings")
-    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
 def test_changing_the_microscope_resets_imaging_settings_but_keeps_the_spot(app):
-    """B9: a microscope change gives that microscope's default objective, cube and medium;
-    specimen, stage and focus stay. Coming back gives the defaults again."""
-    teaching, axio = presets.TEACHING_MICROSCOPE, "Zeiss AxioObserver Z1"
+    """B9, S1: a microscope change gives that microscope's default cube and medium; specimen,
+    objective (every microscope carries the same lenses), stage and focus stay. Coming back gives
+    the default cube again."""
+    teaching, led = presets.TEACHING_MICROSCOPE, presets.LED_MICROSCOPE
     cube, medium = HELP["filter_cube"].label, HELP["immersion"].label
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
@@ -212,26 +213,28 @@ def test_changing_the_microscope_resets_imaging_settings_but_keeps_the_spot(app)
     app.settle(None, CHANGE_S, "the new focus")
     focus_um = app.focus_um()
     app.tab("Settings")
-    _choose(app, "Microscope", axio, PREPARE_S)
+    _choose(app, "Microscope", led, PREPARE_S)
     assert app.selected("Specimen") == QUICK_SPECIMEN and app.focus_um() == pytest.approx(focus_um)
     app.tab("Objective")
-    assert app.selected("Objective") == presets.MICROSCOPES[axio].default_objective
+    assert app.selected("Objective") == "10x / 0.30 Dry"  # the same lens on the other stand
     app.wait(lambda: app.selected(medium) == "None (air)", CHANGE_S, "the drop gone on the other stand")
     app.tab("Settings")
     _choose(app, "Microscope", teaching, PREPARE_S)
     app.tab("Objective")
-    assert app.selected("Objective") == presets.MICROSCOPES[teaching].default_objective
+    assert app.selected("Objective") == "10x / 0.30 Dry"
     app.tab("Light")
     assert app.selected(cube) == "GFP (488 / 525-50)"
     assert app.focus_um() == pytest.approx(focus_um)
     app.fine_focus(-2)
+    app.tab("Objective")
+    _choose(app, "Objective", presets.MICROSCOPES[teaching].default_objective, PREPARE_S)
 
 
-def test_transmitted_light_on_the_axioobserver_starts_unsaturated(app):
-    """B14: the AxioObserver's own default lamp setting keeps its 10x brightfield image off the full well."""
+def test_transmitted_light_on_the_led_microscope_starts_unsaturated(app):
+    """B14: the LED microscope's default lamp setting keeps its brightfield image off the full well."""
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
-    _choose(app, "Microscope", "Zeiss AxioObserver Z1", PREPARE_S)
+    _choose(app, "Microscope", presets.LED_MICROSCOPE, PREPARE_S)
     before = app.image_signature()
     app.radio("Illumination", "Transmitted light")
     app.settle(before, PREPARE_S, "transmitted light")
@@ -250,7 +253,7 @@ def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
     before = app.image_signature()
-    app.select("Microscope", "Zeiss AxioObserver Z1")  # Python is busy for a few seconds now
+    app.select("Microscope", presets.LED_MICROSCOPE)  # Python is busy for a few seconds now
     app.tab("Objective")  # clicked at once, while it works
     app.settle(before, PREPARE_S, "the other microscope")
     app.wait(lambda: "Objective" in app.open_tabs(), CHANGE_S, "the Objective tab to be open after the redraw")

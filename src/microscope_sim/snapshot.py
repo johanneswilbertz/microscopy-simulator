@@ -36,7 +36,7 @@ from .camera import is_saturated
 from .microscope import AcquisitionSettings, PhototoxicityStatus, VirtualMicroscope
 from .optics import field_of_view_um
 from .photon_budget import per_line
-from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVES, Camera, microscope_of
+from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVES, Camera
 from .zstack import ZStack, ZStackCost
 
 SNAPSHOT_FORMAT_VERSION = 1
@@ -115,7 +115,7 @@ def light_source_info(microscope: VirtualMicroscope, settings: AcquisitionSettin
         if settings.condenser == DIC_POSITION:
             info["dic_bias_nm"] = settings.dic_bias_nm
         return info
-    source = microscope_of(settings.objective_name).led_source
+    source = settings.model.led_source
     if source is not None:
         info = {"type": f"LED ({source.name})",
                 "intensity_percent": _lines(per_line(settings.leds_on_nm, settings.led_intensity_percent))}
@@ -171,7 +171,7 @@ def _setup_info(microscope: VirtualMicroscope, first: AcquisitionSettings, kind:
         "format": f"microscope-sim {kind}", "format_version": SNAPSHOT_FORMAT_VERSION,
         "app_version": __version__, "created": created,
         "specimen": first.specimen_name,
-        "microscope": microscope_of(first.objective_name).name,
+        "microscope": first.microscope_name,
         "objective": _objective_info(microscope, first),
         "camera": _camera_info(camera),
         "field_of_view_um": round(field_of_view_um(IMAGE_SIZE_PX, camera.pixel_size_um, magnification), 2),

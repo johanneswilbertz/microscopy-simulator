@@ -169,3 +169,22 @@ def test_transmitted_light_is_modelled_for_cells_and_beads_only():
     assert without == {name for name in SPECIMEN_FACTORIES
                        if name.startswith(("C. elegans", "Zebrafish", "Arabidopsis", "Thick bead block"))}
     assert microscope.has_transmitted_light_model(CELLS) and microscope.has_transmitted_light_model(BEADS)
+
+
+def test_a_frame_acquired_before_its_optics_are_finished_is_still_exact():
+    """Browser test finding (S1 branch): optics are built nearest the live focus first, so a click on
+    Acquire right after a focus or lens change (or a Z-stack plane far from the live focus) found
+    the OTFs of its own focus unfinished and raised "OTFs ... are not computed yet". `acquire` now
+    finishes them first; the frame equals one taken with all optics ready."""
+    import math
+    from dataclasses import replace
+
+    far = AcquisitionSettings(CELLS, "40x / 0.75 Dry", 7.5, 0.02, 100.0)
+    near = replace(far, focus_um=-2.5)
+    early = VirtualMicroscope(seed=3)
+    assert early.build_optics([far], time_budget_ms=math.inf)  # only the far focus is ready
+    assert not early.frame_ready(near)
+    frame = early.acquire(near)  # raised RuntimeError before the fix
+    assert frame.shape == (512, 512)
+    np.testing.assert_allclose(early.mean_photon_image(near), VirtualMicroscope(seed=3).mean_photon_image(near),
+                               rtol=1e-5, atol=1e-6)

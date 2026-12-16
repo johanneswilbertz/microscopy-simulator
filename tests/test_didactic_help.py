@@ -101,11 +101,12 @@ def test_immersion_is_greyed_out_exactly_when_no_drop_reaches_the_lens():
 
 def test_panel_notes_fill_in_with_the_real_camera():
     from microscope_sim.didactic_help import CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, HIDDEN_SETTING_NOTE
+    from dataclasses import replace
+
     from microscope_sim.presets import SCMOS_CAMERA as cam
 
-    from microscope_sim.presets import ORCA_FLASH4_LT_CAMERA as orca
-
-    for kind, camera in (("one_qe", cam), ("qe_curve", orca)):
+    curve = replace(cam, name="QE-curve camera", qe_curve=((400.0, 0.5), (550.0, 0.8), (700.0, 0.6)))
+    for kind, camera in (("one_qe", cam), ("qe_curve", curve)):
         facts = CAMERA_FACTS[kind].format(
             name=camera.name, pixel_um=camera.pixel_size_um, bits=camera.bit_depth, max_adu=camera.max_adu,
             qe_percent=100 * camera.quantum_efficiency, read_noise_e=camera.read_noise_e, gain=camera.gain_e_per_adu)

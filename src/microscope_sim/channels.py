@@ -7,7 +7,7 @@ differs is the excitation and the light path:
   own laser line. Each dye is lit only during its own frame, and bleed-through
   comes only from overlapping spectra. Changing the cube turret between
   channels is slow (presets.CUBE_TURRET_SWITCH_S).
-- Sequential with LED switching (the AxioObserver): one multiband cube (set 90
+- Sequential with LED switching (the LED widefield microscope): one multiband cube (set 90
   HE) stays in place and only the channel's LED is on during its frame. Fast
   (no turret move, presets.LED_SWITCH_S) and each dye is lit only in its own
   frame, but the cube's other emission bands also pass the other dyes that

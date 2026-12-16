@@ -32,14 +32,14 @@ HELP: dict[str, HelpEntry] = {
     ),
     "microscope": HelpEntry(
         label="Microscope",
-        physics="Which microscope you sit at, each with its own objectives and light. The teaching "
-        "microscope has lasers and single-band cubes; the Zeiss AxioObserver Z1 (a real lab microscope) "
-        "has Colibri 7 LEDs and one quad-band cube.",
-        image="Changes the objectives and the light controls; sample and focus stay. LED light is "
-        "even across the field and much gentler than a focused laser.",
-        trade_offs="Its 5x/0.16 lens shows a large field with 1.3 µm pixels, too coarse for its ~2 µm "
-        "resolution (undersampled). Its 63x/1.2 water lens collects less light than oil, but in watery "
-        "samples the focus moves as far as the lens (oil: ~0.88 µm per µm).",
+        physics="Which microscope you sit at. Both have the same objectives and camera; only the "
+        "fluorescence light differs. The teaching microscope has lasers and single-band cubes; the LED "
+        "widefield microscope has LEDs (Colibri 7 type) and one quad-band cube (set 90 HE).",
+        image="Changes the light controls; sample, objective, stage and focus stay, so you compare the "
+        "same spot. LED light is even across the field; the laser beam is brighter in the middle.",
+        trade_offs="LED irradiance grows with NA², not with magnification, so a high-NA lens needs no "
+        "less LED power. With LEDs, channels switch in ms (no cube turret), but the quad-band cube "
+        "lets some light of other dyes through.",
     ),
     "objective": HelpEntry(
         label="Objective",
@@ -59,9 +59,9 @@ HELP: dict[str, HelpEntry] = {
         image="Right medium: sharp and bright. Oil objective without oil: steep rays are totally "
         "reflected at the glass (usable NA <= 1.0) and the rest is badly aberrated - a dim, "
         "mushy blur that no focusing can fix.",
-        trade_offs="Apply oil before swinging in an oil lens. Turning a dry 40x into the oil drop "
-        "gets oil on its front lens and blurs the image - clean it (choose 'None'). Never use "
-        "water under an oil lens.",
+        trade_offs="Apply oil before swinging in an oil lens. A dry 40x turned into the oil gets oil "
+        "on its front lens and blurs - clean it (choose 'None'). The 40x/1.2 water lens needs water; "
+        "in watery samples its focus moves as far as the lens (oil: 0.88 µm per µm).",
     ),
     "focus_drive": HelpEntry(
         label="Focus",
