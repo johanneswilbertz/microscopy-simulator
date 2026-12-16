@@ -87,6 +87,16 @@ def test_greyed_out_reasons_belong_to_controls_and_fill_in():
         assert reason.format(working_distance_mm=16.0).strip()
 
 
+def test_thick_specimen_note_names_transmitted_light_not_fluorescence():
+    """B23: the note under Illumination for thick specimens explains why *transmitted light* is off;
+    it must not read as if fluorescence ignored the scattering in the sample."""
+    from microscope_sim.didactic_help import GREYED_OUT_REASONS
+
+    note = GREYED_OUT_REASONS["illumination"]
+    assert note.startswith("Transmitted light (brightfield, phase contrast, DIC)")
+    assert "Fluorescence only" not in note
+
+
 def test_immersion_is_greyed_out_exactly_when_no_drop_reaches_the_lens():
     """The app greys out the immersion medium when the working distance exceeds what a drop can
     bridge; that must be the same rule the physics uses (aberrations.medium_at_lens)."""
