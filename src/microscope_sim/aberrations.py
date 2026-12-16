@@ -142,7 +142,7 @@ def _depth_path_per_um(lens_medium: ImmersionMedium, na_eff: float):
 def best_focus_scale(objective: Objective, lens_medium: ImmersionMedium, sample_index: float | None = None) -> float:
     """Focal-plane depth per um of objective travel, z / t, from the least-squares best focus (item 4).
 
-    1 when n_lens = n_sample; tends to the paraxial n_s / n_l at low NA; 0.71 for 63x / 1.40 oil into water.
+    1 when n_lens = n_sample; tends to the paraxial n_s / n_l at low NA; 0.74 for 63x / 1.40 oil into water.
     Independent of the wavelength and of t."""
     n_sample = _sample_index(objective, sample_index)
     if lens_medium.refractive_index == n_sample:

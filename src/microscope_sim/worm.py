@@ -81,7 +81,7 @@ from functools import cached_property
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .presets import GUT_AUTOFLUORESCENCE, WATER
+from .presets import GUT_AUTOFLUORESCENCE, SCATTERING_LENGTH_520NM_UM, WATER
 from .specimens import Ellipsoid, SphereSet, Specimen
 
 NAME = "C. elegans, live adult"
@@ -738,4 +738,4 @@ def c_elegans(seed: int = 1) -> Specimen:
     layers = (WormLayer(body, "muscle", "EGFP", MUSCLE_GFP_PER_UM3, muscle),
               WormLayer(body, "gut", AUTOFLUORESCENCE, GUT_DIFFUSE_PER_UM3))
     return Specimen(NAME, ellipsoids=nuclear_ellipsoids, spheres=(*nuclear_spheres, gut_granules(rng, body, gut_nuclei)),
-                    layers=layers, medium=WATER)
+                    layers=layers, medium=WATER, scattering_length_um=SCATTERING_LENGTH_520NM_UM["C. elegans"])

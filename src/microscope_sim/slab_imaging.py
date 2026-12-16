@@ -74,6 +74,7 @@ from scipy.special import j0
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
 )
+from .depth import add_scattered_glow, ballistic_fraction, blend
 from .presets import THICK_SPECIMEN_UM
 from .psf import PSF_TAIL_RADII, radial_psf
 from .sampling import cubic_weights
@@ -81,7 +82,7 @@ from .specimens import Specimen, add_bead_spectra, rasterize
 
 OUT_OF_BAND_CONTRAST = 0.005  # fine-detail contrast a plane may lose when it joins the haze
 MAX_COARSE_FACTOR = 20
-MAX_HALF_WIDTH_UM = 40.0
+MAX_HALF_WIDTH_UM = 120.0  # B22: a dry 10x into water blurs 1.33x slower per um; 40 um found no split
 HALF_WIDTH_SEARCH_STEP = 0.15  # relative step of the search for W
 SLAB_RAMP_FRACTION = 0.5  # hand-over ramp width as a fraction of W
 MIN_COARSE_SIZE_PX = 16
@@ -385,7 +386,8 @@ class SlabOptics:
             self.haze_first, self.haze_otfs = _assemble_haze_table(setup, plan, max_offset, self._d_nodes,
                                                                    np.array(self._radial))
         else:
-            self._builder = OtfBuilder(setup, defocus_um, profiles, mirrored=False)  # compact_otfs folds it
+            self._builder = OtfBuilder(setup, defocus_um, profiles, mirrored=False,  # compact_otfs folds it
+                                       half_rows=True)
 
     @property
     def done(self) -> bool:
@@ -467,9 +469,59 @@ class SlabImager:
         self._near_w = near_weight(np.arange(-self._near_reach, self._near_reach + 1) * setup.z_step_um, plan)
         self._chunks: OrderedDict[int, np.ndarray] = OrderedDict()
         self._max_chunks = _near_chunks(self._near_reach, len(self._plane_lattice))
+        self._ballistic = ballistic_fraction(self.z_planes_um, specimen.scattering_length_um,
+                                             setup.emission_wavelength_nm).astype(np.float32)
+        self._glow: np.ndarray | None = None  # scattered light in the haze band, the same at every focus
         self._haze_spectra = self._coarse_spectra()
         self._haze_first, self._haze_otfs = optics.haze_first, optics.haze_otfs
         self._image_cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._depth: tuple[np.ndarray, float] | None = None  # (step travel waves, focal plane um per wave)
+        self._steps: dict[int, np.ndarray] = {}  # depth step -> stored near OTFs, offsets -reach..reach
+        self.step_provider = None  # step -> its finished near OTFs, computed now (an image at a new focus)
+
+    def set_depth(self, steps_waves: np.ndarray, um_per_wave: float) -> None:
+        """Depth steps (depth.py): the near OTFs of the two steps around each focus are blended; the haze
+        stays that of step 0 (far from focus the aberration only reshapes a featureless glow)."""
+        depth = (np.asarray(steps_waves, dtype=float), float(um_per_wave))
+        if self._depth is None or not (np.array_equal(depth[0], self._depth[0]) and depth[1] == self._depth[1]):
+            self._depth, self._steps = depth, {}
+            self._image_cache.clear()
+
+    def attach_step(self, step: int, otfs: np.ndarray) -> None:
+        """Finished near OTFs of depth step `step` (>= 1) for `near_defocus_um` (full rfft2 grid)."""
+        self._steps[step] = np.ascontiguousarray(otfs[:, :self._top, :self._top])
+
+    def keep_steps(self, steps: set[int]) -> None:
+        """Forget the near OTFs of all other depth steps."""
+        for step in [s for s in self._steps if s not in steps]:
+            del self._steps[step]
+
+    def has_step(self, step: int) -> bool:
+        return step in self._steps
+
+    def steps_at(self, z_focus_um: float) -> set[int]:
+        """Depth steps an image at this focus needs (its 4 cubic lattice neighbours)."""
+        first, weights = cubic_weights(z_focus_um / self.setup.z_step_um)
+        return {step for k in range(first, first + len(weights)) for step, _ in self._pairs(k)}
+
+    def _pairs(self, k: int) -> list[tuple[int, float]]:
+        if self._depth is None:
+            return [(0, 1.0)]
+        steps_waves, um_per_wave = self._depth
+        return blend(steps_waves, max(k * self.setup.z_step_um, 0.0) / um_per_wave)
+
+    def _has_steps(self, k: int) -> bool:
+        return all(step == 0 or step in self._steps for step, _ in self._pairs(k))
+
+    def _blended_near_otf(self, pairs: list[tuple[int, float]], m: int) -> np.ndarray:
+        """Near OTF for plane offset m, blended over the depth steps in `pairs`."""
+        if len(pairs) == 1 and pairs[0][0] == 0:
+            return self._near_otf(m)
+        total = None
+        for step, weight in pairs:
+            otf = self._near_otf(m) if step == 0 else self._steps[step][m + self._near_reach]
+            total = weight * otf if total is None else total + weight * otf
+        return total.astype(np.float32, copy=False)
 
     @staticmethod
     def compact_otfs(otfs: np.ndarray, top: int) -> np.ndarray:
@@ -536,12 +588,20 @@ class SlabImager:
         phase = np.outer(np.exp(-2j * np.pi * fy * shift_um), np.exp(-2j * np.pi * fx * shift_um))
         top = haze_band(s, self.plan)  # keep the band only (Nyquist row and column dropped: ambiguous)
         rows = band_row_index(coarse, top)
+        f2 = fy[rows, None] ** 2 + fx[None, :top] ** 2
         packed, scales = [], []
         for start in range(0, len(self.z_planes_um), COARSE_BLOCK_PLANES):
             planes_um = self.z_planes_um[start:start + COARSE_BLOCK_PLANES]
             part = shifted.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um)
             spectra = sfft.rfft2(rasterize(part, s.internal_pixel_size_nm * q, coarse, planes_um))
-            pairs, factors = _pack(spectra[:, rows, :top] * phase[rows, :top].astype(np.complex64))
+            band = spectra[:, rows, :top] * phase[rows, :top].astype(np.complex64)
+            ballistic = self._ballistic[start:start + COARSE_BLOCK_PLANES]
+            if np.any(ballistic < 1.0):  # the scattered light becomes the glow (depth.py)
+                if self._glow is None:
+                    self._glow = np.zeros(band.shape[1:], dtype=np.complex64)
+                add_scattered_glow(self._glow, band, 1.0 - ballistic, planes_um, f2)
+                band *= ballistic[:, None, None]
+            pairs, factors = _pack(band)
             packed.append(pairs)
             scales.append(factors)
         return np.concatenate(packed), np.concatenate(scales)
@@ -559,7 +619,8 @@ class SlabImager:
         spectra = sfft.rfft2(volume)
         if self._exact_beads:
             self._add_exact_beads(spectra, index * CHUNK_PLANES)
-        self._chunks[index] = _pack(spectra[:, self._band_rows, :self._top])
+        ballistic = self._ballistic[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]  # the glow is in the haze
+        self._chunks[index] = _pack(spectra[:, self._band_rows, :self._top] * ballistic[:, None, None])
         while len(self._chunks) > self._max_chunks:
             self._chunks.popitem(last=False)
         return self._chunks[index]
@@ -585,11 +646,12 @@ class SlabImager:
         spectrum = np.zeros((self._band_rows.size, self._top), dtype=np.complex64)
         scratch = np.empty_like(spectrum)
         first_plane = int(self._plane_lattice[0])
+        pairs = self._pairs(k)
         for m in range(-self._near_reach, self._near_reach + 1):
             plane = k + m - first_plane
             if 0 <= plane < self._plane_lattice.size:
                 weighted = self._plane_spectrum(plane, self._near_w[m + self._near_reach])
-                _add_times_half_otf(spectrum, weighted, self._near_otf(m), self._top, scratch)
+                _add_times_half_otf(spectrum, weighted, self._blended_near_otf(pairs, m), self._top, scratch)
         return spectrum
 
     def _haze_part(self, k: int) -> np.ndarray:
@@ -614,12 +676,18 @@ class SlabImager:
         if k in self._image_cache:
             self._image_cache.move_to_end(k)
             return self._image_cache[k]
+        for step, _ in self._pairs(k):
+            if step and step not in self._steps and self.step_provider is not None:
+                self.attach_step(step, *self.step_provider(step))
+        if not self._has_steps(k):
+            raise RuntimeError(f"depth-step optics for focus lattice position {k} are not attached yet")
         s = self.setup
         size, coarse = s.internal_padded_size_px, s.internal_padded_size_px // self.plan.coarse_factor
         spectrum = np.zeros((size, size // 2 + 1), dtype=np.complex64)
         spectrum[self._band_rows, :self._top] = self._near_part(k)
         top = haze_band(s, self.plan)
-        spectrum[band_row_index(size, top), :top] += self._haze_part(k)
+        haze = self._haze_part(k)
+        spectrum[band_row_index(size, top), :top] += haze if self._glow is None else haze + self._glow
         if s.subpixels_per_axis > 1:
             spectrum *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
         padded = sfft.irfft2(spectrum, s=(size, size))
@@ -640,7 +708,8 @@ class SlabImager:
         `near_um`, nearest first: each step draws one missing plane chunk or computes one
         image (~0.1 s). Returns the steps done (0 = nothing left near this focus)."""
         center = near_um / self.setup.z_step_um
-        lattice = [int(k) for k in self._focus_lattice if abs(k - center) <= PREFETCH_REACH]
+        lattice = [int(k) for k in self._focus_lattice
+                   if abs(k - center) <= PREFETCH_REACH and self._has_steps(int(k))]
         missing = sorted((k for k in lattice if k not in self._image_cache), key=lambda k: abs(k - center))
         steps = 0
         while missing and steps < max_planes:

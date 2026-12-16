@@ -18,7 +18,7 @@ from typing import Protocol
 import numpy as np
 
 from microscope_sim.blobs import Blob
-from microscope_sim.presets import WATER, ImmersionMedium
+from microscope_sim.presets import SCATTERING_LENGTH_520NM_UM, WATER, ImmersionMedium
 from microscope_sim.sampling import cubic_weights
 
 
@@ -396,11 +396,14 @@ class Specimen:
     # Many small spheres (granules, nuclei) and continuous tissues (worm muscle, gut).
     spheres: tuple[SphereSet, ...] = ()
     layers: tuple[TissueLayer, ...] = ()
+    # Scattering length of the emitted light at 520 nm (presets.SCATTERING_LENGTH_520NM_UM); None: clear.
+    scattering_length_um: float | None = None
 
     @cached_property
     def _hash(self) -> int:
         return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells,
-                     self.medium, self.transparent, self.filaments, self.spheres, self.layers))
+                     self.medium, self.transparent, self.filaments, self.spheres, self.layers,
+                     self.scattering_length_um))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""
@@ -426,6 +429,7 @@ class Specimen:
             filaments=tuple(f for f in self.filaments if f.label == label),
             spheres=tuple(s for s in self.spheres if s.label == label),
             layers=tuple(t for t in self.layers if t.label == label),
+            scattering_length_um=self.scattering_length_um,
         )
 
     @property
@@ -460,6 +464,7 @@ class Specimen:
             filaments=tuple(f.within_z(low_um, high_um) for f in self.filaments),
             spheres=tuple(s.within_z(low_um, high_um) for s in self.spheres),
             layers=tuple(t for t in self.layers if reaches(t.z_extent_um)),
+            scattering_length_um=self.scattering_length_um,
         )
 
     @cached_property
@@ -493,6 +498,7 @@ class Specimen:
             tuple(f.translated(dx_um, dy_um, keep_beads_within_um) for f in self.filaments),
             tuple(s.translated(dx_um, dy_um, keep_beads_within_um) for s in self.spheres),
             tuple(t.translated(dx_um, dy_um, keep_beads_within_um) for t in self.layers),
+            self.scattering_length_um,
         )
 
 
@@ -538,7 +544,8 @@ def bead_block(
         positions_um = np.column_stack((rng.uniform(-field_um / 2, field_um / 2, (n, 2)),
                                         rng.uniform(0.0, thickness_um, n)))
         clouds.append(PointCloud(positions_um, np.full(n, fluorophores), label))
-    return Specimen(name="Thick bead block", clouds=tuple(clouds), medium=WATER)
+    return Specimen(name="Thick bead block", clouds=tuple(clouds), medium=WATER,
+                    scattering_length_um=SCATTERING_LENGTH_520NM_UM["agarose gel"])
 
 
 def microsphere_slide(

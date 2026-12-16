@@ -73,7 +73,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .presets import WATER, YOLK_AUTOFLUORESCENCE
+from .presets import SCATTERING_LENGTH_520NM_UM, WATER, YOLK_AUTOFLUORESCENCE
 from .specimens import Ellipsoid, Specimen, TubeLayer
 
 NAME = "Zebrafish embryo, 48 hpf"
@@ -629,4 +629,5 @@ def zebrafish_embryo(seed: int = 1) -> Specimen:
               EmbryoLayer(body, "eye", AUTOFLUORESCENCE, TISSUE_PER_UM3, side=1),
               EmbryoLayer(body, "eye", AUTOFLUORESCENCE, TISSUE_PER_UM3, side=-1),
               EmbryoLayer(body, "muscle", "mCherry", MUSCLE_MCHERRY_PER_UM3))
-    return Specimen(NAME, ellipsoids=_yolk(body), layers=(*layers, vessels(rng, body)), medium=WATER)
+    return Specimen(NAME, ellipsoids=_yolk(body), layers=(*layers, vessels(rng, body)), medium=WATER,
+                    scattering_length_um=SCATTERING_LENGTH_520NM_UM["zebrafish embryo"])

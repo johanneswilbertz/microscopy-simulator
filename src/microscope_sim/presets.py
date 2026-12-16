@@ -651,6 +651,22 @@ FOCUS_RANGE_UM: tuple[float, float] = (-3.0, 8.0)
 THICK_SPECIMEN_UM: float = 20.0
 FOCUS_MARGIN_ABOVE_UM: float = 3.5
 
+# Light lost in thick samples (depth.py, B22c). Scattering length of the emitted light at 520 nm:
+# the depth over which the unscattered (ballistic) light falls to 1/e. TO VERIFY: placeholders of
+# the right order of magnitude (clear agarose ~mm; embryos and worms ~100-200 um; leaves with air
+# spaces tens of um).
+SCATTERING_LENGTH_520NM_UM: dict[str, float] = {
+    "agarose gel": 1500.0,
+    "C. elegans": 200.0,
+    "zebrafish embryo": 150.0,
+    "Arabidopsis cotyledon": 50.0,
+}
+# Scattering length ~ wavelength^b: red light reaches deeper (tissue b ~ 0.5-1.5; TO VERIFY).
+SCATTERING_WAVELENGTH_EXPONENT: float = 1.0
+# Scattered light still reaches the camera, as a glow spread over about its depth
+# (Gaussian sigma = GLOW_SPREAD x depth; TO VERIFY).
+GLOW_SPREAD: float = 1.0
+
 # Focus drive: like on a real stand, the coarse and fine knobs turn the same
 # drive, so the fine knob works over the whole travel. Focus position 0 = the
 # coverslip surface in focus (up to the objective's parfocal error);

@@ -70,7 +70,7 @@ from functools import cached_property
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .presets import CHLOROPHYLL, WALL_AUTOFLUORESCENCE, WATER
+from .presets import CHLOROPHYLL, SCATTERING_LENGTH_520NM_UM, WALL_AUTOFLUORESCENCE, WATER
 from .specimens import LensSet, SphereSet, Specimen
 
 NAME = "Arabidopsis cotyledon, live"
@@ -640,4 +640,5 @@ def arabidopsis_cotyledon(seed: int = 1) -> Specimen:
               LeafLayer(abaxial, "membrane", "EGFP", MEMBRANE_GFP_PER_UM3),
               LeafLayer(adaxial, "wall", WALL_LABEL, WALL_PER_UM3),
               *(LeafLayer(cells, "membrane", "EGFP", MEMBRANE_GFP_PER_UM3) for cells in inner))
-    return Specimen(NAME, spheres=(*nuclear_sets, chloroplasts), layers=layers, medium=WATER)
+    return Specimen(NAME, spheres=(*nuclear_sets, chloroplasts), layers=layers, medium=WATER,
+                    scattering_length_um=SCATTERING_LENGTH_520NM_UM["Arabidopsis cotyledon"])

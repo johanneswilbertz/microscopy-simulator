@@ -70,6 +70,7 @@ import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promote
 
 from microscope_sim import optics
 from microscope_sim.aberrations import has_depth_aberration, is_matched, usable_numerical_aperture
+from microscope_sim.depth import add_scattered_glow, ballistic_fraction, blend
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import PixelIntegrator, ProfileRequest, scaled_profile_steps
 from microscope_sim.sampling import cubic_weights
@@ -267,11 +268,13 @@ class OtfBuilder:
 
     def __init__(
         self, setup: ImagingSetup, defocus_um: np.ndarray, profiles: ProfileBuilder | None = None,
-        mirrored: bool | None = None,
+        mirrored: bool | None = None, half_rows: bool = False,
     ) -> None:
         """`profiles` may be shared with the other dyes of the same objective (default: own table).
         `mirrored`: store each |dz| once (needs a z-symmetric PSF); default: whenever the PSF
-        is symmetric (`psf_mirror_symmetric`), the layout WidefieldImager expects."""
+        is symmetric (`psf_mirror_symmetric`), the layout WidefieldImager expects.
+        `half_rows`: store only the rows of non-negative frequency (P/2 + 1; the OTF is radially
+        symmetric, OTF(-fy) = OTF(fy)): half the memory (depth steps)."""
         size = setup.internal_padded_size_px
         if size % 2:
             raise ValueError("the internal grid size must be even")
@@ -283,7 +286,9 @@ class OtfBuilder:
         # table plane holding each needed defocus
         self._table_index = (np.rint(np.abs(self.defocus_um) / setup.z_step_um).astype(np.intp) if mirrored
                              else np.arange(self.defocus_um.size))
-        self.otfs = np.empty((self.table_defocus_um.size, size, size // 2 + 1), dtype=np.float32)
+        self.half_rows = half_rows
+        rows = size // 2 + 1 if half_rows else size
+        self.otfs = np.empty((self.table_defocus_um.size, rows, size // 2 + 1), dtype=np.float32)
         self.ready = np.zeros(self.defocus_um.size, dtype=bool)
         self.profiles = profiles or ProfileBuilder([(setup, self.table_defocus_um)])
         self._integrator = None
@@ -331,7 +336,7 @@ class OtfBuilder:
     def _compute(self, planes: np.ndarray) -> None:
         """Compute these table planes; mark every needed defocus they hold as ready."""
         half = self.setup.internal_padded_size_px // 2
-        rows = np.r_[0:half + 1, half - 1:0:-1]
+        rows = np.s_[:] if self.half_rows else np.r_[0:half + 1, half - 1:0:-1]
         for plane, quadrant in zip(planes, self._integrator.quadrants(self.table_defocus_um[planes])):
             self.otfs[plane] = sfft.dctn(quadrant, type=1)[rows]
             self.ready[self._table_index == plane] = True
@@ -399,6 +404,18 @@ def _subpixel_alignment_ramp(size_px: int, subpixels: int) -> np.ndarray:
     return np.outer(ramp_y, ramp_x).astype(np.complex64)
 
 
+def _times_otfs(spectra: np.ndarray, otfs: np.ndarray) -> np.ndarray:
+    """Sum over planes of spectrum x OTF. `otfs` holds every row of the rfft2 grid, or only the rows of
+    non-negative frequency (OtfBuilder half_rows): rows -1 .. -(P/2 - 1) then read rows 1 .. P/2 - 1."""
+    if otfs.shape[1] == spectra.shape[1]:
+        return np.einsum("jab,jab->ab", spectra, otfs)
+    half = otfs.shape[1] - 1
+    total = np.empty(spectra.shape[1:], dtype=np.complex64)
+    total[:half + 1] = np.einsum("jab,jab->ab", spectra[:, :half + 1], otfs)
+    total[half + 1:] = np.einsum("jab,jab->ab", spectra[:, half + 1:], otfs[:, half - 1:0:-1])
+    return total
+
+
 class WidefieldImager:
     """Forms widefield focal-plane images of one specimen with one setup."""
 
@@ -425,6 +442,7 @@ class WidefieldImager:
         # Only beads on the internal grid (plus a margin) can reach the image.
         self._grid_half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
         in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=self._grid_half_um + 1.0)
+        self._glow: np.ndarray | None = None  # scattered light, the same at every focus (depth.py)
         self._specimen_spectra = self._compute_specimen_spectra(in_view)
         self._changes: PointCloud | None = None
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
@@ -439,6 +457,49 @@ class WidefieldImager:
         self.otfs = otfs
         self._otf_ready = otf_ready
         self._image_cache: dict[int, np.ndarray] = {}
+        self._depth: tuple[np.ndarray, float] | None = None  # (step travel waves, focal plane um per wave)
+        self._steps: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}  # step -> (OTFs, ready, min offset)
+        # step -> (OTFs, ready, focal planes) computed now: for an image at a focus whose steps are missing
+        self.step_provider = None
+
+    def set_depth(self, steps_waves: np.ndarray, um_per_wave: float) -> None:
+        """Depth steps (depth.py): each focus image blends the optics of the two steps around it. Step 0
+        is this imager's own optics (no depth); the others are attached as they are built (`attach_step`)."""
+        depth = (np.asarray(steps_waves, dtype=float), float(um_per_wave))
+        if self._depth is None or not (np.array_equal(depth[0], self._depth[0]) and depth[1] == self._depth[1]):
+            self._depth, self._steps = depth, {}
+            self._image_cache.clear()
+
+    def attach_step(self, step: int, otfs: np.ndarray, ready: np.ndarray, focus_range_um: tuple[float, float]) -> None:
+        """OTFs of depth step `step` (>= 1, every signed defocus, non-negative rows only: OtfBuilder
+        half_rows) for the focal planes `focus_range_um`; `ready` marks the finished ones (shared with
+        the builder still at work)."""
+        focus = _lattice(*focus_range_um, self.setup.z_step_um, _CUBIC_MARGIN)
+        self._steps[step] = (otfs, ready, int(self._plane_lattice[0] - focus[-1]))
+
+    def keep_steps(self, steps: set[int]) -> None:
+        """Forget the attached optics of all other depth steps (frees their memory once built elsewhere)."""
+        for step in [s for s in self._steps if s not in steps]:
+            del self._steps[step]
+
+    def steps_at(self, z_focus_um: float) -> set[int]:
+        """Depth steps an image at this focus needs (its 4 cubic lattice neighbours, see `image_at`)."""
+        first, weights = cubic_weights(z_focus_um / self.setup.z_step_um)
+        return {step for k in range(first, first + len(weights)) for step, _ in self._pairs(k)}
+
+    def _pairs(self, k: int) -> list[tuple[int, float]]:
+        """(depth step, weight) blended for the image at focus lattice position k."""
+        if self._depth is None:
+            return [(0, 1.0)]
+        steps_waves, um_per_wave = self._depth
+        return blend(steps_waves, max(k * self.setup.z_step_um, 0.0) / um_per_wave)
+
+    def _table(self, step: int) -> tuple[np.ndarray, np.ndarray | None, int, bool]:
+        """(OTFs, ready mask or None, min offset, mirrored) of one depth step."""
+        if step == 0:
+            return self.otfs, self._otf_ready, self._min_offset, self._mirrored
+        otfs, ready, min_offset = self._steps[step]
+        return otfs, ready, min_offset, False
 
     def set_changes(self, changes: PointCloud | None) -> None:
         """Material added on top of the specimen (specimen coordinates; amounts may be
@@ -487,11 +548,16 @@ class WidefieldImager:
         return int(self._plane_lattice[0] - k - self._min_offset)
 
     def _can_compute(self, k: int) -> bool:
-        """True if every OTF the image at lattice position k needs is finished."""
-        if self._otf_ready is None:
-            return True
-        start = self._otf_start(k)
-        return bool(self._otf_ready[start:start + self._plane_lattice.size].all())
+        """True if every OTF the image at lattice position k needs is finished (every depth step it blends)."""
+        n = self._plane_lattice.size
+        for step, _ in self._pairs(k):
+            if step != 0 and step not in self._steps:
+                return False
+            _, ready, min_offset, _ = self._table(step)
+            start = int(self._plane_lattice[0] - k - min_offset)
+            if ready is not None and (start < 0 or start + n > ready.size or not ready[start:start + n].all()):
+                return False
+        return True
 
     def can_image_at(self, z_focus_um: float) -> bool:
         """True if the image at this focus can be formed now (its OTFs are finished)."""
@@ -542,7 +608,21 @@ class WidefieldImager:
             add_bead_spectra(spectra, beads, plane_weights, pixel_nm)
         if s.subpixels_per_axis > 1:
             spectra *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
+        self._lose_scattered_light(spectra, specimen.scattering_length_um)
         return spectra
+
+    def _lose_scattered_light(self, spectra: np.ndarray, scattering_length_um: float | None) -> None:
+        """Keep only the ballistic light in the plane spectra; add the scattered rest to the glow (depth.py)."""
+        ballistic = ballistic_fraction(self.z_planes_um, scattering_length_um, self.setup.emission_wavelength_nm)
+        if np.all(ballistic == 1.0):
+            return
+        s = self.setup
+        pixel_um, size = s.internal_pixel_size_nm / 1000.0, s.internal_padded_size_px
+        f2 = sfft.fftfreq(size, pixel_um)[:, None] ** 2 + sfft.rfftfreq(size, pixel_um)[None, :] ** 2
+        if self._glow is None:
+            self._glow = np.zeros(spectra.shape[1:], dtype=np.complex64)
+        add_scattered_glow(self._glow, spectra, 1.0 - ballistic, self.z_planes_um, f2)
+        spectra *= ballistic.astype(np.float32)[:, None, None]
 
     def _to_camera_pixels(self, padded_internal: np.ndarray) -> np.ndarray:
         """Crop away the padding and sum each block of sub-pixels into one camera pixel."""
@@ -555,6 +635,9 @@ class WidefieldImager:
     def _image_at_lattice(self, k: int) -> np.ndarray:
         """Image with focus exactly on lattice position k (memoized)."""
         if k not in self._image_cache:
+            for step, _ in self._pairs(k):
+                if step and step not in self._steps and self.step_provider is not None:
+                    self.attach_step(step, *self.step_provider(step))
             if not self._can_compute(k):
                 raise RuntimeError(f"OTFs for focus lattice position {k} are not computed yet")
             padded = sfft.irfft2(self._spectrum_at_lattice(k), s=(self.setup.internal_padded_size_px,) * 2)
@@ -563,20 +646,31 @@ class WidefieldImager:
 
     def _spectrum_at_lattice(self, k: int) -> np.ndarray:
         """Image spectrum at focus lattice position k: sum over specimen planes j of
-        spectrum_j x OTF(z_j - z_f). A mirrored table holds OTF(|dz|): the planes
-        below the focus read it backwards (a view, no copy)."""
+        spectrum_j x OTF(z_j - z_f), with the OTFs of the depth steps around k blended linearly."""
+        total = None
+        for step, weight in self._pairs(k):
+            otfs, _, min_offset, mirrored = self._table(step)
+            part = self._spectrum_with(otfs, min_offset, mirrored, k)
+            if weight != 1.0:
+                part *= np.complex64(weight)
+            total = part if total is None else total + part
+        return total if self._glow is None else total + self._glow
+
+    def _spectrum_with(self, otfs: np.ndarray, min_offset: int, mirrored: bool, k: int) -> np.ndarray:
+        """Sum over specimen planes of spectrum x OTF from one table. A mirrored table holds OTF(|dz|):
+        the planes below the focus read it backwards (a view, no copy)."""
         n = self._plane_lattice.size
-        if not self._mirrored:
-            start = self._otf_start(k)
-            return np.einsum("jab,jab->ab", self._specimen_spectra, self.otfs[start:start + n])
+        if not mirrored:
+            start = int(self._plane_lattice[0] - k - min_offset)
+            return _times_otfs(self._specimen_spectra, otfs[start:start + n])
         first = int(self._plane_lattice[0]) - k  # defocus of plane 0, in z steps
         below = min(max(-first, 0), n)  # planes below the focus (negative defocus)
         spectrum = np.zeros(self._specimen_spectra.shape[1:], dtype=np.complex64)
         if below:
-            spectrum += np.einsum("jab,jab->ab", self._specimen_spectra[:below],
-                                  self.otfs[-first:-first - below:-1])  # |dz| = -first .. -first-below+1
+            spectrum += _times_otfs(self._specimen_spectra[:below],
+                                    otfs[-first:-first - below:-1])  # |dz| = -first .. -first-below+1
         if below < n:
-            spectrum += np.einsum("jab,jab->ab", self._specimen_spectra[below:], self.otfs[first + below:first + n])
+            spectrum += _times_otfs(self._specimen_spectra[below:], otfs[first + below:first + n])
         return spectrum
 
     def ready_at(self, z_focus_um: float) -> bool:
