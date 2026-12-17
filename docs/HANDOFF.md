@@ -6,10 +6,9 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-17 on computer A: S1 (#112), B23 (#113) and the confocal plan (#111) merged;
-B22 (depth aberration, scattering, README gallery) ready on `feat/b22-depth-aberration` with figure 8
-regenerated and `main` merged in; its PR is for the user to open and merge. Then **stop and ask
-before C0b** (confocal PSF).*
+*Last updated: 2026-12-17 on computer A: S1 (#112), B23 (#113), B22 with the README gallery (#114)
+and a CI browser-test fix (#115) merged; the live site serves 9119628. Open: the user tries B22 in
+the browser and settles the questions in §3, then **stop and ask before C0b** (confocal PSF).*
 
 ---
 
@@ -17,13 +16,13 @@ before C0b** (confocal PSF).*
 
 | Branch | State |
 |---|---|
-| `main` (e697916) | Everything up to PR #113 merged (S1 one shared nosepiece, B23 note, confocal plan). |
-| `feat/b22-depth-aberration` (pushed) | B22a (depth pupil phase), B22b+c (depth steps, best focus, scattering, half-row OTFs, wider slab search), B22d (help texts, metadata, docs, README gallery, all eight figures redone without grey notes), figure 8 regenerated on computer A (fddc7e4, 949 s), `main` merged in (audit and handoff conflicts resolved). **PR to be opened** by the user. |
-| Remote leftovers | `docs/d1-readme-figures` (merged; can be deleted on GitHub). |
+| `main` (9119628) | Everything up to PR #115 merged: S1 (one shared nosepiece), B23 note, confocal plan, B22 (depth aberration, scattering, README gallery, figure 8 regenerated on A), CI browser-test fix. Deployed: `build-info.json` on the live site shows 9119628. |
+| Remote leftovers | `docs/d1-readme-figures`, `fix/merged-thumbnail`, `feat/l1-review-column` (all merged; can be deleted on GitHub). |
 
-Tests on computer A (B22 branch, before merging `main`, 2026-12-17): native **725 passed, 36 skipped,
-1 failed**: `test_zebrafish.py::test_drawing_conserves_light_at_any_pixel_size` ran out of memory
-inside the full run (2.2 GB array; passes alone). Browser suite **31 passed**.
+Tests on computer A (2026-12-17): native **725 passed, 36 skipped, 1 failed** on the B22 branch:
+`test_zebrafish.py::test_drawing_conserves_light_at_any_pixel_size` ran out of memory inside the full
+run (2.2 GB array; passes alone). Browser suite on `main` with #115: **31 passed** in 4.4 min (6.9 min
+before the fix).
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
 and is slower.
@@ -38,10 +37,16 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
-- **D2 README example gallery** (on `feat/b22-depth-aberration`, 2026-12-17, details in AUDIT): one
+- **CI browser-test fix** (#115, 2026-12-17): after #114 the CI job `browser-tests` failed and the
+  deploy was skipped. The screenshot artifact showed the cause: the stage-drag test chose the 63x oil
+  lens and then changed the slide, which clears the oil drop, so the next tests ran a 63x oil lens in
+  air (with B22 the slowest case) and timed out. The test now selects the default lens again at its
+  end. Lesson: browser tests share one page; each test that changes the lens, slide or tab should leave
+  the app in a state the next test can start from.
+- **D2 README example gallery** (#114, 2026-12-17, details in AUDIT): one
   gallery section with message titles and a "these are simulations" note; the grey notes inside the
   figures removed; all eight figures regenerated with B22's physics.
-- **B22 depth in the sample** (`feat/b22-depth-aberration`, on top of S1, 2026-12-16, details in AUDIT):
+- **B22 depth in the sample** (#114, merged 2026-12-17, details in AUDIT):
   spherical aberration growing with focus travel when the lens medium differs from the sample (all
   specimens), exact PSFs at depth steps of equal aberration growth (`depth.py`), blended between steps
   and attached to one imager per dye; best-focus focal shift (63x oil into water 0.74); light scattered
@@ -150,8 +155,8 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 ## 3. Open tasks (in agreed order)
 
 **Agreed order** (user, 2026-12-16; details in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)):
-S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. S1 and B23 are merged, B22 is ready (§1).
-- **Next:** the user opens and merges the B22 PR (computer A gave the compare link).
+S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. S1, B23 and B22 are merged and live.
+- **Next:** the questions below (B22 in the browser, scattering lengths, figure 8), then C0b.
 - **The user wants to try B22 in the browser** before speed decisions are final: the 63x oil lens in the
   zebrafish or the bead block (blur and dimming with depth, ~1-3 s preview when a new depth step is
   built), the 40x / 1.20 W in the same spot (stays sharp), a deep Z-stack (each new depth step costs
