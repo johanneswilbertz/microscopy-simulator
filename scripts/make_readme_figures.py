@@ -39,8 +39,6 @@ TITLE_PT, SCALE_PT, TAG_PT, SECTION_PT, NOTE_PT = 28, 26, 24, 30, 22
 # The app shows Cy5 in red; the figures use magenta for it unless mCherry is in the same image.
 BLUE, GREEN, MAGENTA, GREY = (0.25, 0.45, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 1.0), (0.6, 0.6, 0.6)
 FIGURE_COLORS = {"DAPI": BLUE, "GFP": GREEN, "mCherry": MAGENTA, "Cy5": MAGENTA}
-AUTO_LEVELS = "linear, each channel from its 20th to its 99.9th percentile, set per panel"
-GREY_LEVELS = "linear, grey, each panel from its 0.1st to its 99.9th percentile"
 
 
 # --- recording ------------------------------------------------------------------------------
@@ -159,19 +157,6 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, text_font, width_px: int) -> lis
     return lines
 
 
-def note(block: Image.Image, text: str) -> Image.Image:
-    """The figure with a small grey note below it (light, display levels: stated, not hidden)."""
-    text_font, probe = font(NOTE_PT), ImageDraw.Draw(block)
-    lines = _wrap(probe, micro(text), text_font, block.width)
-    line_px = round(NOTE_PT * 1.35)
-    out = Image.new("RGB", (block.width, block.height + 10 + line_px * len(lines)), BACKGROUND)
-    out.paste(block, (0, 0))
-    draw = ImageDraw.Draw(out)
-    for i, line in enumerate(lines):
-        draw.text((0, block.height + 10 + i * line_px), line, font=text_font, fill=MUTED)
-    return out
-
-
 def legend(block: Image.Image, items: list[tuple[tuple[float, float, float], str]]) -> Image.Image:
     """A color key under the figure: a square in each channel's merge color, then its label."""
     text_font, line_px, square_px = font(NOTE_PT), round(NOTE_PT * 1.6), NOTE_PT - 4
@@ -259,9 +244,7 @@ def fig1_magnifications() -> Image.Image:
                            fov_um(base, microscope)))
     keyed = legend(grid(tiles, 2), [(BLUE, "DAPI (DNA)"), (GREEN, "phalloidin-Alexa 488 (actin)"),
                                     (MAGENTA, "anti-tubulin-Alexa 647 (microtubules)")])
-    return note(keyed, "Same light in every panel: 0.05 mW per laser, 100 ms, one color at a time. Each lens "
-                       "focused on the actin fibres near the coverslip. Display: linear, each channel from its "
-                       "20th to its 99th percentile, set per panel.")
+    return keyed
 
 
 def fig2_immersion() -> Image.Image:
@@ -280,9 +263,7 @@ def fig2_immersion() -> Image.Image:
         field = fov_um(settings, microscope)
         groups.append(row([panel(grey(frames[0], good), cases[0][1], field),
                            panel(grey(frames[1], bad), cases[1][1], field, tag=f"display brightened {boost:.0f}x")]))
-    return note(column(groups, gap_px=GAP_PX),
-                "Mitochondria (mCherry channel), 0.1 mW, 100 ms. Display: "
-                f"{GREY_LEVELS}; the tag says how much more the mistake was brightened than its good partner.")
+    return column(groups, gap_px=GAP_PX)
 
 
 def fig3_low_light() -> Image.Image:
@@ -297,8 +278,7 @@ def fig3_low_light() -> Image.Image:
         peak = float(np.percentile(microscope.mean_photon_image(settings), 99.9))
         tiles.append(panel(grey(frame, auto_contrast_limits(frame)), title, fov_um(settings, microscope),
                            tag=f"{power_mw:g} mW · {exposure_ms:g} ms · ~{peak:.0f} photons"))
-    return note(row(tiles), "EGFP channel, 40x. Photons: mean per pixel at the brightest spots (99.9th "
-                            f"percentile). Display: {GREY_LEVELS}.")
+    return row(tiles)
 
 
 def fig4_crosstalk() -> Image.Image:
@@ -316,9 +296,7 @@ def fig4_crosstalk() -> Image.Image:
         panel(grey(sequential["mCherry"], limits), "mCherry, sequential", field, tag="561 nm only"),
         panel(grey(simultaneous["mCherry"], limits), "mCherry, simultaneous", field, tag="405 + 488 + 561 nm"),
     ])
-    return note(tiles, "Fixed cells, 63x, 0.05 mW per laser, 100 ms. Display: linear, grey; GFP from its 0.1st "
-                       "to its 99.9th percentile; both mCherry panels on the same levels (from the background "
-                       "to the 99.5th percentile of the simultaneous frame).")
+    return tiles
 
 
 BLEACH_TIMES_S = (0.0, 10.0, 30.0)
@@ -364,10 +342,8 @@ def fig5_photobleaching() -> Image.Image:
     draw_boundary(shifted, PANEL_PX // 2)  # the edge of the old field of view
     part_b = row([panel(grey(before, limits), "40x  ·  fresh field", field),
                   panel(grey(microscope.acquire(here), limits), "40x  ·  after 120 s", field), shifted])
-    return note(column([section("A   Same laser power (1 mW) at 10x and 100x", part_a),
-                        section("B   Shutter left open, then the stage moves on", part_b)]),
-                "Fixed cells, EGFP channel, 1 mW, 100 ms frames. Display: linear, grey; in each row every "
-                "frame on the levels of its first frame (0.1st to 99.9th percentile).")
+    return column([section("A   Same laser power (1 mW) at 10x and 100x", part_a),
+                        section("B   Shutter left open, then the stage moves on", part_b)])
 
 
 def fig6_transmitted() -> Image.Image:
@@ -384,8 +360,7 @@ def fig6_transmitted() -> Image.Image:
         background = float(np.median(frame))
         limits = (0.4 * background, 1.6 * background)  # the same +/-60 % around the background for all three
         tiles.append(panel(grey(frame, limits), title, fov_um(settings, microscope)))
-    return note(row(tiles), "Unstained live cells, 40x, transmitted light, 20 ms. Display: linear, grey, the "
-                            "same range for all three: the background ± 60 %.")
+    return row(tiles)
 
 
 # (sample, short name, labels recorded, (10x focus, stage), (63x focus, stage)): focus is the
@@ -411,9 +386,7 @@ def fig7_thick_samples() -> Image.Image:
             tiles.append(panel(overlay(frames, colors={"Cy5": GREY}), f"{short}  ·  {objective.split(' /')[0]}",
                                fov_um(base, microscope)))
         columns.append(column(tiles, gap_px=GAP_PX))
-    return note(row(columns), "Colors: blue DAPI channel, green GFP, magenta mCherry, grey Cy5 (chlorophyll). "
-                              "0.5 mW per laser, 100 ms, one color at a time. Display: "
-                              f"{AUTO_LEVELS}.")
+    return row(columns)
 
 
 # --- figure 8: a thick sample (zebrafish embryo) ---------------------------------------------
@@ -480,22 +453,21 @@ def fig8_zebrafish_depth() -> Image.Image:
     microscope = VirtualMicroscope(seed=11)
     part_a = row([fish_view(microscope, "10x / 0.30 Dry", 62.0, "10x  ·  62 µm deep"),
                   fish_view(microscope, "63x / 1.40 Oil", 62.0, "63x  ·  62 µm deep", tag="near-side vessel"),
-                  fish_view(microscope, "63x / 1.40 Oil", 99.0, "63x  ·  99 µm deep", tag="far-side vessel")])
+                  fish_view(microscope, "63x / 1.40 Oil", 99.0, "63x oil  ·  99 µm deep", tag="far-side vessel"),
+                  fish_view(microscope, "40x / 1.20 Water", 99.0, "40x water  ·  99 µm deep", tag="far-side vessel")])
     strips = []
     for objective, step_um, title in (("10x / 0.30 Dry", 2.0, "10x  ·  NA 0.30"),
                                       ("40x / 0.75 Dry", 1.0, "40x  ·  NA 0.75"),
-                                      ("63x / 1.40 Oil", 1.5, "63x  ·  NA 1.40")):
+                                      ("40x / 1.20 Water", 1.0, "40x  ·  NA 1.20 water"),
+                                      ("63x / 1.40 Oil", 1.5, "63x  ·  NA 1.40 oil")):
         base = fish_settings(objective, TRUNK_XY_UM)
         field_um = fov_um(base, microscope)
         depths_um, sections = side_section(microscope, base, step_um)
         width_um = SIDE_WIDTH_UM.get(objective.split(" /")[0], field_um)
         strips.append(side_view(depths_um, sections, field_um, width_um, title))
-    return note(column([section("A   Same fish, two objectives, two depths (trunk)", part_a),
+    return column([section("A   Same fish, three objectives, two depths (trunk)", part_a),
                         section("B   Side views from Z-stacks (true proportions, coverslip at the bottom)",
-                                row(strips))]),
-                "Green: blood vessels (GFP), magenta: muscle (mCherry); 0.5 mW per laser, 100 ms. Display: "
-                f"{AUTO_LEVELS}. Side views: each recorded plane is one band; hatched: deeper than the lens "
-                "can focus.")
+                                row(strips))])
 
 
 FIGURES = {

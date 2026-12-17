@@ -1013,6 +1013,7 @@ class VirtualMicroscope:
                 self._builder(settings, label).advance(math.inf, wanted=otf_window(*optics_key, edge_um),
                                                        only_wanted=True)
             self._build_steps(settings, label, math.inf)
+        self._imagers.drop_step_builders(self._wanted_optics([settings] + self._view_frames))
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
         """Use idle time for up to `time_budget_ms`: finish the remaining OTFs

@@ -6,9 +6,10 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-15, end of day on computer A: B21 (PR #105) and L1 (PR #106) merged; D1, the
-README figures, on `docs/d1-readme-figures`, pushed, PR to be opened and merged by the user. Next:
-B23, then B22 (design first).*
+*Last updated: 2026-12-17, morning on computer B: S1 (PR #112), B23 (PR #113) and the confocal plan
+(PR #111) are open for review; B22 (depth aberration, scattering) is finished on
+`feat/b22-depth-aberration`, with the README rebuilt as an example gallery. Next: the user merges
+#111, #112, #113, then the B22 PR; then **stop and ask before C0b** (confocal PSF).*
 
 ---
 
@@ -16,11 +17,17 @@ B23, then B22 (design first).*
 
 | Branch | State |
 |---|---|
-| `main` (a10c4a1) | Everything up to PR #106 merged (B21 Merged tile, L1 review column). Tests on computer A: **723 passed, 40 skipped** (with F1) (the skips include the browser tests, which plain `pytest` skips); browser suite **31 passed**. Timing tests can fail under load (see §3). |
-| `docs/d1-readme-figures` (pushed) | D1: the eight README figures redone (one commit on `main`, plus this handoff update). **First thing on the next computer:** ask whether the user has merged its PR; if not, give the compare link (on B: `gh pr create` after the user's OK). Only the figure script, PNGs, README captions and docs change; no app code. |
-| Remote branches | `main`, `docs/d1-readme-figures`, and the merged `fix/merged-thumbnail` (left over; the user may delete it on GitHub). Merged branches are usually deleted automatically (repository setting, 2026-12-14). |
-| Local branches, computer A | `main`, `fix/merged-thumbnail`, `feat/l1-review-column` (both merged, can be deleted) and `docs/d1-readme-figures`. |
-| Local branches, computer B | Only `main`. |
+| `main` (b04c82f) | Everything up to PR #108 (F1 Report a problem). |
+| `docs/confocal-plan` (pushed, **PR #111 open**) | `docs/CONFOCAL_PLAN.md`: S1, then spinning disk (C2) and LSCM (C1); last commit 7b5b317 corrects the cache-sharing claim. Docs only. |
+| `feat/s1-one-nosepiece` (pushed, **PR #112 open**) | S1: one shared nosepiece (with the new 40x / 1.20 W) and one camera; the AxioObserver becomes the LED widefield microscope; ORCA preset gone. **Merge before B22** (B22 is built on it). |
+| `fix/b23-transmitted-light-note` (pushed, **PR #113 open**) | B23: the greyed-out Illumination note names transmitted light. Independent of S1/B22. |
+| `feat/b22-depth-aberration` (on top of S1; see the last commit for its push state) | B22a (depth pupil phase), B22b+c (depth steps, best focus, scattering, half-row OTFs, wider slab search), B22d (help texts, metadata, docs, README gallery and all eight figures redone without grey notes). Open its PR against `main` **after #112 is merged** (otherwise it shows S1's commits too). |
+| Local branches, computer B | the four above plus `main`. Computer A has none of them yet: `git fetch`, then `git switch <branch>`. |
+
+Tests on computer B (B22 branch): native **724 passed, 36 skipped** on B22b+c (the deselected
+`test_preparation_runs_in_short_steps_and_the_preview_is_close` is the known slow-machine test, §3).
+The last commit (B22d, gallery, step-release fix) passed only its targeted tests (90); **the full
+native and browser suites have not run on it yet.**
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
 and is slower.
@@ -35,6 +42,15 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **D2 README example gallery** (on `feat/b22-depth-aberration`, 2026-12-17, details in AUDIT): one
+  gallery section with message titles and a "these are simulations" note; the grey notes inside the
+  figures removed; all eight figures regenerated with B22's physics.
+- **B22 depth in the sample** (`feat/b22-depth-aberration`, on top of S1, 2026-12-16, details in AUDIT):
+  spherical aberration growing with focus travel when the lens medium differs from the sample (all
+  specimens), exact PSFs at depth steps of equal aberration growth (`depth.py`), blended between steps
+  and attached to one imager per dye; best-focus focal shift (63x oil into water 0.74); light scattered
+  out of the image as a wide glow (placeholder scattering lengths in `presets.py`). Tests:
+  `test_depth_aberration.py`, `test_depth_steps.py`, `test_sample_losses.py`.
 - **F1 Report a problem** (`feat/f1-report-problem`, 2026-12-15, details in AUDIT): header button,
   panel with *Open on GitHub* (issue form `bug_from_app.yml`, report in the link) and *Copy report*.
   The widget remembers the last Python error from the console (`[STDERR]` lines): in the published
@@ -137,16 +153,30 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-**First: the user's real-world findings** (AUDIT §"Real-world test of the live site"): B21, L1 and
-D1 are done. Next, in this order:
-- **B23** (small): reword the greyed-out Illumination note for thick specimens so it says that
-  *transmitted light* (brightfield, phase contrast, DIC) is not available, not that fluorescence
-  ignores scattering. Scattering of fluorescence belongs to B22.
-- **B22** (physics, *design first*, ask the user before building): thick bead block (and the other
-  thick samples) show no loss of sharpness or brightness with depth. Missing: depth-dependent
-  spherical aberration from oil (1.518) into water (~1.33), and light lost in the sample (absorption,
-  scattering). Lesson: the 63x / 1.20 Water Corr lens images deep into aqueous samples, an oil lens
-  does not. Details in AUDIT.
+**Agreed order** (user, 2026-12-16; details in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)):
+S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. S1, B23 and B22 are done (§1, §2).
+- **First on the next computer (computer A):**
+  1. `git fetch`, `git switch feat/b22-depth-aberration`, `uv sync` as in §3 notes.
+  2. **Regenerate figure 8**: `.venv\Scripts\python -u scripts\make_readme_figures.py 8` (~25 min on B,
+     faster on A). The README text already describes the new figure (four lenses, the 40x / 1.20 W
+     side view, ~104 um reach of the 63x oil lens), but the PNG is still the old three-lens one. Look at
+     it and adjust its README paragraph if needed.
+  3. Run the full native and browser suites, commit the figure, push (after the user's OK).
+- Ask whether the user has merged #111, #112 and #113. After #112,
+  `git fetch`, rebase `feat/b22-depth-aberration` on `main` if needed (S1 merged as a merge commit:
+  usually nothing to do), run the suites, then push and open the B22 PR (each after the user's OK).
+- **The user wants to try B22 in the browser** before speed decisions are final: the 63x oil lens in the
+  zebrafish or the bead block (blur and dimming with depth, ~1-3 s preview when a new depth step is
+  built), the 40x / 1.20 W in the same spot (stays sharp), a deep Z-stack (each new depth step costs
+  ~5-35 s natively at 63x in the zebrafish while a stack records; ask whether that is acceptable or
+  whether stacks should build steps ahead).
+- **To verify with the user:** the scattering lengths at 520 nm in `presets.py` (agarose 1.5 mm, worm
+  200 um, zebrafish 150 um, leaf 50 um: placeholders) and the glow width (sigma = depth).
+- **Then stop and ask before C0b** (confocal PSF engine, CONFOCAL_PLAN §C0b).
+- **B22 lesson for later work:** depth-step optics are attached per imager; anything that takes frames
+  without `build_optics` (Z-stacks, figures) relies on `_finish_optics` releasing the steps it passed
+  (`ImagerCache.drop_step_builders`). Before that fix a deep 63x stack piled them up, the memory budget
+  then evicted the imagers on every plane, and the figure script thrashed for 7.5 h.
 - **Possible follow-up from D1** (not yet asked): the app shows Cy5 in red next to green GFP, which is
   not color-blind safe (the README figures use magenta / grey). Ask the user whether to change it.
 - **Still to check by hand** after L1: the layout on a 1366 x 768 laptop, a full-HD screen and a
@@ -211,7 +241,7 @@ the first one also failed once in the full suite (1.08 s, 2026-12-14) and passed
 load-dependent, not a regression.
 
 Possible follow-ups noted but not scheduled: the first 10x view of the leaf has one ~1.5 s
-preparation step in the browser; depth-dependent spherical aberration (oil lens into water);
+preparation step in the browser;
 in the quick preview of thick specimens (slab engine), a sharp in-focus bead has a faint dark ring
 (~1 % of its peak, from the band-cropped Gaussian near OTFs; `fix/preview-bead-streaks` fixed the
 widefield preview's crosses and dark pixels only).

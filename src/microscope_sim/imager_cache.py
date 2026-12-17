@@ -185,6 +185,12 @@ class ImagerCache:
                 for k in [k for k, im in self._imagers.items() if im.otfs is shared]:
                     del self._imagers[k]
 
+    def drop_step_builders(self, keep: set[tuple]) -> None:
+        """Drop the optics of depth steps (depth.py) not in `keep`: an imager holds a step's tables only
+        while its focus needs them, so a deep Z-stack would otherwise pile up every step it crossed."""
+        for key in [k for k in self._builders if k[0].depth_travel_waves and k not in keep]:
+            del self._builders[key]
+
     def setups(self) -> list[ImagingSetup]:
         """Setups of all cached imagers and optics computations."""
         return [key[0] for key in self._imagers] + [key[0] for key in self._builders]

@@ -87,6 +87,18 @@ def test_new_stage_position_and_depth_show_a_preview_first(prepared):
     assert microscope.pending_preparation(replace(moved, focus_um=50.0 + shift_um)) is None
 
 
+def test_frames_far_apart_keep_only_the_depth_steps_they_need(prepared):
+    """Frames taken one after another (a Z-stack) release the depth steps they have passed: otherwise
+    every step's tables piled up (a deep 63x stack filled the memory and evicted the imagers on every
+    plane, B22)."""
+    microscope, settings, _ = prepared
+    for focus_um in (10.0, 90.0):
+        frame = replace(settings, focus_um=focus_um)
+        microscope.acquire(frame)
+        held = {key for key in microscope._imagers._builders if key[0].depth_travel_waves}
+        assert held <= microscope._wanted_optics([frame])  # only the steps this focus needs, and the next
+
+
 def test_low_na_red_keeps_the_exact_engine():
     """At 10x the axial step is ~5 um: 100 um of red light is only ~25 planes, cheap enough exactly."""
     microscope = VirtualMicroscope(seed=0)

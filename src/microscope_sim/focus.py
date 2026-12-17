@@ -16,8 +16,10 @@ positive values move the objective toward the sample (inverted microscope).
    fixed thickness the lens is corrected for): a dry lens focusing into water
    travels 1 um for every 1.33 um of depth, an oil lens 1 um for 0.88 um.
    n_lens is the medium actually between lens and coverslip. At high NA the
-   marginal rays shift more (dry) or less (oil) than the paraxial ones, so
-   the real factor differs by some percent (not modelled). The knob readout
+   marginal rays shift more (dry) or less (oil) than the paraxial ones; the
+   microscope uses the best focus, the least-squares fit of the whole pupil's
+   focal shift (aberrations.best_focus_scale, B22): 1.46 for the dry 40x / 0.75,
+   0.74 for an NA 1.4 oil lens into water. The knob readout
    and Z-stacks report t, as a real stand does: axial distances measured
    from knob positions are scaled by n_lens / n_sample.
 3. Working distance: with the coverslip surface in focus, the gap between
