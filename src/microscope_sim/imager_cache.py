@@ -141,10 +141,22 @@ class ImagerCache:
             shared = group and key in group and surely_exact(setup, specimen, focus_range_um)
             profiles = self._profile_builder(tuple(k for k in group if surely_exact(*k[:3]))) if shared else None
             plan = slab_plan(*key)
-            if plan is None:
-                self._builders[key] = OtfBuilder(setup, otf_defocus_um(*key), profiles)
+            if plan is None:  # half rows: the OTF is radially symmetric, OTF(-fy) = OTF(fy)
+                self._builders[key] = OtfBuilder(setup, otf_defocus_um(*key), profiles, half_rows=True)
             else:
                 self._builders[key] = SlabOptics(setup, plan, haze_max_offset(*key), profiles)
+        return self._builders[key]
+
+    def step_builder(self, key: tuple, defocus_um: np.ndarray, group: tuple[tuple[tuple, np.ndarray], ...]):
+        """OTFs of one depth step (depth.py) for these defocus values, every signed one, in short steps
+        (started on first request). `key`: (setup with its depth step, specimen, focal planes served);
+        `group`: (key, defocus) of every dye at this step: they share one diffraction integral."""
+        if key not in self._builders:
+            group_key = tuple(k for k, _ in group)
+            if group_key not in self._profiles:
+                self._profiles[group_key] = ProfileBuilder([(k[0], d) for k, d in group])
+            self._builders[key] = OtfBuilder(key[0], defocus_um, self._profile_builder(group_key), mirrored=False,
+                                             half_rows=True)
         return self._builders[key]
 
     def _profile_builder(self, group: tuple[tuple, ...]) -> ProfileBuilder:
@@ -172,6 +184,12 @@ class ImagerCache:
                 shared = _shared_optics(builder)
                 for k in [k for k, im in self._imagers.items() if im.otfs is shared]:
                     del self._imagers[k]
+
+    def drop_step_builders(self, keep: set[tuple]) -> None:
+        """Drop the optics of depth steps (depth.py) not in `keep`: an imager holds a step's tables only
+        while its focus needs them, so a deep Z-stack would otherwise pile up every step it crossed."""
+        for key in [k for k in self._builders if k[0].depth_travel_waves and k not in keep]:
+            del self._builders[key]
 
     def setups(self) -> list[ImagingSetup]:
         """Setups of all cached imagers and optics computations."""

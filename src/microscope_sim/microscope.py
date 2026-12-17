@@ -15,23 +15,26 @@ images is recomputed on every slider move and takes ~20-40 ms.
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 
 import numpy as np
 from scipy import ndimage
 
 from .aberrations import (
-    effective_numerical_aperture, immersion_status, is_matched, medium_at_lens, mismatch_pupil_phase,
-    rms_aberration_waves,
+    best_focus_scale, effective_numerical_aperture, immersion_status, is_matched, medium_at_lens,
+    mismatch_pupil_phase, rms_aberration_waves, usable_numerical_aperture,
 )
+from .depth import blend, rms_waves_per_travel_wave, step_travel_waves
+from .sampling import cubic_weights
 from .camera import acquire_frame
 from .focus import (
-    axial_scale, blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
+    blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
 )
 from collections import OrderedDict
 
-from .imager_cache import ImagerCache
+from .imager_cache import ImagerCache, slab_plan
 from .imaging import (
     ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_table_defocus_um, otf_window, preview_setup,
 )
@@ -215,6 +218,7 @@ class VirtualMicroscope:
         self._stress: dict[str, tuple[np.ndarray, float, dict]] = {}
         self._cell_layers: dict[tuple, CellLayers] = {}  # (specimen, stage, pixel) -> transmitted-light slabs
         self._focus_ranges: dict[str, tuple[float, float]] = {}  # specimen -> focal planes simulated in detail
+        self._depth_steps: dict[tuple, np.ndarray] = {}  # (lens, media, wavelength, top) -> depth steps (depth.py)
 
     def specimen(self, name: str) -> Specimen:
         """The specimen with this name (generated once, then reused)."""
@@ -276,6 +280,24 @@ class VirtualMicroscope:
         photons = self.dye_photons(settings)
         brightest = max(photons, key=photons.get) if any(photons.values()) else EGFP.name
         return rms_aberration_waves(objective, medium, self.imaging_wavelength_nm(settings, brightest))
+
+    def depth_aberration_waves(self, settings: AcquisitionSettings) -> float:
+        """rms spherical aberration of focusing this deep into the sample (B22, depth.py), at the imaging
+        wavelength of the brightest dye in view: it grows with the objective travel t past the coverslip."""
+        objective = OBJECTIVES[settings.objective_name]
+        medium = self.lens_medium(settings) or objective.immersion
+        n_sample = self.specimen(settings.specimen_name).medium.refractive_index
+        photons = self.dye_photons(settings)
+        brightest = max(photons, key=photons.get) if any(photons.values()) else EGFP.name
+        travel_um = max(self.focal_plane_um(settings), 0.0) / self.axial_scale(settings)
+        travel_waves = travel_um / (self.imaging_wavelength_nm(settings, brightest) / 1000.0)
+        return rms_waves_per_travel_wave(objective, medium, n_sample) * travel_waves
+
+    def usable_numerical_aperture(self, settings: AcquisitionSettings) -> float:
+        """NA of the fluorescence PSF in this sample: min(NA, n_lens, 0.98 n_sample) (aberrations.py)."""
+        objective = OBJECTIVES[settings.objective_name]
+        n_sample = self.specimen(settings.specimen_name).medium.refractive_index
+        return usable_numerical_aperture(objective, self.lens_medium(settings) or objective.immersion, n_sample)
 
     def dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Photons per molecule of each dye in the specimen reaching the camera (spectra.py).
@@ -456,13 +478,115 @@ class VirtualMicroscope:
         return {(self._imager_key(s, label)[0], s.specimen_name, label) for s in self._view_frames
                 for label in self.visible_dyes(s) if self.own_channel(s, label)}
 
+    def _builder(self, settings: AcquisitionSettings, label: str):
+        return self._imagers.builder(*self._optics_key(settings, label), group=self._optics_group(settings))
+
+    # --- Depth steps (depth.py): optics of deeper focus positions, attached to the imager -------------
+
+    def _depth(self, settings: AcquisitionSettings, label: str) -> tuple[np.ndarray, float]:
+        """(depth steps in travel waves, focal-plane um per travel wave) of one dye (cached). Just one
+        step (no depth effect) when the medium under the lens matches the sample."""
+        setup = self._imager_key(settings, label)[0]
+        scale, top_um = self.axial_scale(settings), self.focus_range_um(settings.specimen_name)[1]
+        key = (setup, scale, top_um)
+        if key not in self._depth_steps:
+            um_per_wave = scale * setup.emission_wavelength_nm / 1000.0
+            lens_medium = setup.lens_medium or setup.objective.immersion
+            steps = step_travel_waves(setup.objective, lens_medium, setup.sample_refractive_index, top_um / um_per_wave)
+            self._depth_steps[key] = (steps, um_per_wave)
+        return self._depth_steps[key]
+
+    def _step_key(self, settings: AcquisitionSettings, label: str, step: int) -> tuple:
+        """Optics key (setup at depth step `step` >= 1, dye specimen, focal planes it serves): from the
+        step before it to the step after it."""
+        setup, specimen, (low_um, high_um) = self._optics_key(settings, label)
+        steps, um_per_wave = self._depth(settings, label)
+        low_um = max(low_um, float(steps[step - 1]) * um_per_wave)
+        if step < steps.size - 1:
+            high_um = min(high_um, float(steps[step + 1]) * um_per_wave)
+        return replace(setup, depth_travel_waves=float(steps[step])), specimen, (low_um, high_um)
+
+    def _step_defocus_um(self, settings: AcquisitionSettings, label: str, key: tuple) -> np.ndarray:
+        """Defocus values a depth step's OTFs cover: a thick specimen's near slab (the haze stays step 0's),
+        or every plane-to-focus offset of the focal planes the step serves."""
+        plan = slab_plan(*self._optics_key(settings, label))
+        return SlabImager.near_defocus_um(key[0], plan) if plan is not None else otf_defocus_um(*key)
+
+    def _step_builder(self, settings: AcquisitionSettings, label: str, step: int):
+        """The OTF builder of one dye's depth step. The dyes of a thin specimen share one diffraction
+        integral; a thick specimen's near OTFs are computed per dye, as at depth 0 (sharing would need
+        every dye's slab plan, a ~1 s search, at once)."""
+        key = self._step_key(settings, label, step)
+        others = ([label] if slab_plan(*self._optics_key(settings, label)) is not None
+                  else self.specimen(settings.specimen_name).labels)
+        group = tuple((other_key, self._step_defocus_um(settings, other, other_key))
+                      for other in others if step < self._depth(settings, other)[0].size
+                      for other_key in [self._step_key(settings, other, step)])
+        return self._imagers.step_builder(key, self._step_defocus_um(settings, label, key), group)
+
+    def _needed_steps(self, settings: AcquisitionSettings, label: str) -> set[int]:
+        """Depth steps >= 1 blended into one dye's image at the current focus (its 4 cubic lattice
+        neighbours, as `image_at` interpolates)."""
+        steps, um_per_wave = self._depth(settings, label)
+        if steps.size == 1:
+            return set()
+        dz_um = self._imager_key(settings, label)[0].z_step_um
+        first, weights = cubic_weights(self._focus_edge_um(settings)[0] / dz_um)
+        return {step for k in range(first, first + len(weights))
+                for step, _ in blend(steps, max(k * dz_um, 0.0) / um_per_wave) if step > 0}
+
+    def _step_ready(self, settings: AcquisitionSettings, label: str, step: int) -> bool:
+        """True if this depth step's optics are ready for the current focus (a thick specimen: all of them)."""
+        key = self._step_key(settings, label, step)
+        optics = self._imagers.optics(key)
+        if optics is None:
+            return False
+        if slab_plan(*self._optics_key(settings, label)) is not None:
+            return bool(optics[1].all())
+        return self._imagers.has_otfs_at(*key, self._focus_edge_um(settings)[0])
+
+    def _build_steps(self, settings: AcquisitionSettings, label: str, deadline_s: float) -> bool:
+        """Build the needed depth steps' optics until `deadline_s` (nearest the focus first); True when ready."""
+        edge_um = self._focus_edge_um(settings)[0]
+        thick = slab_plan(*self._optics_key(settings, label)) is not None
+        for step in sorted(self._needed_steps(settings, label)):
+            while not self._step_ready(settings, label, step):
+                remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+                if remaining_ms <= 0:
+                    return False
+                window = None if thick else otf_window(*self._step_key(settings, label, step), edge_um)
+                self._step_builder(settings, label, step).advance(remaining_ms, wanted=window, only_wanted=not thick)
+        return True
+
+    def _attach_steps(self, imager: WidefieldImager | SlabImager, settings: AcquisitionSettings, label: str) -> None:
+        """Give the imager the optics of the depth steps its current focus needs (as far as built)."""
+        steps, um_per_wave = self._depth(settings, label)
+        if steps.size == 1:
+            return
+        imager.set_depth(steps, um_per_wave)
+        imager.step_provider = partial(self._provide_step, settings, label)
+        needed = self._needed_steps(settings, label)
+        imager.keep_steps(needed)
+        for step in needed:
+            key = self._step_key(settings, label, step)
+            optics = self._imagers.optics(key)
+            if optics is None:
+                continue
+            if isinstance(imager, SlabImager):
+                if optics[1].all() and not imager.has_step(step):
+                    imager.attach_step(step, optics[0])
+            else:
+                imager.attach_step(step, optics[0], optics[1], key[2])
+
     def _imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
-        """(setup, stage position) identifying the imager for one dye, imaged at its imaging wavelength."""
+        """(setup, stage position) identifying the imager for one dye, imaged at its imaging wavelength in
+        the specimen's medium. Its own optics are depth step 0; deeper steps are attached (`_attach_steps`)."""
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
             self.imaging_wavelength_nm(settings, label),
             camera_pixel_size_um=self.camera.pixel_size_um,
             lens_medium=self.lens_medium(settings),
+            sample_index=self.specimen(settings.specimen_name).medium.refractive_index,
         )
         return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
                                     stage_limit_um(settings.specimen_name))
@@ -477,15 +601,13 @@ class VirtualMicroscope:
         integral (psf.ScaledProfiles), computed once for all colors."""
         return tuple(self._optics_key(settings, label) for label in self.specimen(settings.specimen_name).labels)
 
-    def _builder(self, settings: AcquisitionSettings, label: str):
-        return self._imagers.builder(*self._optics_key(settings, label), group=self._optics_group(settings))
-
     def imager(self, settings: AcquisitionSettings, label: str, keep_recent: int = 1) -> WidefieldImager:
         """Cached image-formation engine for one dye, objective and stage position.
 
         All imagers of the current view stay cached together (one per visible
         dye and channel, see `set_view`), so they never push each other out of
         the memory budget; so do the `keep_recent` most recently used ones.
+        The optics of the depth steps its focus needs are attached (`_attach_steps`).
         """
         setup, stage_um = self._imager_key(settings, label)
         specimen = self.dye_specimen(settings.specimen_name, label)
@@ -493,12 +615,13 @@ class VirtualMicroscope:
         imager = self._imagers.get(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um,
                                    keep_recent=keep, group=self._optics_group(settings))
         imager.set_changes(self.stress_cloud(settings.specimen_name, label))
+        self._attach_steps(imager, settings, label)
         return imager
 
     def view_memory_mb(self, frames: list[AcquisitionSettings]) -> float:
         """Memory held by the engines of these frames (e.g. all channels on screen; one engine
-        per visible dye), shared optics counted once."""
-        keys, light = [], {}
+        per visible dye, plus its depth steps), shared optics counted once."""
+        keys, light, steps = [], {}, {}
         for settings in frames:
             focus_range_um = self.focus_range_um(settings.specimen_name)
             for label in self.exact_dyes(settings):
@@ -506,10 +629,15 @@ class VirtualMicroscope:
                 key = (setup, self.dye_specimen(settings.specimen_name, label), focus_range_um, stage_um)
                 if key not in keys:
                     keys.append(key)
+                for step in self._needed_steps(settings, label):
+                    optics = self._imagers.optics(self._step_key(settings, label, step))
+                    if optics is not None:
+                        steps[id(optics[0])] = optics[0].nbytes / 1e6
             for label in self.light_dyes(settings):
                 imager = self._preview_imager(settings, label)
                 light[id(imager)] = imager
-        return self._imagers.memory_mb_of(keys) + ImagerCache.light_memory_mb(list(light.values()))
+        return (self._imagers.memory_mb_of(keys) + ImagerCache.light_memory_mb(list(light.values()))
+                + sum(steps.values()))
 
     def predicted_browser_peak_mb(self, frames: list[AcquisitionSettings]) -> float:
         """Upper estimate of the browser's memory with these frames on screen: start-up, their
@@ -530,8 +658,9 @@ class VirtualMicroscope:
         'objective' (optics of this objective computed: first use only),
         'immersion' (optics recomputed for a different medium under the lens),
         'color' (optics computed for another dye's emission wavelength),
-        'stage' (specimen re-rendered at a new stage position), 'depth' (a thick
-        specimen's planes near a new focus drawn in detail), or None (fast).
+        'stage' (specimen re-rendered at a new stage position), 'depth' (optics
+        of a new depth step, or a thick specimen's planes near a new focus drawn
+        in detail), or None (fast).
         """
         if settings.transmitted:
             return None if settings.specimen_name in self._specimens else "specimen"
@@ -549,6 +678,8 @@ class VirtualMicroscope:
                 if any(s.lens_medium == setup.lens_medium for s in others):
                     return "color"
                 return "immersion" if others else "objective"
+            if not all(self._step_ready(settings, label, step) for step in self._needed_steps(settings, label)):
+                return "depth"
             if not self._imagers.has(setup, specimen, focus_range_um, stage_um):
                 return "stage"
             imager = self.imager(settings, label)
@@ -576,10 +707,12 @@ class VirtualMicroscope:
         })
 
     def optics_ready(self, settings: AcquisitionSettings) -> bool:
-        """True if the exact optics (OTFs) every visible dye needs at the current focus are computed."""
+        """True if the exact optics (OTFs) every visible dye needs at the current focus are computed,
+        those of its depth steps included."""
         edge_um = self._focus_edge_um(settings)[0]
         return all(
             self._imagers.has_otfs_at(*self._optics_key(settings, label), edge_um)
+            and all(self._step_ready(settings, label, step) for step in self._needed_steps(settings, label))
             for label in self.exact_dyes(settings)
         )
 
@@ -603,21 +736,20 @@ class VirtualMicroscope:
         Call repeatedly (e.g. while a preview is shown). Frames are finished one
         after another, so each can be shown as soon as it is ready
         (`frame_ready`). Per dye: (1) the OTFs needed at the current focus
-        (the diffraction integral is shared by all dyes of one objective),
-        (2) the specimen at this stage position, (3) the image at the current
-        focus. The remaining OTFs are finished later, by `prefetch`. Returns
-        True when every frame is ready. Unfinished computations for settings
-        outside the current view are dropped to free memory. The imagers of all
-        these frames are kept, even over the memory budget: dropping one to make
-        room for the next would rebuild it on the next call, forever.
+        (the diffraction integral is shared by all dyes of one objective), those
+        of its depth steps included, (2) the specimen at this stage position,
+        (3) the image at the current focus. The remaining OTFs are finished later,
+        by `prefetch`. Returns True when every frame is ready. Unfinished
+        computations for settings outside the current view are dropped to free
+        memory. The imagers of all these frames are kept, even over the memory
+        budget: dropping one to make room for the next would rebuild it on the
+        next call, forever.
         """
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
         worked = False  # any step done in this call
         jobs = [(settings, label) for settings in frames for label in self.exact_dyes(settings)]
         keep = len(jobs)  # every imager of these frames (each job is used once per call, see below)
-        self._imagers.keep_builders({
-            self._optics_key(s, label) for s in frames + self._view_frames for label in self.exact_dyes(s)
-        })
+        self._imagers.keep_builders(self._wanted_optics(frames + self._view_frames))
         for settings, label in jobs:
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
@@ -630,6 +762,10 @@ class VirtualMicroscope:
                 window = otf_window(setup, specimen, focus_range_um, edge_um)
                 self._builder(settings, label).advance(remaining_ms, wanted=window, only_wanted=True)
                 worked = True
+            if not all(self._step_ready(settings, label, step) for step in self._needed_steps(settings, label)):
+                worked = True  # 1b. optics of the depth steps around this focus
+                if not self._build_steps(settings, label, deadline_s):
+                    return False
             if not self._imagers.has(setup, specimen, focus_range_um, stage_um):  # 2. specimen
                 thick = focus_range_um[1] - focus_range_um[0] > THICK_SPECIMEN_UM
                 if thick and worked:
@@ -700,10 +836,11 @@ class VirtualMicroscope:
         return lens_gap_um(OBJECTIVES[settings.objective_name], self.focus_position_um(settings))
 
     def axial_scale(self, settings: AcquisitionSettings) -> float:
-        """Focal shift per objective travel: n_sample / n of the medium under the lens (focus.py)."""
+        """Focal shift per objective travel: the best focus in the sample (aberrations.best_focus_scale;
+        n_sample / n_lens at low NA, 0.74 instead of 0.88 for an oil lens into water)."""
         objective = OBJECTIVES[settings.objective_name]
         lens_medium = self.lens_medium(settings) or objective.immersion
-        return axial_scale(self.specimen(settings.specimen_name).medium.refractive_index, lens_medium.refractive_index)
+        return best_focus_scale(objective, lens_medium, self.specimen(settings.specimen_name).medium.refractive_index)
 
     def focal_plane_um(self, settings: AcquisitionSettings) -> float:
         """Height above the coverslip that is in focus, in the sample (focus.focal_plane_um)."""
@@ -865,9 +1002,9 @@ class VirtualMicroscope:
         return acquire_frame(self.mean_photon_image(settings, preview), camera, self._rng, settings.binning)
 
     def _finish_optics(self, settings: AcquisitionSettings) -> None:
-        """Compute now the OTFs this frame still needs at its focus. Optics are built in short
-        steps, nearest the live focus first (`build_optics`), and an imager may share OTFs that
-        are still unfinished: a frame acquired at once after a change of lens or focus (or a
+        """Compute now the OTFs this frame still needs at its focus (its depth steps' too). Optics are
+        built in short steps, nearest the live focus first (`build_optics`), and an imager may share OTFs
+        that are still unfinished: a frame acquired at once after a change of lens or focus (or a
         Z-stack plane far from the live focus) would otherwise find them missing."""
         edge_um = self._focus_edge_um(settings)[0]
         for label in self.exact_dyes(settings):
@@ -875,11 +1012,14 @@ class VirtualMicroscope:
             while not self._imagers.has_otfs_at(*optics_key, edge_um):
                 self._builder(settings, label).advance(math.inf, wanted=otf_window(*optics_key, edge_um),
                                                        only_wanted=True)
+            self._build_steps(settings, label, math.inf)
+        self._imagers.drop_step_builders(self._wanted_optics([settings] + self._view_frames))
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
         """Use idle time for up to `time_budget_ms`: finish the remaining OTFs
         (nearest to the current focus first), then precompute focus images
-        near the current focus. Returns True when nothing is left to do.
+        near the current focus, then build the optics of the next depth steps.
+        Returns True when nothing is left to do.
         """
         if not self.optics_ready(settings):
             return False  # the exact optics are still being built (see build_optics)
@@ -898,6 +1038,38 @@ class VirtualMicroscope:
                     return False
                 if imager.prefetch(near_um, max_planes=1) == 0:
                     break
+        return self._prefetch_next_steps(settings, deadline_s)
+
+    def _next_steps(self, settings: AcquisitionSettings, label: str) -> set[int]:
+        """The depth steps just beyond the needed ones: next when the focus moves on (prefetched)."""
+        steps = self._depth(settings, label)[0]
+        needed = self._needed_steps(settings, label) | {0}
+        return {s for s in (min(needed) - 1, max(needed) + 1) if 1 <= s < steps.size} - needed
+
+    def _provide_step(self, settings: AcquisitionSettings, label: str, step: int) -> tuple:
+        """Compute one depth step's optics now (an image asked for at a focus whose steps are not
+        built, e.g. a Z-stack plane): what the imager's attach_step takes."""
+        builder = self._step_builder(settings, label, step)
+        builder.advance(math.inf)
+        if slab_plan(*self._optics_key(settings, label)) is not None:
+            return (builder.otfs,)
+        return builder.otfs, builder.ready, self._step_key(settings, label, step)[2]
+
+    def _wanted_optics(self, frames: list[AcquisitionSettings]) -> set[tuple]:
+        """Optics keys of these frames (depth step 0, the needed and the next steps), kept while built."""
+        return {key for s in frames for label in self.exact_dyes(s)
+                for key in [self._optics_key(s, label)] + [self._step_key(s, label, step) for step in
+                                                            self._needed_steps(s, label) | self._next_steps(s, label)]}
+
+    def _prefetch_next_steps(self, settings: AcquisitionSettings, deadline_s: float) -> bool:
+        """Build the optics of the depth steps next to the current ones while time is left; True when done."""
+        for label in self.exact_dyes(settings):
+            for step in sorted(self._next_steps(settings, label)):
+                if self._imagers.has_otfs(*self._step_key(settings, label, step)):
+                    continue
+                remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+                if remaining_ms <= 0 or not self._step_builder(settings, label, step).advance(remaining_ms):
+                    return False
         return True
 
     def prepare_textures(self, specimen_name: str, time_budget_ms: float = 100.0) -> bool:

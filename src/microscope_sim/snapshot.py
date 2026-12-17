@@ -90,6 +90,9 @@ def _objective_info(microscope: VirtualMicroscope, settings: AcquisitionSettings
         "phase_ring": objective.phase_ring,
         "usable_numerical_aperture": round(microscope.effective_numerical_aperture(settings), 3),
         "spherical_aberration_waves_rms": round(microscope.rms_aberration_waves(settings), 2),
+        "usable_numerical_aperture_in_sample": round(microscope.usable_numerical_aperture(settings), 3),
+        "focal_shift_per_travel": round(microscope.axial_scale(settings), 4),
+        "depth_spherical_aberration_waves_rms": round(microscope.depth_aberration_waves(settings), 2),
     }
 
 

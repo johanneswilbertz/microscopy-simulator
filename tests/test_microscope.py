@@ -153,12 +153,16 @@ def test_multichannel_optics_are_ready_channel_by_channel_and_finish_in_the_back
     assert all(microscope.frame_ready(f) for f in frames)
     # focal plane at the top of the focus range: it needs larger |dz| than the focus near the
     # coverslip (OTFs are stored once per |dz|, so a focus at mid depth is already covered)
+    # B22: the cells lie in water under an oil lens, so a focus that far down also needs the optics of
+    # deeper depth steps; prefetch builds only the next one, the rest is built when the focus gets there
     far = replace(frames[1], focus_um=10.0)
     assert not microscope.optics_ready(far)  # far focus planes are not computed yet
     for _ in range(200):
-        microscope.prefetch(frames[1], time_budget_ms=200.0)
-        if microscope.optics_ready(far):
+        if microscope.prefetch(frames[1], time_budget_ms=200.0):
             break
+    assert microscope.pending_preparation(far) == "depth"  # every depth-0 OTF is done, only steps remain
+    while not microscope.build_optics([far], time_budget_ms=1000.0):
+        pass
     assert microscope.optics_ready(far)
 
 def test_transmitted_light_is_modelled_for_cells_and_beads_only():

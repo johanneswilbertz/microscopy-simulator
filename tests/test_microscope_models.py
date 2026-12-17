@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from microscope_sim import presets
+from microscope_sim.aberrations import best_focus_scale
 from microscope_sim.focus import contact_focus_position_um
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import lateral_resolution_nm, pixel_size_at_sample_nm
@@ -78,7 +79,7 @@ def test_water_and_oil_lenses_on_the_same_spot(microscope_name):
     """Technical check 4 (CONFOCAL_PLAN.md): switch 40x W <-> 63x oil <-> 100x oil at one stage position.
     The drop stays on the coverslip when the lens changes (B13): each lens reports its own medium as
     right and the other liquid as a mismatch; in watery samples the water lens moves the focus one to
-    one, the oil lenses 0.88 um per um; a dry gap is wrong for all three."""
+    one, the oil lenses ~0.74 um per um (best focus at high NA, B22); a dry gap is wrong for all three."""
     microscope = VirtualMicroscope(seed=0)
     for drop in ("Water", "Immersion oil", "Air"):
         for name in (WATER_40X, OIL_63X, OIL_100X, WATER_40X):
@@ -86,7 +87,8 @@ def test_water_and_oil_lenses_on_the_same_spot(microscope_name):
             right = {WATER: "Water", OIL: "Immersion oil"}[OBJECTIVES[name].immersion]
             assert (microscope.immersion_status(settings) == "ok") == (drop == right), (name, drop)
             if drop == right:
-                expected = 1.0 if right == "Water" else 0.88
+                n_sample = microscope.specimen(LIVE_CELLS).medium.refractive_index
+                expected = 1.0 if right == "Water" else best_focus_scale(OBJECTIVES[name], OIL, n_sample)
                 assert microscope.axial_scale(settings) == pytest.approx(expected, abs=0.01)
                 assert microscope.effective_numerical_aperture(settings) == OBJECTIVES[name].numerical_aperture
             else:

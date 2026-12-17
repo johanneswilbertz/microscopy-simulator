@@ -17,9 +17,10 @@ Model assumptions
   `radial_psf` later without changing its interface.
 - **Uniform pupil.** No apodization (e.g. the aplanatic sqrt(cos theta)
   factor) and a perfectly circular, evenly filled aperture.
-- **Aberrations** only from a wrong or missing immersion medium
-  (aberrations.py), as an extra phase over the pupil; otherwise the
-  specimen and immersion medium are index-matched.
+- **Aberrations** from a wrong or missing immersion medium and from
+  focusing into a sample of another refractive index (aberrations.py), as
+  an extra phase over the pupil. The defocus phase uses the sample's index
+  (`sample_index`; None = matched to the lens design).
 - **Monochromatic.** The PSF is computed at a single emission wavelength.
   Without dispersion, a PSF scales exactly with wavelength, so one table of
   profiles in wavelength units serves every dye (`ScaledProfiles`).
@@ -37,7 +38,7 @@ from scipy import sparse
 from scipy.linalg import blas
 from scipy.special import j0
 
-from microscope_sim.aberrations import effective_numerical_aperture, mismatch_pupil_phase
+from microscope_sim.aberrations import pupil_phase, usable_numerical_aperture
 from microscope_sim.presets import IMAGE_SIZE_PX, ImmersionMedium, Objective
 
 _RADIUS_CHUNK = 512  # radii per Bessel-matrix block: limits peak memory and the length of one step
@@ -276,6 +277,8 @@ def scaled_profile_steps(
     lens_medium: ImmersionMedium | None,
     requests: list[ProfileRequest],
     oversample: int = PIXEL_QUADRATURE_NODES,
+    sample_index: float | None = None,
+    depth_travel_waves: float = 0.0,
 ) -> Iterator[ScaledProfiles | None]:
     """Compute the shared profile table for several dyes in short steps.
 
@@ -283,18 +286,21 @@ def scaled_profile_steps(
     The radius step is fine enough and the table large enough for every
     request; unaberrated profiles stop at the geometric blur plus
     PSF_TAIL_RADII lambda / NA (zero beyond, see PSF_TAIL_RADII).
+    `depth_travel_waves`: objective travel into the sample in wavelengths
+    (aberrations.depth_pupil_phase); in these units it is the same table for every dye.
     """
     lens_medium = lens_medium or objective.immersion
-    n = objective.immersion.refractive_index
-    na = effective_numerical_aperture(objective, lens_medium)
-    pupil_phase, aberration_cycles = mismatch_pupil_phase(objective, lens_medium, _REFERENCE_WAVELENGTH_NM)
+    n = objective.immersion.refractive_index if sample_index is None else sample_index
+    na = usable_numerical_aperture(objective, lens_medium, sample_index)
+    phase, aberration_cycles = pupil_phase(objective, lens_medium, _REFERENCE_WAVELENGTH_NM, sample_index,
+                                           depth_travel_waves * _REFERENCE_WAVELENGTH_NM / 1000.0)
     # Linear interpolation slightly overshoots near the dark rings; a step of
     # pixel / (4 oversample) keeps the error in total light and peak small.
     step = min(r.pixel_size_nm / (4 * oversample) / r.wavelength_nm for r in requests)
     extent = max(_max_grid_radius_nm(r.size_px, r.pixel_size_nm, oversample) / r.wavelength_nm for r in requests)
     n_radii = int(np.ceil(extent / step)) + 2
     n_computed = n_radii
-    if pupil_phase is None:  # aberrated PSFs spread further: always computed out to the corners
+    if phase is None:  # aberrated PSFs spread further: always computed out to the corners
         tan_theta = na / np.sqrt(n**2 - na**2)
         needed = max(
             np.abs(r.z_um).max() * 1000.0 * tan_theta / r.wavelength_nm + PSF_TAIL_RADII / na for r in requests
@@ -305,7 +311,7 @@ def scaled_profile_steps(
     # At a wavelength of 1000 nm, a length of x wavelengths is x * 1000 nm = x um.
     for start, block in _radial_psf_blocks(
         np.arange(n_computed) * step * _REFERENCE_WAVELENGTH_NM, w, _REFERENCE_WAVELENGTH_NM, na, n,
-        SAMPLES_PER_CYCLE if pupil_phase is None else SAMPLES_PER_CYCLE_ABERRATED, pupil_phase, aberration_cycles,
+        SAMPLES_PER_CYCLE if phase is None else SAMPLES_PER_CYCLE_ABERRATED, phase, aberration_cycles,
     ):
         values[:, start:start + block.shape[1]] = block
         yield None
@@ -323,8 +329,8 @@ class PixelIntegrator:
 
     def __init__(self, profiles: ScaledProfiles, objective: Objective, lens_medium: ImmersionMedium | None,
                  wavelength_nm: float, pixel_size_nm: float, size_px: int,
-                 oversample: int = PIXEL_QUADRATURE_NODES) -> None:
-        na = effective_numerical_aperture(objective, lens_medium or objective.immersion)
+                 oversample: int = PIXEL_QUADRATURE_NODES, sample_index: float | None = None) -> None:
+        na = usable_numerical_aperture(objective, lens_medium or objective.immersion, sample_index)
         r_sub_nm, sub_weights = _quadrant_subpixel_samples(size_px, pixel_size_nm, oversample)
         self._profiles, self._wavelength_nm, self._n_q = profiles, wavelength_nm, r_sub_nm.shape[0]
         self._pixel_area_fraction = pixel_size_nm**2 / psf_plane_energy_nm2(wavelength_nm, na)

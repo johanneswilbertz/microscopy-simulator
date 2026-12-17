@@ -80,7 +80,23 @@ def test_new_stage_position_and_depth_show_a_preview_first(prepared):
     assert microscope.frame_ready(moved) and not microscope.needs_preview(moved)
     deeper = replace(moved, focus_um=80.0)
     assert microscope.pending_preparation(deeper) == "depth" and microscope.needs_preview(deeper)
-    assert microscope.pending_preparation(replace(moved, focus_um=50.0 + 0.05)) is None  # cached nearby
+    # cached nearby: a focus in the same interpolation cell of the focus lattice (~0.14 um planes)
+    edge_um = microscope._focus_edge_um(moved)[0]
+    dz_um = microscope.imager(moved, "EGFP").setup.z_step_um
+    shift_um = (0.4 if (edge_um / dz_um) % 1.0 < 0.5 else -0.4) * dz_um / microscope.axial_scale(moved)
+    assert microscope.pending_preparation(replace(moved, focus_um=50.0 + shift_um)) is None
+
+
+def test_frames_far_apart_keep_only_the_depth_steps_they_need(prepared):
+    """Frames taken one after another (a Z-stack) release the depth steps they have passed: otherwise
+    every step's tables piled up (a deep 63x stack filled the memory and evicted the imagers on every
+    plane, B22)."""
+    microscope, settings, _ = prepared
+    for focus_um in (10.0, 90.0):
+        frame = replace(settings, focus_um=focus_um)
+        microscope.acquire(frame)
+        held = {key for key in microscope._imagers._builders if key[0].depth_travel_waves}
+        assert held <= microscope._wanted_optics([frame])  # only the steps this focus needs, and the next
 
 
 def test_low_na_red_keeps_the_exact_engine():
@@ -105,15 +121,15 @@ def test_three_colors_fit_the_browser_budget():
 
 
 def test_only_a_view_close_to_the_browser_memory_limit_is_flagged(monkeypatch):
-    """B15: three colors at 10x hold ~520 MB of engines (planes 2.5-3.3 um apart), more than the
-    400 MB cache budget, but the browser peaks near 1.3 GB of its 4 GiB: no warning. The warning
+    """B15: three colors at 10x hold ~380 MB of engines (planes 2.5-3.3 um apart; ~520 MB before B22's
+    half-row OTFs), about the 400 MB cache budget, and the browser peaks near 1.3 GB of its 4 GiB: no warning. The warning
     comes only when the predicted peak passes BROWSER_MEMORY_WARNING_MB (~1.3 GB of reserve)."""
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
     single = _settings(objective_name="10x / 0.30 Dry")
     multi = replace(single, filter_cube_name=QUAD_CUBE_NAME, lasers_on_nm=(405.0, 488.0, 561.0))
     _prepare(microscope, multi)
     microscope.acquire(multi)
-    assert microscope.view_memory_mb([multi]) > 400.0 and not microscope.memory_heavy([multi])
+    assert microscope.view_memory_mb([multi]) > 300.0 and not microscope.memory_heavy([multi])
     assert microscope.predicted_browser_peak_mb([multi]) < BROWSER_MEMORY_WARNING_MB < BROWSER_MEMORY_LIMIT_MB - 1000
     # A view whose engines would bring the predicted peak past the warning level is flagged.
     room_mb = BROWSER_MEMORY_WARNING_MB - microscope.predicted_browser_peak_mb([multi])

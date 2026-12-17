@@ -60,15 +60,15 @@ HELP: dict[str, HelpEntry] = {
         "reflected at the glass (usable NA <= 1.0) and the rest is badly aberrated - a dim, "
         "mushy blur that no focusing can fix.",
         trade_offs="Apply oil before swinging in an oil lens. A dry 40x turned into the oil gets oil "
-        "on its front lens and blurs - clean it (choose 'None'). The 40x/1.2 water lens needs water; "
-        "in watery samples its focus moves as far as the lens (oil: 0.88 µm per µm).",
+        "on its front lens and blurs - clean it (choose 'None'). The 40x/1.2 water lens needs water: "
+        "in watery samples it stays sharp deep down, while an oil lens blurs with depth.",
     ),
     "focus_drive": HelpEntry(
         label="Focus",
         physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
         "(drag up/down or scroll; anywhere on the page, Left/Right arrow = fine, Shift + arrow = coarse). "
-        "Turning up moves the lens closer to the sample. In watery samples the focus moves 1.33 µm "
-        "per µm of lens travel with a dry lens, 0.88 µm with oil.",
+        "Turning up moves the lens closer to the sample. In watery samples the focus moves ~1.46 µm "
+        "per µm of lens travel with the dry 40x, ~0.74 µm with oil.",
         image="The focal plane is sharp; other planes add haze. Far from focus only an even glow "
         "remains (the light is spread out, not lost).",
         trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
@@ -613,7 +613,8 @@ SPECIMEN_NOTES: dict[str, str] = {
         "hollow tubes, two bright walls in focus; the left and right intersegmental vessels lie ~35 µm apart in "
         "depth. **mCherry** fills the fast-muscle fibres of each chevron-shaped somite. The **yolk autofluoresces** strongly with "
         "405 and 488 nm and still faintly with 561 nm: its haze covers whatever lies near it. The 63x oil "
-        "lens reaches only ~120 µm deep (0.14 mm working distance; in water the focus moves 0.88 µm per µm)."
+        "lens reaches only ~105 µm deep (0.14 mm working distance; in water the focus moves ~0.74 µm per "
+        "µm), and deep down its image blurs: compare the 40x/1.2 water lens."
     ),
     "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)": (
         "**Live seedling leaf, ~110 µm thick,** in water under a coverslip, top side down. Jigsaw-shaped "

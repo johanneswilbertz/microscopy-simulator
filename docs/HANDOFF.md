@@ -6,9 +6,10 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-16 on computer B: D1 (PR #107) and F1 (PR #108) merged; the confocal plan agreed
-and written down in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md) (`docs/confocal-plan`). Next: S1 (one shared
-nosepiece), then B23, then B22 (design first).*
+*Last updated: 2026-12-17 on computer A: S1 (#112), B23 (#113) and the confocal plan (#111) merged;
+B22 (depth aberration, scattering, README gallery) ready on `feat/b22-depth-aberration` with figure 8
+regenerated and `main` merged in; its PR is for the user to open and merge. Then **stop and ask
+before C0b** (confocal PSF).*
 
 ---
 
@@ -16,11 +17,13 @@ nosepiece), then B23, then B22 (design first).*
 
 | Branch | State |
 |---|---|
-| `main` (b04c82f) | Everything up to PR #108 merged (D1 README figures, F1 Report a problem). Tests on computer B (2026-12-16): **721 passed, 40 skipped, 1 known timing failure** (`test_thick_block_is_fast_and_small`, 8.4 s vs 8.0 s; see §3). |
-| `docs/confocal-plan` | The confocal plan ([CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)) and pointers in IDEAS, AUDIT, README and this file. Docs only. |
-| Remote branches | `main`, the merged `docs/d1-readme-figures` (left over; the user may delete it on GitHub). Merged branches are usually deleted automatically (repository setting, 2026-12-14). |
-| Local branches, computer A | `main`, `fix/merged-thumbnail`, `feat/l1-review-column` (both merged, can be deleted) and `docs/d1-readme-figures`. |
-| Local branches, computer B | Only `main`. |
+| `main` (e697916) | Everything up to PR #113 merged (S1 one shared nosepiece, B23 note, confocal plan). |
+| `feat/b22-depth-aberration` (pushed) | B22a (depth pupil phase), B22b+c (depth steps, best focus, scattering, half-row OTFs, wider slab search), B22d (help texts, metadata, docs, README gallery, all eight figures redone without grey notes), figure 8 regenerated on computer A (fddc7e4, 949 s), `main` merged in (audit and handoff conflicts resolved). **PR to be opened** by the user. |
+| Remote leftovers | `docs/d1-readme-figures` (merged; can be deleted on GitHub). |
+
+Tests on computer A (B22 branch, before merging `main`, 2026-12-17): native **725 passed, 36 skipped,
+1 failed**: `test_zebrafish.py::test_drawing_conserves_light_at_any_pixel_size` ran out of memory
+inside the full run (2.2 GB array; passes alone). Browser suite **31 passed**.
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
 and is slower.
@@ -35,6 +38,15 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 2. Done (most recent first)
 
+- **D2 README example gallery** (on `feat/b22-depth-aberration`, 2026-12-17, details in AUDIT): one
+  gallery section with message titles and a "these are simulations" note; the grey notes inside the
+  figures removed; all eight figures regenerated with B22's physics.
+- **B22 depth in the sample** (`feat/b22-depth-aberration`, on top of S1, 2026-12-16, details in AUDIT):
+  spherical aberration growing with focus travel when the lens medium differs from the sample (all
+  specimens), exact PSFs at depth steps of equal aberration growth (`depth.py`), blended between steps
+  and attached to one imager per dye; best-focus focal shift (63x oil into water 0.74); light scattered
+  out of the image as a wide glow (placeholder scattering lengths in `presets.py`). Tests:
+  `test_depth_aberration.py`, `test_depth_steps.py`, `test_sample_losses.py`.
 - **F1 Report a problem** (`feat/f1-report-problem`, 2026-12-15, details in AUDIT): header button,
   panel with *Open on GitHub* (issue form `bug_from_app.yml`, report in the link) and *Copy report*.
   The widget remembers the last Python error from the console (`[STDERR]` lines): in the published
@@ -137,24 +149,25 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-**Agreed order (user, 2026-12-16):** S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b, one
-branch and PR per phase, the user's OK before each next one. Details, physics, tests and the values
-still "to verify" in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md).
-- **S1** (first): one shared nosepiece for every microscope (teaching lenses plus a new 40x/1.20 W);
-  the AxioObserver becomes the "LED widefield microscope", identical to the teaching microscope except
-  its LED light source (Colibri-7-type LEDs, set 90 HE, LED switching); one camera (the teaching
-  sCMOS; the ORCA preset and the WD lenses go); `AcquisitionSettings.microscope_name`.
-
-**The user's real-world findings** (AUDIT §"Real-world test of the live site"): B21, L1 and
-D1 are done. After S1, in this order:
-- **B23** (small): reword the greyed-out Illumination note for thick specimens so it says that
-  *transmitted light* (brightfield, phase contrast, DIC) is not available, not that fluorescence
-  ignores scattering. Scattering of fluorescence belongs to B22.
-- **B22** (physics, *design first*, ask the user before building): thick bead block (and the other
-  thick samples) show no loss of sharpness or brightness with depth. Missing: depth-dependent
-  spherical aberration from oil (1.518) into water (~1.33), and light lost in the sample (absorption,
-  scattering). Lesson: the 63x / 1.20 Water Corr lens images deep into aqueous samples, an oil lens
-  does not. Details in AUDIT.
+**Agreed order** (user, 2026-12-16; details in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)):
+S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. S1 and B23 are merged, B22 is ready (§1).
+- **Next:** the user opens and merges the B22 PR (computer A gave the compare link).
+- **The user wants to try B22 in the browser** before speed decisions are final: the 63x oil lens in the
+  zebrafish or the bead block (blur and dimming with depth, ~1-3 s preview when a new depth step is
+  built), the 40x / 1.20 W in the same spot (stays sharp), a deep Z-stack (each new depth step costs
+  ~5-35 s natively at 63x in the zebrafish while a stack records; ask whether that is acceptable or
+  whether stacks should build steps ahead).
+- **To verify with the user:** the scattering lengths at 520 nm in `presets.py` (agarose 1.5 mm, worm
+  200 um, zebrafish 150 um, leaf 50 um: placeholders) and the glow width (sigma = depth).
+- **Figure 8 layout** (not yet asked): part A is four panels wide (2102 px), against the D1 rule of at
+  most three; a 2 x 2 part A would bring it to ~1440 px. Re-rendering takes ~16 min on A.
+- **Then stop and ask before C0b** (confocal PSF engine, CONFOCAL_PLAN §C0b).
+- **B22 lesson for later work:** depth-step optics are attached per imager; anything that takes frames
+  without `build_optics` (Z-stacks, figures) relies on `_finish_optics` releasing the steps it passed
+  (`ImagerCache.drop_step_builders`). Before that fix a deep 63x stack piled them up, the memory budget
+  then evicted the imagers on every plane, and the figure script thrashed for 7.5 h.
+- **Memory in the full test run:** with B22, the zebrafish conservation test can run out of memory late in
+  the full native suite on computer A (passes alone); watch for it, free caches between tests if it recurs.
 - **Possible follow-up from D1** (not yet asked): the app shows Cy5 in red next to green GFP, which is
   not color-blind safe (the README figures use magenta / grey). Ask the user whether to change it.
 - **Still to check by hand** after L1: the layout on a 1366 x 768 laptop, a full-HD screen and a
@@ -219,7 +232,7 @@ the first one also failed once in the full suite (1.08 s, 2026-12-14) and passed
 load-dependent, not a regression.
 
 Possible follow-ups noted but not scheduled: the first 10x view of the leaf has one ~1.5 s
-preparation step in the browser; depth-dependent spherical aberration (oil lens into water);
+preparation step in the browser;
 in the quick preview of thick specimens (slab engine), a sharp in-focus bead has a faint dark ring
 (~1 % of its peak, from the band-cropped Gaussian near OTFs; `fix/preview-bead-streaks` fixed the
 widefield preview's crosses and dark pixels only).
