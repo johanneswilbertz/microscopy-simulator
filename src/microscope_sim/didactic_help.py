@@ -711,9 +711,9 @@ GREYED_OUT_REASONS: dict[str, str] = {
     "immersion": "This lens works {working_distance_mm:g} mm above the coverslip: no drop bridges that gap, "
     "so it always images through air.",
     "dic_bias_nm": "Needs the DIC turret position: without the Nomarski prisms there is no beam shear to bias.",
-    "illumination": "Fluorescence only for this specimen: how its thick tissue or gel bends and "
-    "scatters the lamp light is not simulated. Brightfield, phase contrast and DIC work with the cells, "
-    "beads and microspheres.",
+    "illumination": "Transmitted light (brightfield, phase contrast, DIC) is not available for this "
+    "specimen: the simulator does not model how its thick tissue or gel bends the lamp beam that shines "
+    "through it. Use fluorescence here; transmitted light works with the cells, beads and microspheres.",
 }
 # Camera tab: what the chosen microscope's camera is, always shown. Without Show all, a pointer to its
 # settings. "qe_curve": a camera whose QE depends on the color (presets.Camera.qe_curve).
