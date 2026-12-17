@@ -281,6 +281,10 @@ def test_dragging_the_stage_keeps_the_objective_and_the_specimen(app):
     assert app.selected("Specimen").startswith("Live cells")
     app.drag_stage(-120, -60)  # back to the starting spot for the next tests
     app.select("Specimen", "Fixed cells (DAPI, EGFP, mCherry)")
+    # The new slide clears the oil drop: leave the default lens, not a 63x oil lens in air, for the
+    # next tests (with B22's depth optics that is the slowest case and timed out in CI).
+    app.tab("Objective")
+    _choose(app, "Objective", presets.MICROSCOPES[presets.TEACHING_MICROSCOPE].default_objective, PREPARE_S)
 
 
 def test_the_image_fills_its_column_and_notes_do_not_move_what_is_below(app):
