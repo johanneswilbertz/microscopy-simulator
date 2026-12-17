@@ -184,24 +184,15 @@ OBJECTIVES: dict[str, Objective] = {
         Objective("40x / 0.75 Dry", 40.0, 0.75, AIR, working_distance_mm=0.66, parfocal_error_um=0.0),
         Objective("40x / 0.75 Dry Ph2", 40.0, 0.75, AIR, working_distance_mm=0.66, parfocal_error_um=0.0,
                   phase_ring="Ph2"),
+        # Water immersion, as the C-Apochromat 40x / 1.2 W of the lab's LSM 990: it images deep into
+        # watery samples without the focal shift and depth aberration of an oil lens. Working
+        # distance and parfocal error TO VERIFY (datasheet value ~0.28 mm assumed); the correction
+        # collar stays at the right setting (no collar model yet).
+        Objective("40x / 1.20 Water", 40.0, 1.20, WATER, working_distance_mm=0.28, parfocal_error_um=0.5),
         Objective("63x / 1.40 Oil", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8),
         Objective("63x / 1.40 Oil Ph3", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8,
                   phase_ring="Ph3"),
         Objective("100x / 1.45 Oil", 100.0, 1.45, OIL, working_distance_mm=0.13, parfocal_error_um=0.6),
-        # Zeiss AxioObserver Z1 set of the lab comparison (AUDIT H1). The working distance is in
-        # the name: two 63x / 1.40 oil lenses with different working distances must differ.
-        # The water lens's correction collar stays at the right setting (no collar model yet).
-        Objective("5x / 0.16 Dry, WD 18.5 mm", 5.0, 0.16, AIR, working_distance_mm=18.5, parfocal_error_um=3.0),
-        Objective("10x / 0.45 Dry, WD 1.4 mm", 10.0, 0.45, AIR, working_distance_mm=1.4, parfocal_error_um=1.5),
-        Objective("10x / 0.45 Dry Ph1, WD 1.4 mm", 10.0, 0.45, AIR, working_distance_mm=1.4,
-                  parfocal_error_um=1.5, phase_ring="Ph1"),
-        Objective("20x / 0.80 Dry, WD 0.55 mm", 20.0, 0.80, AIR, working_distance_mm=0.55, parfocal_error_um=0.8),
-        Objective("20x / 0.80 Dry Ph2, WD 0.55 mm", 20.0, 0.80, AIR, working_distance_mm=0.55,
-                  parfocal_error_um=0.8, phase_ring="Ph2"),
-        Objective("63x / 1.40 Oil, WD 0.19 mm", 63.0, 1.40, OIL, working_distance_mm=0.19, parfocal_error_um=-0.6),
-        Objective("63x / 1.20 Water Corr, WD 0.28 mm", 63.0, 1.20, WATER, working_distance_mm=0.28,
-                  parfocal_error_um=0.5),
-        Objective("100x / 1.40 Oil, WD 0.17 mm", 100.0, 1.40, OIL, working_distance_mm=0.17, parfocal_error_um=0.4),
     )
 }
 
@@ -284,25 +275,6 @@ SCMOS_CAMERA = Camera(
     gain_e_per_adu=0.45,
     offset_adu=100,
     bit_depth=16,
-)
-
-# Hamamatsu ORCA-Flash4.0 LT (C11440-42U) of the AxioObserver: datasheet values (Alliance Vision
-# datasheet: 6.5 um pixels, full well 30,000 e, read noise 0.9 e median / 1.5 e rms; the rms
-# is used: the simulator's read noise is one Gaussian). Assumed until measured in E3 (photon
-# transfer curve, scripts/photon_transfer.py): gain 0.46 e/ADU (typical of ORCA-Flash4.0
-# standard scan), offset 100 ADU, and the QE curve of its front-illuminated sensor (peak ~72 %
-# at 550-600 nm). A full well digitizes to ~65,317 ADU, just below 65,535.
-ORCA_FLASH4_LT_CAMERA = Camera(
-    name="Hamamatsu ORCA-Flash4.0 LT",
-    pixel_size_um=CAMERA_PIXEL_SIZE_UM,
-    quantum_efficiency=0.72,
-    read_noise_e=1.5,
-    full_well_e=30_000.0,
-    gain_e_per_adu=0.46,
-    offset_adu=100,
-    bit_depth=16,
-    qe_curve=((350.0, 0.20), (400.0, 0.38), (450.0, 0.56), (500.0, 0.67), (550.0, 0.72), (600.0, 0.72),
-              (650.0, 0.66), (700.0, 0.55), (750.0, 0.44), (800.0, 0.33), (900.0, 0.16), (1000.0, 0.05)),
 )
 
 
@@ -496,7 +468,7 @@ class Channel:
     Simultaneous excitation: all channel lasers through the quad dichroic,
     and a filter wheel in front of the camera puts `wheel_emission_band_nm`
     (one window of the quad dichroic) into the beam for this channel's frame.
-    LED microscope (AxioObserver): its one multiband cube stays in place and
+    LED widefield microscope: its one multiband cube stays in place and
     only this channel's LED (`led_nm`) is on during its frame.
     """
 
@@ -536,7 +508,7 @@ LIGHT_PATHS: dict[str, FilterCube] = {
     **{path.name: path for path in map(emission_wheel_path, CHANNELS.values())},
 }
 
-# --- LED light source and filter set of the AxioObserver (AUDIT H2, H3) ----------------
+# --- LED light source and filter set of the LED widefield microscope (AUDIT H2, H3) ------
 # An LED has a fixed radiance (brightness per area and angle), not a fixed power: the
 # objective, which also condenses the excitation light, delivers an irradiance ~ L pi NA^2,
 # the same for every magnification (a laser's fixed power gets concentrated ~ M^2 instead).
@@ -595,45 +567,40 @@ LIGHT_PATHS[SET_90_HE.name] = SET_90_HE
 
 @dataclass(frozen=True)
 class MicroscopeModel:
-    """One microscope the student can work at: the objectives on its nosepiece (keys of
-    OBJECTIVES, in turret order), the lens in place when the student sits down, its
-    fluorescence light source (None: the teaching lasers, LASER_LINES_NM) and its filter
-    cubes (keys of LIGHT_PATHS), its camera, and the transmitted-light lamp setting it
-    starts with: one that fills about half the camera range with its default lens.
-    Background photons per pixel scale with 1/magnification^2, so a 10x needs ~16x
-    less lamp than a 40x (AUDIT B14)."""
+    """One microscope the student can work at. Every microscope carries the same objectives
+    (OBJECTIVES, in turret order) and the same camera, so cached optics are shared between them
+    (docs/CONFOCAL_PLAN.md, S1); they differ in their fluorescence light source (None: the
+    teaching lasers, LASER_LINES_NM; or an LED source) and its filter cubes (keys of LIGHT_PATHS).
+    `default_objective` is the lens in place when the student sits down; `lamp_default_percent`
+    the transmitted-light lamp setting that fills about half the camera range with it (AUDIT B14)."""
 
     name: str
-    objective_names: tuple[str, ...]
-    default_objective: str
+    default_objective: str = "40x / 0.75 Dry"
     led_source: "LedSource | None" = None
     filter_cube_names: tuple[str, ...] = tuple(FILTER_CUBES)
     camera: Camera = SCMOS_CAMERA
     lamp_default_percent: float = LAMP_DEFAULT_PERCENT
 
     def __post_init__(self) -> None:
-        if self.default_objective not in self.objective_names:
-            raise ValueError(f"{self.default_objective!r} is not on the nosepiece of {self.name!r}")
+        if self.default_objective not in OBJECTIVES:
+            raise ValueError(f"{self.default_objective!r} is not on the nosepiece")
+
+    @property
+    def objective_names(self) -> tuple[str, ...]:
+        return tuple(OBJECTIVES)
 
 
 TEACHING_MICROSCOPE = "Teaching microscope"
+# Identical to the teaching microscope except its fluorescence light: Colibri-7-type LEDs through
+# the multiband set 90 HE, channels switched by switching LEDs (AUDIT H2, H3; S1).
+LED_MICROSCOPE = "LED widefield microscope"
 MICROSCOPES: dict[str, MicroscopeModel] = {
     model.name: model
     for model in (
-        MicroscopeModel(TEACHING_MICROSCOPE, tuple(name for name in OBJECTIVES if "WD" not in name),
-                        "40x / 0.75 Dry"),
-        # Starts at 10x/0.45: light and quick. The 20x/0.80 needs ~285 MB per color (a 4x larger
-        # field than the 40x at the same resolution; three colors ~800 MB, "Large setup").
-        MicroscopeModel("Zeiss AxioObserver Z1", tuple(name for name in OBJECTIVES if "WD" in name),
-                        "10x / 0.45 Dry, WD 1.4 mm", led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,),
-                        camera=ORCA_FLASH4_LT_CAMERA, lamp_default_percent=2.0),  # ~48 % of the range
+        MicroscopeModel(TEACHING_MICROSCOPE),
+        MicroscopeModel(LED_MICROSCOPE, led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,)),
     )
 }
-
-
-def microscope_of(objective_name: str) -> MicroscopeModel:
-    """The microscope whose nosepiece carries this objective (each lens sits on exactly one)."""
-    return next(model for model in MICROSCOPES.values() if objective_name in model.objective_names)
 
 
 # Time to change the light path between two channels: a motorized cube turret
@@ -763,7 +730,7 @@ RESULTS_MEMORY_MB: float = 300.0
 # Browser memory (B15). The browser runs 32-bit Python (Pyodide): its memory can grow to 4 GiB and
 # never shrinks. Measured in headless Edge (2026-12-14, fresh page per view): 406 MB after start-up;
 # peaks 1.22 GB (fixed cells 63x, 3 colors), 1.29 GB (zebrafish 10x, 3 colors), 1.27 GB (leaf 10x,
-# 3 colors), 1.62 GB (worm, AxioObserver 63x, one color, engines still being built). The predicted peak
+# 3 colors), 1.62 GB (worm, former AxioObserver 63x, one color, engines still being built). The predicted peak
 # of a view (microscope.predicted_browser_peak_mb) is start-up + the view's engines + everything else
 # that may still be held (other cached views up to the cache budget, recorded stacks) + the temporary
 # memory of building engines; it bounds all measured peaks. The "Large setup" warning shows only

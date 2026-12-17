@@ -136,10 +136,15 @@ def test_high_na_presets_satisfy_rayleigh_nyquist_sampling(objective):
     cutoff frequency, lambda / (4 NA), is finer still; 63x does not meet it
     (see tests/test_psf.py), which the PSF handles by pixel integration.
     Low-NA objectives are allowed to undersample (common in practice), so
-    only objectives with NA >= 1.0 are checked.
+    only objectives with NA >= 1.0 are checked. The 40x / 1.20 W is the one
+    deliberate exception (S1): with 6.5 um camera pixels it undersamples
+    (162 nm pixels vs 132 nm needed), as on real widefield stands without an
+    extra 1.5x tube lens; the engine integrates its pixels on a 2 x 2 finer grid.
     """
     if objective.numerical_aperture < 1.0:
         pytest.skip("low-NA objectives are typically undersampled")
+    if objective.magnification < 60:
+        pytest.skip("40x / 1.20 W: undersampled by the 6.5 um camera pixels (a lesson, not an error)")
     d_nm = optics.lateral_resolution_nm(GFP_EMISSION_NM, objective.numerical_aperture)
     pixel_nm = optics.pixel_size_at_sample_nm(CAMERA_PIXEL_SIZE_UM, objective.magnification)
     assert pixel_nm <= d_nm / 2

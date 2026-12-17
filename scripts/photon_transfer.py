@@ -14,7 +14,7 @@ the repository root:
 
     .venv\Scripts\python scripts\photon_transfer.py dark.tif flat_*.tif [--roi 512]
 
-It prints the values and a line to paste into presets.ORCA_FLASH4_LT_CAMERA. `--roi`
+It prints the values and a line for the shared camera, presets.SCMOS_CAMERA (ask first: AUDIT H4). `--roi`
 uses a central square (pixels) of each frame: the evenly lit middle of the field.
 """
 

@@ -31,7 +31,7 @@ def test_transmitted_light_and_leds_are_described_by_their_own_light():
     lamp = pr.settings_lines("Teaching microscope", {"Camera": _settings(
         illumination="Transmitted light", lasers_on_nm=(), condenser="DIC", lamp_percent=30.0)})
     assert any("condenser: DIC" in line for line in lamp) and any("lamp 30 %" in line for line in lamp)
-    leds = pr.settings_lines("AxioObserver", {"GFP": _settings(lasers_on_nm=(), leds_on_nm=(470.0,),
+    leds = pr.settings_lines("LED widefield microscope", {"GFP": _settings(lasers_on_nm=(), leds_on_nm=(470.0,),
                                                                 led_intensity_percent=(12.0,))})
     assert any("LED 470 nm at 12 %" in line for line in leds)
 

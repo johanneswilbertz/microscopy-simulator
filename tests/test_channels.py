@@ -159,12 +159,13 @@ def test_transmitted_frame_images_the_cells_in_multi_channel(microscope):
 
 
 def test_led_microscope_switches_leds_behind_its_one_cube(microscope):
-    """AxioObserver: each channel's frame has only its own LED on, through set 90 HE, and the LED
+    """LED widefield microscope: each channel's frame has only its own LED on, through set 90 HE, and the LED
     switch is far faster than a cube turret. Each LED lights mainly its own dye."""
     from microscope_sim.channels import LED_SEQUENTIAL
-    from microscope_sim.presets import LED_SWITCH_S, SET_90_HE
+    from microscope_sim.presets import LED_MICROSCOPE, LED_SWITCH_S, SET_90_HE
 
-    base = AcquisitionSettings(CELLS, "10x / 0.45 Dry, WD 1.4 mm", 1.5, 1.0, 100.0, filter_cube_name=SET_90_HE.name)
+    base = AcquisitionSettings(CELLS, "10x / 0.30 Dry", 1.5, 1.0, 100.0, filter_cube_name=SET_90_HE.name,
+                               microscope_name=LED_MICROSCOPE)
     channels = [ChannelSetting(name, 0.0, 100.0, led_intensity_percent=30.0) for name in ("DAPI", "GFP", "mCherry")]
     acquisitions = channel_acquisitions(base, channels, LED_SEQUENTIAL)
     for name, dye in (("DAPI", "DAPI"), ("GFP", "EGFP"), ("mCherry", "mCherry")):
@@ -179,14 +180,15 @@ def test_led_microscope_switches_leds_behind_its_one_cube(microscope):
 
 
 def test_led_microscope_takes_a_transmitted_frame_in_multi_channel(microscope):
-    """B7: on the AxioObserver the app passes one intensity per LED (a tuple). The transmitted
+    """B7: on the LED widefield microscope the app passes one intensity per LED (a tuple). The transmitted
     frame switches every LED off, so it must drop those intensities too; before the fix, preparing
     the view raised "give one value per light line that is on" for every specimen."""
     from microscope_sim.channels import LED_SEQUENTIAL
-    from microscope_sim.presets import SET_90_HE
+    from microscope_sim.presets import LED_MICROSCOPE, SET_90_HE
 
-    base = AcquisitionSettings(CELLS, "10x / 0.45 Dry, WD 1.4 mm", 1.5, 0.0, 100.0, filter_cube_name=SET_90_HE.name,
-                               leds_on_nm=(385.0, 470.0), led_intensity_percent=(50.0, 20.0), lamp_percent=30.0)
+    base = AcquisitionSettings(CELLS, "10x / 0.30 Dry", 1.5, 0.0, 100.0, filter_cube_name=SET_90_HE.name,
+                               leds_on_nm=(385.0, 470.0), led_intensity_percent=(50.0, 20.0), lamp_percent=30.0,
+                               microscope_name=LED_MICROSCOPE)
     channels = [ChannelSetting("GFP", 0.0, 100.0, led_intensity_percent=20.0), TL]
     frames = channel_acquisitions(base, channels, LED_SEQUENTIAL)
     lamp = frames[TRANSMITTED_CHANNEL]

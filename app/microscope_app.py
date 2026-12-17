@@ -782,8 +782,9 @@ def _(
     set_manual_levels, stage_box,
 ):
     # Specimen and microscope menus in their own cell. Choosing a microscope rebuilds
-    # the imaging controls (next cell) with that microscope's defaults, while these
-    # menus, the stage and the focus stay, so the student compares the same spot (B9).
+    # the imaging controls (next cells) with that microscope's defaults, while these
+    # menus, the objective, the stage and the focus stay, so the student compares the
+    # same spot with the same lens (B9, S1).
     def _on_specimen(name):
         set_bleaching_default(False)  # photobleaching starts off for every specimen ...
         set_display_range("Auto contrast")  # ... so the display starts in Auto (no stale manual levels)
@@ -795,7 +796,7 @@ def _(
 
     def _on_microscope(_):
         set_immersion("None (air)")  # another stand: the immersion drop starts again from none
-        set_manual_levels({})  # another camera: manual levels start again from its first image
+        set_manual_levels({})  # another light source: manual levels start again from its first image
 
     specimen_menu = mo.ui.dropdown(
         options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
@@ -810,6 +811,18 @@ def _(
 
 
 @app.cell
+def _(HELP, mo, presets):
+    # The objective turret: every microscope carries the same lenses (S1), so it sits in a cell of
+    # its own that never re-runs, and the lens stays when the microscope changes. Its cached optics
+    # are shared by all microscopes, so switching microscope needs no new optics.
+    objective_menu = mo.ui.dropdown(
+        options=list(presets.OBJECTIVES), value=presets.MICROSCOPES[presets.TEACHING_MICROSCOPE].default_objective,
+        label=HELP["objective"].label,
+    )
+    return (objective_menu,)
+
+
+@app.cell
 def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_manual_levels):
     # Imaging controls; every key must have an entry in HELP. mo.ui.dictionary (not a
     # plain dict) is required: marimo only re-runs dependent cells for controls it can
@@ -817,14 +830,6 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
     # menu, so choosing a microscope rebuilds every control here with its defaults (B9).
     _model = presets.MICROSCOPES[microscope_menu.value]
     controls = mo.ui.dictionary({
-        # One objective turret per microscope, all always rendered (only the chosen one shown);
-        # each starts with its microscope's default lens.
-        "objective": mo.ui.dictionary({
-            name: mo.ui.dropdown(
-                options=list(model.objective_names), value=model.default_objective, label=HELP["objective"].label,
-            )
-            for name, model in presets.MICROSCOPES.items()
-        }),
         "illumination": mo.ui.radio(
             options=list(ILLUMINATIONS), value=ILLUMINATIONS[0], inline=True, label=HELP["illumination"].label,
             # Lamp and fluorescence images differ ~100x in brightness: start again from auto levels.
@@ -1193,7 +1198,8 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 @app.cell
 def _(
     AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, controls,
-    focus_drive, immersion, microscope, microscope_menu, photobleaching, shutter, specimen_menu, stage_view,
+    focus_drive, immersion, microscope, microscope_menu, objective_menu, photobleaching, shutter, specimen_menu,
+    stage_view,
 ):
     # One AcquisitionSettings per camera frame: a single one ("Camera") in
     # single-channel mode, one per switched-on channel in multi-channel mode.
@@ -1203,7 +1209,7 @@ def _(
     transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     # Transmitted light shows one image (multi-channel is fluorescence only, for now).
     multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not transmitted
-    # The LED microscope (AxioObserver) has no lasers and one cube; its channels switch LEDs.
+    # The LED widefield microscope has no lasers and one cube; its channels switch LEDs.
     _model = presets.MICROSCOPES[microscope_menu.value]
     _led = _model.led_source is not None
     excitation_mode = LED_SEQUENTIAL if _led else controls["excitation_mode"].value
@@ -1212,7 +1218,7 @@ def _(
     _cube = controls["filter_cube"].value
     settings = AcquisitionSettings(
         specimen_name=specimen_menu.value,
-        objective_name=controls["objective"].value[microscope_menu.value],
+        objective_name=objective_menu.value,
         focus_um=float(focus_drive.widget.position_um),
         laser_power_mw=tuple(float(controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
         exposure_ms=float(controls["exposure_ms"].value),
@@ -1228,6 +1234,7 @@ def _(
         condenser_na=round(float(controls["condenser_na"].value), 2),
         condenser=controls["condenser"].value,
         dic_bias_nm=float(controls["dic_bias_nm"].value),
+        microscope_name=microscope_menu.value,
     )
     channel_settings = [
         ChannelSetting(name, 0.0, float(row["exposure_ms"]), float(row["led_intensity_percent"])) if _led
@@ -1462,7 +1469,7 @@ def _(
     _irradiance = {}
     for _s in acquisitions.values():
         _irradiance.update(microscope.irradiance_w_per_cm2(_s))
-    _led = presets.microscope_of(settings.objective_name).led_source is not None
+    _led = settings.model.led_source is not None
     _irradiance_text = (" · ".join(f"{nm:.0f} nm {w:.2g}" for nm, w in sorted(_irradiance.items()))
                         or ("no LED light passes the cube" if _led else "all lasers off"))
     if multi_channel:
@@ -1527,7 +1534,8 @@ def _(
 @app.cell
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
-    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion, microscope_menu, specimen_menu,
+    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion, microscope_menu, objective_menu,
+    specimen_menu,
     DISPLAY_BLEACHING_NOTE, acquire_button, display_controls, display_range, focus_drive, html, live_acquire,
     live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, photobleaching, presets, shutter, show_all, zstack_mode, zstack_set_bottom, zstack_set_top,
@@ -1643,10 +1651,8 @@ def _(
     # The panel structure never changes: every control is always rendered and controls of the other
     # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
     # their neighbours (dragging one moves both) or render them blank.
-    _model = microscope_menu.value
-    _objective = presets.OBJECTIVES[controls["objective"].value[_model]]
-    _turrets = mo.vstack([_shown(with_help("objective", controls["objective"][name], hints_on), name == _model)
-                          for name in presets.MICROSCOPES], gap=0)
+    _objective = presets.OBJECTIVES[objective_menu.value]
+    _turrets = with_help("objective", objective_menu, hints_on)
     # Laser and LED controls are both always rendered; only the chosen microscope's are shown.
     _on = {f"{float(nm):.0f} nm" for nm in controls["laser_lines"].value}
     _leds_on = {f"{float(nm):.0f} nm" for nm in controls["leds"].value}
@@ -1781,7 +1787,7 @@ def _(
     elif not multi_channel and not microscope.excitation_reaches_sample(settings):  # always shown: explains the grain
         _cube = presets.LIGHT_PATHS[settings.filter_cube_name]
         _matching = " or ".join(f"{nm:.0f} nm" for nm in microscope.matching_laser_lines_nm(settings))
-        _led = presets.microscope_of(settings.objective_name).led_source is not None
+        _led = settings.model.led_source is not None
         _lines_on = settings.leds_on_nm if _led else settings.lasers_on_nm
         _kind = ("blocked" if _lines_on else "no_laser") + ("_led" if _led and _lines_on else "")
         _kind = "no_led" if _led and not _lines_on else _kind

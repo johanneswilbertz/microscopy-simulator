@@ -1,4 +1,4 @@
-"""LED light engine of the AxioObserver (AUDIT H2+H3): Colibri 7 LEDs through the set 90 HE cube."""
+"""LED light engine of the LED widefield microscope (AUDIT H2+H3): Colibri 7 LEDs through the set 90 HE cube."""
 
 import numpy as np
 import pytest
@@ -9,25 +9,27 @@ from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.photon_budget import led_irradiance_w_per_cm2
 from microscope_sim.phototoxicity import phototoxic_weight
 from microscope_sim.presets import (
-    CHANNELS, COLIBRI_7, LED_REFERENCE_NA, PHOTOTOXIC_WEIGHT_PER_LINE, SET_90_HE, FilterCube, microscope_of,
+    CHANNELS, COLIBRI_7, LED_MICROSCOPE, LED_REFERENCE_NA, MICROSCOPES, PHOTOTOXIC_WEIGHT_PER_LINE, SET_90_HE,
+    TEACHING_MICROSCOPE, FilterCube,
 )
 from microscope_sim.spectra import GRID_STEP_NM, led_band_through_cube, led_transmitted_fraction
 
 FIXED = "Fixed cells (DAPI, EGFP, mCherry)"
-AXIO_10X, AXIO_63X = "10x / 0.45 Dry, WD 1.4 mm", "63x / 1.40 Oil, WD 0.19 mm"
+LED_10X, LED_63X = "10x / 0.30 Dry", "63x / 1.40 Oil"  # the shared nosepiece (S1)
 ALL_PASS = FilterCube("all pass", ((500.0, 1000.0),), ((500.0, 1000.0),))
 
 
-def _led(objective=AXIO_63X, leds=(470.0,), percent=50.0, xy=(0.0, 0.0)):
+def _led(objective=LED_63X, leds=(470.0,), percent=50.0, xy=(0.0, 0.0)):
     immersion = "Immersion oil" if "Oil" in objective else None
     return AcquisitionSettings(FIXED, objective, 1.5, 1.0, 100.0, stage_xy_um=xy, immersion_name=immersion,
-                               filter_cube_name=SET_90_HE.name, leds_on_nm=leds, led_intensity_percent=percent)
+                               filter_cube_name=SET_90_HE.name, leds_on_nm=leds, led_intensity_percent=percent,
+                               microscope_name=LED_MICROSCOPE)
 
 
-def test_the_axioobserver_has_leds_and_only_the_set_90_cube():
-    model = microscope_of(AXIO_63X)
+def test_the_led_microscope_has_leds_and_only_the_set_90_cube():
+    model = MICROSCOPES[LED_MICROSCOPE]
     assert model.led_source is COLIBRI_7 and model.filter_cube_names == (SET_90_HE.name,)
-    assert microscope_of("63x / 1.40 Oil").led_source is None  # the teaching microscope keeps its lasers
+    assert MICROSCOPES[TEACHING_MICROSCOPE].led_source is None  # the teaching microscope keeps its lasers
 
 
 def test_led_irradiance_scales_with_na_squared_not_with_magnification():
@@ -37,9 +39,9 @@ def test_led_irradiance_scales_with_na_squared_not_with_magnification():
     assert led_irradiance_w_per_cm2(led, 100.0, 0.7) == pytest.approx(led.irradiance_w_per_cm2 / 4)
     assert led_irradiance_w_per_cm2(led, 50.0, 1.4) == pytest.approx(led.irradiance_w_per_cm2 / 2)
     microscope = VirtualMicroscope(seed=0)
-    e_10x = microscope.irradiance_w_per_cm2(_led(AXIO_10X))[470.0]
-    e_63x = microscope.irradiance_w_per_cm2(_led(AXIO_63X))[470.0]
-    assert e_63x / e_10x == pytest.approx((1.40 / 0.45) ** 2, rel=0.02)  # not (63 / 10)^2 = 40
+    e_10x = microscope.irradiance_w_per_cm2(_led(LED_10X))[470.0]
+    e_63x = microscope.irradiance_w_per_cm2(_led(LED_63X))[470.0]
+    assert e_63x / e_10x == pytest.approx((1.40 / 0.30) ** 2, rel=0.02)  # not (63 / 10)^2 = 40
 
 
 def test_the_cube_attenuates_the_led_band_once():
@@ -105,7 +107,7 @@ def test_flat_field_is_even_with_mild_corner_falloff_and_dark_outside_the_disc()
 
 def test_led_bleaches_beyond_the_camera_field_inside_the_disc_only():
     microscope = VirtualMicroscope(seed=0)
-    settings = _led(AXIO_63X)
+    settings = _led(LED_63X)
     field = microscope._led_field(settings)
     assert field.radius_um > field.field_width_um  # the 23 mm field number lights more than the camera sees
     bleach = BleachMap(half_extent_um=2 * field.radius_um)
@@ -131,7 +133,7 @@ def test_phototoxicity_curve_reproduces_the_laser_weights_and_falls_with_wavelen
 
 def test_the_led_view_shows_the_same_specimen_with_an_even_field():
     microscope = VirtualMicroscope(seed=0)
-    settings = _led(AXIO_10X, leds=(470.0,))
+    settings = _led(LED_10X, leds=(470.0,))
     illumination = microscope.illumination(settings)
     assert illumination.mean() == pytest.approx(1.0, rel=1e-3)
     assert illumination.min() > 0.85  # a laser beam falls off far more toward the corners

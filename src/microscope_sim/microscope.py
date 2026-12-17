@@ -43,7 +43,8 @@ from .photon_budget import (
 )
 from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
-    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource, microscope_of,
+    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource, MICROSCOPES,
+    TEACHING_MICROSCOPE, MicroscopeModel,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
     BROWSER_BUILD_MARGIN_MB, BROWSER_MEMORY_WARNING_MB, BROWSER_STARTUP_MB, RESULTS_MEMORY_MB,
@@ -152,9 +153,16 @@ class AcquisitionSettings:
     condenser_na: float = CONDENSER_DEFAULT_NA  # condenser aperture diaphragm (brightfield position)
     condenser: str = "Brightfield"  # condenser turret: a key of presets.CONDENSER_POSITIONS
     dic_bias_nm: float = DIC_DEFAULT_BIAS_NM  # DIC prism bias (retardation between the two beams)
-    # LED microscopes (presets.MicroscopeModel.led_source; the objective tells which microscope):
+    # LED microscopes (presets.MicroscopeModel.led_source):
     leds_on_nm: tuple[float, ...] = ()  # centers of the LEDs that are on
     led_intensity_percent: float | tuple[float, ...] = DEFAULT_LED_INTENSITY_PERCENT  # one for all, or one per LED
+    # Which microscope (a key of presets.MICROSCOPES): every microscope carries the same lenses,
+    # so the objective no longer tells (S1).
+    microscope_name: str = TEACHING_MICROSCOPE
+
+    @property
+    def model(self) -> MicroscopeModel:
+        return MICROSCOPES[self.microscope_name]
 
     @property
     def transmitted(self) -> bool:
@@ -185,7 +193,7 @@ class VirtualMicroscope:
         memory_budget_mb: float = 800.0,
         fluorophores: dict[str, Fluorophore] = FLUOROPHORES,
     ) -> None:
-        # Each microscope has its own camera (`camera_for`); `camera` replaces them all (tests).
+        # The camera comes from the microscope (`camera_for`); `camera` replaces it (tests).
         # All have 6.5 um pixels: self.camera serves pixel sizes and the digitizer range.
         self._camera_override = camera
         self.camera = camera or SCMOS_CAMERA
@@ -310,8 +318,8 @@ class VirtualMicroscope:
     # --- LED light (AUDIT H2: presets.LedSource, spectra.py point 4) -------
 
     def _led_source(self, settings: AcquisitionSettings) -> LedSource | None:
-        """The LED light source of the microscope carrying this objective (None: lasers)."""
-        return microscope_of(settings.objective_name).led_source
+        """The LED light source of the chosen microscope (None: lasers)."""
+        return settings.model.led_source
 
     def _led_field(self, settings: AcquisitionSettings) -> FlatField:
         """The even LED field: a disc of field number / M, vignetted toward the camera corners."""
@@ -379,8 +387,8 @@ class VirtualMicroscope:
         return photons_per_molecule * density * area_um2 * camera.quantum_efficiency * self.qe_weight(settings, label)
 
     def camera_for(self, settings: AcquisitionSettings) -> Camera:
-        """The camera of the microscope carrying this objective (AUDIT H4)."""
-        return self._camera_override or microscope_of(settings.objective_name).camera
+        """The camera of the chosen microscope (AUDIT H4)."""
+        return self._camera_override or settings.model.camera
 
     def qe_weight(self, settings: AcquisitionSettings, label: str) -> float:
         """QE at the dye's mean detected wavelength / the camera's peak QE (1 without a QE curve):
@@ -852,7 +860,21 @@ class VirtualMicroscope:
     def acquire(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
         """Record one noisy 16-bit camera frame (uint16 ADU); `preview`: quick approximate optics."""
         camera = self.camera_for(settings)
+        if not preview and not settings.transmitted:
+            self._finish_optics(settings)
         return acquire_frame(self.mean_photon_image(settings, preview), camera, self._rng, settings.binning)
+
+    def _finish_optics(self, settings: AcquisitionSettings) -> None:
+        """Compute now the OTFs this frame still needs at its focus. Optics are built in short
+        steps, nearest the live focus first (`build_optics`), and an imager may share OTFs that
+        are still unfinished: a frame acquired at once after a change of lens or focus (or a
+        Z-stack plane far from the live focus) would otherwise find them missing."""
+        edge_um = self._focus_edge_um(settings)[0]
+        for label in self.exact_dyes(settings):
+            optics_key = self._optics_key(settings, label)
+            while not self._imagers.has_otfs_at(*optics_key, edge_um):
+                self._builder(settings, label).advance(math.inf, wanted=otf_window(*optics_key, edge_um),
+                                                       only_wanted=True)
 
     def prefetch(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
         """Use idle time for up to `time_budget_ms`: finish the remaining OTFs
@@ -900,14 +922,15 @@ class VirtualMicroscope:
 
     def _beam_map_half_extent_um(self, specimen_name: str) -> float:
         """Half width of maps that record light: the stage range plus the farthest reach of any
-        objective's light (laser beam: BEAM_REACH radii; LED: the field diaphragm's disc)."""
-        def reach_um(name):
-            source = microscope_of(name).led_source
+        objective's light on any microscope (laser beam: BEAM_REACH radii; LED: the field
+        diaphragm's disc)."""
+        def reach_um(model, name):
             magnification = OBJECTIVES[name].magnification
-            if source is not None:
-                return source.field_number_mm * 1000.0 / (2.0 * magnification)
+            if model.led_source is not None:
+                return model.led_source.field_number_mm * 1000.0 / (2.0 * magnification)
             return BEAM_REACH * beam_radius_um(self._fov_um(magnification))
-        return stage_limit_um(specimen_name) + max(map(reach_um, OBJECTIVES)) + 5.0
+        reach = max(reach_um(model, name) for model in MICROSCOPES.values() for name in model.objective_names)
+        return stage_limit_um(specimen_name) + reach + 5.0
 
     def _viewable_half_extent_um(self, specimen_name: str) -> float:
         """Half width of the region any camera pixel can show: the stage range plus half the widest field."""
