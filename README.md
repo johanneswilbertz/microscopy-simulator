@@ -1,10 +1,42 @@
-# Widefield Microscopy Simulator
+# Microscopy Simulator
 
-A virtual widefield microscope (fluorescence and transmitted light) that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, switch between brightfield, phase contrast and DIC, and see exactly what a real camera would record, including the blur, the noise and the mistakes.
+A virtual microscope simulator (fluorescence and transmitted light) that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, switch between brightfield, phase contrast and DIC, and see exactly what a real camera would record, including the blur, the noise and the bleaching. Nothing to break, lots to learn.
 
-**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (nothing to install; the first start takes about half a minute while the simulator loads, with short microscopy tips meanwhile).
+**Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (Nothing to install. Simulator loading in your browser takes a few seconds.).
 
 > **Status:** in active development. See also the [Roadmap](#project-roadmap).
+
+More details on the physics engine behind the image generation and how samples were designed can be found [here](#for-microscopy-specialists--educators-technical-details).
+
+Example images using different samples and microscopy parameters (i.e. objectives, exposure time) can be viewed [here](#example-gallery).
+
+---
+
+## Why This Simulator? (The Gap It Fills)
+
+In microscopic imaging every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture. It requires time, practice, and a solid theoretical understanding to design optimal microscopy experiments.
+
+Doing this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Also, many students are afraid "to break something" when starting microscopy. Existing free online resources help only partly:
+
+- **Tutorial applets** usually explain one topic at a time (a filter cube, a single 2D image) with fixed, disconnected examples.
+- **Virtual slide viewers** let you browse scanned slides, mostly 2D brightfield or histology, but you can't change how the image was taken.
+- **Research software** for computing microscope optics is accurate but needs programming or command-line skills.
+
+**This simulator joins these pieces into a single imaging experience:**
+
+- **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
+- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. $Z$-stacks that cost time and light. Phase-contrast halos, a phase objective used with the wrong condenser annulus, and DIC relief that flips with the prism bias.
+- **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
+- **Uncluttered controls.** Settings are grouped in tabs in the order of an experiment (sample, objective, light, camera, $Z$-stack), with focus and shutter always at hand. Beginners see the essentials; *Show all* reveals the advanced settings. A control that cannot be used says why.
+- **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
+
+## What Students Learn
+
+- **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
+- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
+- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
+
+Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
 
 ---
 
@@ -59,34 +91,6 @@ A *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a
 ![Zebrafish trunk at two depths and with four objectives, seen from above and from the side](docs/figures/fig8-zebrafish-depth.png)
 
 (A) The zebrafish trunk 62 µm deep at 10x and 63x, and 99 µm deep, where the blood vessel on the far side of the fish lies, with the 63x oil lens and the 40x water lens. (B) Side views built from focus series through the same spot. The 10x smears each vessel over about 100 µm of depth, while the 40x and 63x lenses separate the near and far vessels. The fish is mostly water, so the oil lens blurs and dims with depth (spherical aberration) and reaches only about 104 µm before its front lens touches the coverslip (hatched). The water lens stays sharp all the way through. Light from above and below the focus adds haze, and the tissue scatters part of the light into a diffuse glow.
-
----
-
-## Why This Simulator? (The Gap It Fills)
-
-In microscopic imaging every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture. It requires time, practice, and a solid theoretical understanding to design optimal microscopy experiments.
-
-Doing this on a real microscope takes booked instrument time, expensive samples and patient supervisors. Also, many students are afraid "to break something" when starting microscopy. Existing free online resources help only partly:
-
-- **Tutorial applets** usually explain one topic at a time (a filter cube, a single 2D image) with fixed, disconnected examples.
-- **Virtual slide viewers** let you browse scanned slides, mostly 2D brightfield or histology, but you can't change how the image was taken.
-- **Research software** for computing microscope optics is accurate but needs programming or command-line skills.
-
-**This simulator joins these pieces into a single imaging experience:**
-
-- **One microscope, everything connected.** Change one setting (objective, light power, exposure time, focus) and the whole image responds the way a real one would.
-- **Real consequences you can see.** Out-of-focus haze in thick cells, grainy images when light is scarce, saturated (clipped) pixels when it's too bright, a dim, smeared image when the immersion oil is missing, and one dye showing up in another dye's channel (bleed-through), which gets worse with simultaneous excitation. Photobleaching: the field you look at fades while the shutter is open, leaving a round dark spot when you move on. $Z$-stacks that cost time and light. Phase-contrast halos, a phase objective used with the wrong condenser annulus, and DIC relief that flips with the prism bias.
-- **Explanations where you need them.** Hover over any control to learn what it does physically, how it changes the image and what beginners often get wrong. Teachers can switch the hints off for tests.
-- **Uncluttered controls.** Settings are grouped in tabs in the order of an experiment (sample, objective, light, camera, $Z$-stack), with focus and shutter always at hand. Beginners see the essentials; *Show all* reveals the advanced settings. A control that cannot be used says why.
-- **Nothing to install.** It opens from a web link on any recent computer, and a whole class can use it at the same time.
-
-## What Students Learn
-
-- **How light forms an image:** why a point of light becomes a blurred spot, what limits resolution, and why widefield images of thick samples look hazy.
-- **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
-- **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
-
-Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
 
 ---
 
@@ -392,13 +396,6 @@ Measure a real camera's gain, read noise, offset and full well (photon transfer 
 ```
 
 ---
-
-## Contributing (project rules)
-
-- Work on a feature branch (e.g. `feat/psf-engine`). Never push directly to `main`.
-- Open a pull request for every change.
-- Add pytest tests for every new optical or detector feature.
-- See [CLAUDE.md](CLAUDE.md) for the full project rules.
 
 ## How to Cite
 
