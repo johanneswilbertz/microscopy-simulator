@@ -101,7 +101,10 @@ Planned **guided challenges** will set concrete goals, such as *"Image a 3-color
 - [x] Snapshot + metadata export (PNG as shown, raw 16-bit TIFF per channel for Fiji, settings as JSON)
 - [x] Z-stack export (multi-page TIFF per channel, calibrated in X, Y and Z for Fiji, with the stack's plan and cost)
 - [ ] Guided challenges
-- [ ] *Ideas for later* ([details](docs/IDEAS_2026-12.md)): time-lapse acquisition; a live cell with single mRNA molecules (MS2 / MCP-GFP); a laser-scanning confocal with PMT / GaAsP detectors; a spinning-disk confocal; a microscope choice at start-up
+- [ ] One shared set of objectives (with a 40x / 1.20 W water lens) and one camera for every microscope; the second widefield microscope differs only in its LED light source ([plan](docs/CONFOCAL_PLAN.md))
+- [ ] Spinning-disk confocal (CSU-W1 type, sCMOS camera): fixed pinholes, pinhole crosstalk ([plan](docs/CONFOCAL_PLAN.md))
+- [ ] Point-scanning confocal inspired by the ZEISS LSM 990: pinhole in Airy units, PMT / GaAsP detectors, scan time ([plan](docs/CONFOCAL_PLAN.md))
+- [ ] *Ideas for later* ([details](docs/IDEAS_2026-12.md)): time-lapse acquisition; a live cell with single mRNA molecules (MS2 / MCP-GFP); a microscope choice at start-up
 - [x] End-to-end browser tests
 - [x] *Report a problem*: a button in the header opens GitHub's *New issue* page with the version, browser, settings and last error filled in, or copies the report for an e-mail
 

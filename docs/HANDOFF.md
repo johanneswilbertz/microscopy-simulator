@@ -6,9 +6,9 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-15, end of day on computer A: B21 (PR #105) and L1 (PR #106) merged; D1, the
-README figures, on `docs/d1-readme-figures`, pushed, PR to be opened and merged by the user. Next:
-B23, then B22 (design first).*
+*Last updated: 2026-12-16 on computer B: D1 (PR #107) and F1 (PR #108) merged; the confocal plan agreed
+and written down in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md) (`docs/confocal-plan`). Next: S1 (one shared
+nosepiece), then B23, then B22 (design first).*
 
 ---
 
@@ -16,9 +16,9 @@ B23, then B22 (design first).*
 
 | Branch | State |
 |---|---|
-| `main` (a10c4a1) | Everything up to PR #106 merged (B21 Merged tile, L1 review column). Tests on computer A: **723 passed, 40 skipped** (with F1) (the skips include the browser tests, which plain `pytest` skips); browser suite **31 passed**. Timing tests can fail under load (see §3). |
-| `docs/d1-readme-figures` (pushed) | D1: the eight README figures redone (one commit on `main`, plus this handoff update). **First thing on the next computer:** ask whether the user has merged its PR; if not, give the compare link (on B: `gh pr create` after the user's OK). Only the figure script, PNGs, README captions and docs change; no app code. |
-| Remote branches | `main`, `docs/d1-readme-figures`, and the merged `fix/merged-thumbnail` (left over; the user may delete it on GitHub). Merged branches are usually deleted automatically (repository setting, 2026-12-14). |
+| `main` (b04c82f) | Everything up to PR #108 merged (D1 README figures, F1 Report a problem). Tests on computer B (2026-12-16): **721 passed, 40 skipped, 1 known timing failure** (`test_thick_block_is_fast_and_small`, 8.4 s vs 8.0 s; see §3). |
+| `docs/confocal-plan` | The confocal plan ([CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)) and pointers in IDEAS, AUDIT, README and this file. Docs only. |
+| Remote branches | `main`, the merged `docs/d1-readme-figures` (left over; the user may delete it on GitHub). Merged branches are usually deleted automatically (repository setting, 2026-12-14). |
 | Local branches, computer A | `main`, `fix/merged-thumbnail`, `feat/l1-review-column` (both merged, can be deleted) and `docs/d1-readme-figures`. |
 | Local branches, computer B | Only `main`. |
 
@@ -137,8 +137,16 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 
 ## 3. Open tasks (in agreed order)
 
-**First: the user's real-world findings** (AUDIT §"Real-world test of the live site"): B21, L1 and
-D1 are done. Next, in this order:
+**Agreed order (user, 2026-12-16):** S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b, one
+branch and PR per phase, the user's OK before each next one. Details, physics, tests and the values
+still "to verify" in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md).
+- **S1** (first): one shared nosepiece for every microscope (teaching lenses plus a new 40x/1.20 W);
+  the AxioObserver becomes the "LED widefield microscope", identical to the teaching microscope except
+  its LED light source (Colibri-7-type LEDs, set 90 HE, LED switching); one camera (the teaching
+  sCMOS; the ORCA preset and the WD lenses go); `AcquisitionSettings.microscope_name`.
+
+**The user's real-world findings** (AUDIT §"Real-world test of the live site"): B21, L1 and
+D1 are done. After S1, in this order:
 - **B23** (small): reword the greyed-out Illumination note for thick specimens so it says that
   *transmitted light* (brightfield, phase contrast, DIC) is not available, not that fluorescence
   ignores scattering. Scattering of fluorescence belongs to B22.
@@ -169,8 +177,8 @@ B7-B18 are done):
    - AUDIT tier-2 questions: specimen refractive indices (cells in medium 1.36? bead slide in
      mountant 1.52 or water 1.33?) and whether to retune default power and exposure after P1a.
 2. **H4: paste the E3 camera measurements** (gain, read noise, offset, full well from
-   `scripts/photon_transfer.py`) into `presets.ORCA_FLASH4_LT_CAMERA`, then tick H4. Waits for the
-   user's lab measurements.
+   `scripts/photon_transfer.py`). *Changed 2026-12-16:* the ORCA preset leaves the app with S1, so the
+   measurements would go into the one shared camera; ask the user when they exist.
 3. **Paper readiness, still open:** R3 tagged release (v1.0.0 at submission, built `site/` as an
    offline copy, no Zenodo), R6 one-page teacher guide (`docs/TEACHERS.md`, linked from the README),
    R7 load and update times on student laptops (timing readout in "Details" plus a short protocol).
@@ -217,6 +225,15 @@ in the quick preview of thick specimens (slab engine), a sharp in-focus bead has
 widefield preview's crosses and dark pixels only).
 
 ## 4. Decisions the user has made (do not re-ask)
+
+- **Microscopes and confocals (2026-12-16, [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md) §1):**
+  - The teaching microscope stays. The AxioObserver becomes the "LED widefield microscope": the same
+    lenses and camera, only the LED light source differs (multiband cube and LED switching kept).
+  - One shared nosepiece with a new 40x/1.20 W lens; the teaching sCMOS camera only.
+  - The LSCM is inspired by the lab's LSM 990 (no spectral array, Airyscan or Lightfield 4D). The
+    spinning disk is a CSU-W1 type with the sCMOS camera (no EMCCD).
+  - Order: after B23 and B22, the spinning disk before the LSCM.
+  - Datasheet values stay marked "to verify" until the user gives figures.
 
 - **F1 Report a problem (2026-12-15):** the button sits in the page header; students without a GitHub
   account use *Copy report* (clipboard only, no e-mail address stored in the app).
