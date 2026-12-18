@@ -7,7 +7,9 @@ from microscope_sim.confocal import (
     airy_unit_nm, confocal_profiles, confocal_rows, pinhole_au_from_um, pinhole_radius_nm, ring_overlap_matrix,
 )
 from microscope_sim.presets import OBJECTIVES
-from microscope_sim.psf import PixelIntegrator, ProfileRequest, psf_plane_energy_nm2, radial_psf, scaled_profile_steps
+from microscope_sim.psf import (
+    PixelIntegrator, ProfileRequest, max_grid_radius_nm, psf_plane_energy_nm2, radial_psf, scaled_profile_steps,
+)
 
 NA, N = 1.4, 1.518  # 63x oil into oil: no aberration
 EXC_NM, DET_NM = 488.0, 520.0
@@ -111,7 +113,7 @@ def test_tables_and_pixel_integration_keep_the_light():
     requests = [ProfileRequest(EXC_NM, pixel_nm, size_px, tuple(z_um)),
                 ProfileRequest(DET_NM, pixel_nm, size_px, tuple(z_um))]
     table = [p for p in scaled_profile_steps(objective, None, requests) if p is not None][0]
-    profiles = confocal_profiles(table, table, z_um, EXC_NM, DET_NM, NA, 1.0)
+    profiles = confocal_profiles(table, table, z_um, EXC_NM, DET_NM, NA, 1.0, max_grid_radius_nm(size_px, pixel_nm, 2))
     integrator = PixelIntegrator(profiles, objective, None, DET_NM, pixel_nm, size_px)
     quadrants = integrator.quadrants(z_um)
     # whole plane from a quadrant: 4x, minus the doubled center row and column

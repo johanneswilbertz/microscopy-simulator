@@ -19,6 +19,7 @@ import numpy as np
 
 from .imaging import (
     ImagingSetup, OtfBuilder, ProfileBuilder, WidefieldImager, otf_defocus_um, otf_table_defocus_um, otf_window,
+    spectra_key,
 )
 from .slab_imaging import (
     SlabImager, SlabOptics, SlabPlan, cached_plan, exact_fits, haze_max_offset, specimen_thickness_um,
@@ -107,11 +108,19 @@ class ImagerCache:
             else:
                 self._imagers[key] = WidefieldImager(
                     setup, specimen, focus_range_um, stage_xy_um, otfs, None if ready.all() else ready,
+                    spectra_donor=self._spectra_donor(key),
                 )
             if ready.all():
                 self._builders.pop(key[:3], None)
         self.enforce_budget(keep_recent)
         return self._imagers[key]
+
+    def _spectra_donor(self, key: tuple) -> WidefieldImager | None:
+        """A cached imager whose specimen spectra this one can share (`imaging.spectra_key`): a
+        pinhole change then costs new optics only, not a second copy of the specimen."""
+        wanted = spectra_key(*key)
+        return next((im for k, im in self._imagers.items()
+                     if isinstance(im, WidefieldImager) and spectra_key(*k) == wanted), None)
 
     def optics(self, optics_key: tuple) -> tuple[np.ndarray | SlabOptics, np.ndarray] | None:
         """(OTFs, finished-plane mask) for (setup, specimen, focus range), finished or
@@ -232,10 +241,15 @@ class ImagerCache:
 
     @staticmethod
     def _memory_of(imagers, builders, profile_builders) -> float:
+        """Memory in MB, counting optics and specimen spectra that imagers share once."""
         unique_optics = {id(im.otfs): im.otfs.nbytes for im in imagers}
         unique_optics.update({id(_shared_optics(b)): _shared_optics(b).nbytes for b in builders})
-        profiles = sum(b.profiles.values.nbytes for b in profile_builders if b.done)
-        return (sum(im.own_memory_mb * 1e6 for im in imagers) + sum(unique_optics.values()) + profiles) / 1e6
+        profiles = sum(b.nbytes for b in profile_builders)
+        exact = [im for im in imagers if isinstance(im, WidefieldImager)]
+        spectra = dict(im.spectra_memory() for im in exact)
+        own = sum(im.image_memory_mb for im in exact) * 1e6 + sum(
+            im.own_memory_mb * 1e6 for im in imagers if not isinstance(im, WidefieldImager))
+        return (own + sum(spectra.values()) + sum(unique_optics.values()) + profiles) / 1e6
 
     def enforce_budget(self, keep_recent: int = 1) -> None:
         """Drop least recently used imagers until within the memory budget."""

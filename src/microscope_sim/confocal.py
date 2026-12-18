@@ -25,10 +25,36 @@ Model
   h_exc * h_em: that is the limit of a closed pinhole, which passes no light.)
 - **Airy units.** 1 AU = 1.22 lambda_det / NA, the diameter of the Airy disk to its first dark ring,
   at the sample. The same pinhole is a different number of AU with every lens and color.
-- Same simplifications as psf.py (scalar, uniform pupil, one wavelength each for excitation and
-  detection), plus linear excitation (no fluorophore saturation; CONFOCAL_PLAN technical check 5).
-- Not yet here: the spinning disk's crosstalk through neighbouring pinholes (next C0b step).
+- **Measured behaviour** (63x / 1.40 oil, 488 -> 520 nm; converged to < 0.2 % in radial step and
+  sub-samples): in-focus light 0.68 at 1 AU; axial on-axis width 1/1.29 of widefield at 1 AU,
+  1/1.44 for a closed pinhole (1/1.39 without the Stokes shift). The often quoted ~1.4 is the
+  closed-pinhole limit. Lateral width (FWHM) 191 nm widefield, 176 nm at 1 AU, 134 nm at 0.2 AU:
+  on the 63x camera grid (103 nm pixels) the lateral gain hardly shows, as on a real camera-based
+  confocal; a scanner shows it only zoomed in (C1b).
+
+Simplifications (each checked to be invisible or stated where it acts)
+---------------------------------------------------------------------
+- As psf.py: scalar, uniform pupil (also a uniformly filled excitation pupil), one wavelength each
+  for excitation and detection, no axial colour error of the lens. Linear excitation (no
+  fluorophore saturation; CONFOCAL_PLAN technical check 5).
+- **Depth (AUDIT A2):** the excitation spot is computed for the laser's own travel into the sample
+  (imaging.ProfileBuilder): at a depth step the laser has travelled the same distance as the
+  emission, which is more of its shorter wavelengths, so its spot is more aberrated. Reading it from
+  the emission's table instead would put the confocal peak 7 % off at 60 um and the section's light
+  16 % at 100 um (63x oil into water). The confocal PSF is then blended between depth steps like the
+  widefield one (depth.py, ~8 % in a peak between steps). A wrong immersion medium is exact too: each
+  wavelength has its own table (psf.table_wavelength_nm).
+- **Scattering (AUDIT A5, imaging.py):** a confocal's excitation is a focused beam, so its ballistic
+  part decays as exp(-z / l_exc) on top of the emission's exp(-z / l_em). The scattered emission (the
+  widefield glow, Gaussian of sigma = depth) is dropped: a 1 AU pinhole passes ~1e-4 of it.
+  Scattered excitation that lights molecules out of focus is not modelled (the pinhole rejects most
+  of their light as well).
+- Not here: the spinning disk's crosstalk through neighbouring pinholes (C2a, its own module).
 """
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy import sparse
@@ -36,6 +62,16 @@ from scipy import sparse
 from microscope_sim.psf import ScaledProfiles, psf_plane_energy_nm2
 
 AIRY_UNIT_FACTOR = 1.22  # 1 AU = 1.22 lambda / NA (Airy disk diameter to the first dark ring)
+_OVERLAP_ROWS_PER_STEP = 1024  # rows of the overlap matrix built per step (~50 ms natively)
+_PLANES_PER_STEP = 64  # planes multiplied by the overlap matrix per step
+
+
+@dataclass(frozen=True)
+class ConfocalOptics:
+    """What makes an imaging.ImagingSetup a point-scanning confocal (None there = widefield)."""
+
+    excitation_wavelength_nm: float
+    pinhole_au: float | None = 1.0  # pinhole diameter in Airy units; None = wide open (no sectioning)
 
 
 def airy_unit_nm(detection_wavelength_nm: float, numerical_aperture: float) -> float:
@@ -76,26 +112,36 @@ def ring_overlap_matrix(radial_step_nm: float, n_radii: int, radius_nm: float,
     over `subsamples` radii, so a bin that the disk's edge cuts counts with the part inside (a plain
     trapezoid sum misses ~4 % of a 1 AU disk at 10 nm steps). Only radii within `radius_nm` of r_i
     reach the disk, so K is a band, the same for every defocus plane: one sparse product per block
-    of planes.
+    of planes. Stored in float32: 2-5 MB at 1 AU on the app's grids, ~20 MB at 5 AU with the 10x
+    and 40x lenses, so it is built when needed and not kept (`ring_overlap_steps`).
     """
+    *_, matrix = ring_overlap_steps(radial_step_nm, n_radii, radius_nm, subsamples)
+    return matrix
+
+
+def ring_overlap_steps(radial_step_nm: float, n_radii: int, radius_nm: float,
+                       subsamples: int = 8) -> Iterator[sparse.csr_matrix | None]:
+    """`ring_overlap_matrix` in short steps: yields None after each block of rows, then the matrix."""
     rp_nm = np.arange(n_radii) * radial_step_nm
     offsets = ((np.arange(subsamples) + 0.5) / subsamples - 0.5) * radial_step_nm  # within one bin
     band = int(np.ceil(radius_nm / radial_step_nm)) + 2
     rows, cols, values = [], [], []
-    for i in range(n_radii):
-        first = 0 if rp_nm[i] < radius_nm + radial_step_nm else max(0, i - band)
-        j = np.arange(first, min(n_radii, i + band + 1))
-        sub = rp_nm[j, None] + offsets[None, :]
-        inside_bin = (sub >= 0.0) & (sub <= rp_nm[-1])  # bin 0 and the last bin are half bins
-        sub = np.where(inside_bin, sub, 0.0)
-        arc = _arc_inside_disk(float(rp_nm[i]), sub.ravel(), radius_nm).reshape(sub.shape)
-        weight = (arc * sub * inside_bin).mean(axis=1) * radial_step_nm
-        keep = weight > 0.0
-        rows.append(np.full(int(keep.sum()), i))
-        cols.append(j[keep])
-        values.append(weight[keep])
-    return sparse.csr_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
-                             shape=(n_radii, n_radii))
+    for start in range(0, n_radii, _OVERLAP_ROWS_PER_STEP):
+        for i in range(start, min(n_radii, start + _OVERLAP_ROWS_PER_STEP)):
+            first = 0 if rp_nm[i] < radius_nm + radial_step_nm else max(0, i - band)
+            j = np.arange(first, min(n_radii, i + band + 1))
+            sub = rp_nm[j, None] + offsets[None, :]
+            inside_bin = (sub >= 0.0) & (sub <= rp_nm[-1])  # bin 0 and the last bin are half bins
+            sub = np.where(inside_bin, sub, 0.0)
+            arc = _arc_inside_disk(float(rp_nm[i]), sub.ravel(), radius_nm).reshape(sub.shape)
+            weight = (arc * sub * inside_bin).mean(axis=1) * radial_step_nm
+            keep = weight > 0.0
+            rows.append(np.full(int(keep.sum()), i, dtype=np.intp))
+            cols.append(j[keep].astype(np.intp))
+            values.append(weight[keep].astype(np.float32))
+        yield None
+    yield sparse.csr_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
+                            shape=(n_radii, n_radii), dtype=np.float32)
 
 
 def pinhole_transmission(detection_rows: np.ndarray, overlap: sparse.csr_matrix, energy_nm2: float) -> np.ndarray:
@@ -124,25 +170,93 @@ def confocal_rows(excitation_rows: np.ndarray, detection_rows: np.ndarray, radia
 
 def confocal_profiles(excitation: ScaledProfiles, detection: ScaledProfiles, z_um: np.ndarray,
                       excitation_wavelength_nm: float, detection_wavelength_nm: float, numerical_aperture: float,
-                      pinhole_au: float) -> ScaledProfiles:
+                      pinhole_au: float | None, max_radius_nm: float) -> ScaledProfiles:
+    """`confocal_profile_steps` at once."""
+    *_, profiles = confocal_profile_steps(excitation, detection, z_um, excitation_wavelength_nm,
+                                          detection_wavelength_nm, numerical_aperture, pinhole_au, max_radius_nm)
+    return profiles
+
+
+def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles, z_um: np.ndarray,
+                           excitation_wavelength_nm: float, detection_wavelength_nm: float,
+                           numerical_aperture: float, pinhole_au: float | None,
+                           max_radius_nm: float) -> Iterator[ScaledProfiles | None]:
     """The point-scan PSF of one dye as a `ScaledProfiles` table in units of its detected wavelength,
     so `psf.PixelIntegrator(..., wavelength_nm=detection_wavelength_nm, ...)` integrates it over the
-    pixels unchanged.
+    pixels unchanged. Yields None after each short step, then the table.
 
     `excitation` / `detection`: widefield tables holding the defocus values z_um at the laser and the
-    detected wavelength (the same table when both hold them). The integrator divides by the widefield
-    plane energy E_det, so the values are h_c * E_det: each pixel then holds the integral of h_c over
-    its area.
+    detected wavelength (the same table when both hold them). `numerical_aperture`: the usable NA
+    (ImagingSetup.usable_numerical_aperture, lower with a wrong immersion medium; AUDIT A4).
+    `pinhole_au` None: wide open (T = 1). The integrator divides by the widefield plane energy E_det,
+    so the values are h_c * E_det: each pixel then holds the integral of h_c over its area.
+
+    `max_radius_nm`: the largest radius the pixels reach. The excitation table must reach it
+    (ValueError otherwise: ask the profile table for the laser wavelength on the same grid; AUDIT A3);
+    beyond it, outside every pixel, the table is zero.
     """
     z_um = np.unique(np.asarray(z_um, dtype=float))
     radial_step_nm = detection.radial_step * detection_wavelength_nm
     n_radii = detection.values.shape[1]
     r_nm = np.arange(n_radii) * radial_step_nm
-    detection_rows = detection.values[detection.rows(z_um, detection_wavelength_nm)]
     exc_grid_nm = np.arange(excitation.values.shape[1]) * excitation.radial_step * excitation_wavelength_nm
+    if exc_grid_nm[-1] < max_radius_nm or r_nm[-1] < max_radius_nm:
+        raise ValueError("the profile tables do not reach the pixels' largest radius")
     excitation_rows = np.stack([np.interp(r_nm, exc_grid_nm, row, right=0.0)
                                 for row in excitation.values[excitation.rows(z_um, excitation_wavelength_nm)]])
-    rows = confocal_rows(excitation_rows, detection_rows, radial_step_nm, excitation_wavelength_nm,
-                         detection_wavelength_nm, numerical_aperture, pinhole_au)
+    excitation_rows /= psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture)
+    if pinhole_au is not None:
+        detection_rows = detection.values[detection.rows(z_um, detection_wavelength_nm)]
+        for overlap in ring_overlap_steps(radial_step_nm, n_radii,
+                                          pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture)):
+            yield None
+        energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
+        for start in range(0, z_um.size, _PLANES_PER_STEP):
+            block = np.s_[start:start + _PLANES_PER_STEP]
+            excitation_rows[block] *= pinhole_transmission(detection_rows[block], overlap, energy)
+            yield None
     energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
-    return ScaledProfiles(detection.radial_step, z_um * 1000.0 / detection_wavelength_nm, rows * energy)
+    yield ScaledProfiles(detection.radial_step, z_um * 1000.0 / detection_wavelength_nm, excitation_rows * energy)
+
+
+# --- Quick preview (no diffraction integral) -------------------------------------------------------
+
+GAUSSIAN_CORE_SIGMA = 0.21  # in-focus core of a PSF as a Gaussian: sigma = 0.21 lambda / NA (Airy fit)
+
+
+@lru_cache(maxsize=32)
+def geometric_sigma_per_um(numerical_aperture: float, refractive_index: float) -> float:
+    """Gaussian sigma per um of defocus with the same integral of I^2 as the geometric defocus spot
+    of a uniform pupil (rays at r = z tan theta, sin theta = NA rho / n). That integral sets how much
+    of a defocused spot a pinhole passes; at high NA the spot is brighter in its middle than a
+    uniform disk (0.74 z at NA 1.40 oil instead of the disk's 1.19 z), at low NA both agree."""
+    rho = (np.arange(20000) + 0.5) / 20000
+    sine = numerical_aperture * rho / refractive_index
+    tangent = sine / np.sqrt(1.0 - sine**2)
+    intensity_z2 = rho / (np.pi * tangent * np.gradient(tangent, rho))  # I z^2 for unit light
+    return float(np.sqrt(1.0 / (4.0 * np.pi * np.mean(intensity_z2 * 2.0 * rho))))
+
+
+def gaussian_confocal(z_um: np.ndarray, excitation_wavelength_nm: float, detection_wavelength_nm: float,
+                      numerical_aperture: float, refractive_index: float,
+                      pinhole_au: float | None) -> tuple[np.ndarray, np.ndarray]:
+    """Quick-preview model of the point-scan PSF: (light per plane, lateral variance in um^2) at each z.
+
+    Excitation and detection spots are Gaussians (core GAUSSIAN_CORE_SIGMA lambda / NA plus the
+    geometric defocus spread); the pinhole, a disk of radius a, passes
+    g = 1 - exp(-a^2 / (2 (s_exc^2 + s_det^2))) of the light, and the spot is the product of the
+    excitation and the pinhole-widened detection Gaussian (a disk's variance per axis: a^2 / 4).
+    Against the exact engine (63x / 1.40, 0.5-5 AU) the plane light is within 7 % beyond 1 um of
+    focus and within 3 % beyond 2 um; in focus it is up to 30 % too high (no Airy rings) and at
+    0.25-0.5 um up to 37 % too low. Good for the second a preview is shown; never used for a
+    finished image.
+    """
+    z_um = np.abs(np.asarray(z_um, dtype=float))
+    spread_um2 = (geometric_sigma_per_um(numerical_aperture, refractive_index) * z_um) ** 2
+    exc_um2 = (GAUSSIAN_CORE_SIGMA * excitation_wavelength_nm / 1000.0 / numerical_aperture) ** 2 + spread_um2
+    det_um2 = (GAUSSIAN_CORE_SIGMA * detection_wavelength_nm / 1000.0 / numerical_aperture) ** 2 + spread_um2
+    if pinhole_au is None:
+        return np.ones_like(z_um), exc_um2
+    a_um = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture) / 1000.0
+    light = 1.0 - np.exp(-a_um**2 / (2.0 * (exc_um2 + det_um2)))
+    return light, 1.0 / (1.0 / exc_um2 + 1.0 / (det_um2 + a_um**2 / 4.0))

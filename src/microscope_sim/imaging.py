@@ -70,9 +70,13 @@ import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promote
 
 from microscope_sim import optics
 from microscope_sim.aberrations import has_depth_aberration, is_matched, usable_numerical_aperture
+from microscope_sim.confocal import ConfocalOptics, confocal_profile_steps, gaussian_confocal
 from microscope_sim.depth import add_scattered_glow, ballistic_fraction, blend
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
-from microscope_sim.psf import PixelIntegrator, ProfileRequest, scaled_profile_steps
+from microscope_sim.psf import (
+    PIXEL_QUADRATURE_NODES, PixelIntegrator, ProfileRequest, ScaledProfiles, max_grid_radius_nm,
+    scaled_profile_steps, table_wavelength_nm,
+)
 from microscope_sim.sampling import cubic_weights
 from microscope_sim.specimens import PointCloud, Specimen, add_bead_spectra, rasterize
 
@@ -102,6 +106,7 @@ class ImagingSetup:
     exact_beads: bool = True  # False for quick previews: beads drawn on the pixel grid (see below)
     sample_index: float | None = None  # refractive index of the sample; None = matched to the lens design
     depth_travel_waves: float = 0.0  # objective travel into the sample, in emission wavelengths (depth step)
+    confocal: ConfocalOptics | None = None  # point-scanning confocal (laser, pinhole); None = widefield
 
     @property
     def sample_refractive_index(self) -> float:
@@ -216,7 +221,16 @@ def otf_window(
 
 class ProfileBuilder:
     """The diffraction integral of one objective and lens medium, computed once
-    for several dyes (psf.ScaledProfiles), in short steps (`advance`)."""
+    for several dyes (psf.ScaledProfiles), in short steps (`advance`).
+
+    A table is keyed by (wavelength it is tied to, travel in its own wavelengths):
+    - with the right immersion medium one table serves every wavelength; with a wrong one each
+      wavelength needs its own (psf.table_wavelength_nm; AUDIT A1);
+    - a confocal dye also needs its laser's PSF (`ImagingSetup.confocal`), asked for on the same
+      grid so the excitation spot reaches the grid's corners (AUDIT A3). At a depth step the laser
+      has travelled the same distance, which is more of its (shorter) wavelengths: its own table
+      (AUDIT A2; read from the emission's table, the confocal peak would be 7 % off at 60 um and
+      the section's light 16 % at 100 um for 63x oil into water)."""
 
     def __init__(self, jobs: list[tuple[ImagingSetup, np.ndarray]]) -> None:
         """`jobs`: (setup, defocus_um) of every dye sharing the table (same objective, media and depth step)."""
@@ -227,25 +241,60 @@ class ProfileBuilder:
 
         if any(shared(s) != shared(first) for s, _ in jobs):
             raise ValueError("shared profiles need one objective, lens medium, sample and depth step")
-        requests = [ProfileRequest(s.emission_wavelength_nm, s.internal_pixel_size_nm, s.internal_padded_size_px,
-                                   tuple(np.asarray(dz, dtype=float))) for s, dz in jobs]
-        self.profiles = None
-        self._steps = scaled_profile_steps(first.objective, first.lens_medium, requests,
-                                           sample_index=first.sample_index,
-                                           depth_travel_waves=first.depth_travel_waves)
+        self._objective, self._lens_medium = first.objective, first.lens_medium
+        groups: dict[tuple, list[ProfileRequest]] = {}
+        for s, dz in jobs:
+            for wavelength_nm in _profile_wavelengths(s):
+                key = self._key(wavelength_nm, _travel_waves(s, wavelength_nm))
+                groups.setdefault(key, []).append(ProfileRequest(
+                    wavelength_nm, s.internal_pixel_size_nm, s.internal_padded_size_px,
+                    tuple(np.asarray(dz, dtype=float))))
+        self._tables: dict[tuple, ScaledProfiles] = {}
+        self._pending = [(key, scaled_profile_steps(first.objective, first.lens_medium, requests,
+                                                    sample_index=first.sample_index, depth_travel_waves=key[1]))
+                         for key, requests in groups.items()]
+
+    def _key(self, wavelength_nm: float, travel_waves: float) -> tuple:
+        return table_wavelength_nm(self._objective, self._lens_medium, wavelength_nm), round(travel_waves, 6)
 
     @property
     def done(self) -> bool:
-        return self.profiles is not None
+        return not self._pending
+
+    @property
+    def nbytes(self) -> int:
+        """Memory of the finished tables."""
+        return sum(t.values.nbytes for t in self._tables.values())
+
+    def table(self, setup: ImagingSetup, wavelength_nm: float) -> ScaledProfiles:
+        """The finished table holding this wavelength of this setup (its emission or its laser)."""
+        return self._tables[self._key(wavelength_nm, _travel_waves(setup, wavelength_nm))]
 
     def advance(self, time_budget_ms: float = math.inf) -> bool:
         """Work for up to `time_budget_ms` (one step at least). Returns True when done."""
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
-        while not self.done:
-            self.profiles = next(self._steps)
+        while self._pending:
+            key, steps = self._pending[0]
+            result = next(steps)
+            if result is not None:
+                self._tables[key] = result
+                self._pending.pop(0)
             if time.perf_counter() >= deadline_s:
                 break
         return self.done
+
+
+def _profile_wavelengths(setup: ImagingSetup) -> tuple[float, ...]:
+    """Wavelengths whose PSF a setup needs: the emission, plus the laser of a confocal."""
+    if setup.confocal is None:
+        return (setup.emission_wavelength_nm,)
+    return setup.emission_wavelength_nm, setup.confocal.excitation_wavelength_nm
+
+
+def _travel_waves(setup: ImagingSetup, wavelength_nm: float) -> float:
+    """The setup's objective travel into the sample, counted in wavelengths of `wavelength_nm`
+    (`depth_travel_waves` counts emission wavelengths)."""
+    return setup.depth_travel_waves * setup.emission_wavelength_nm / wavelength_nm
 
 
 class OtfBuilder:
@@ -292,6 +341,7 @@ class OtfBuilder:
         self.ready = np.zeros(self.defocus_um.size, dtype=bool)
         self.profiles = profiles or ProfileBuilder([(setup, self.table_defocus_um)])
         self._integrator = None
+        self._confocal_steps = None  # the point-scan table being built (confocal setups)
 
     @property
     def done(self) -> bool:
@@ -322,16 +372,32 @@ class OtfBuilder:
             if not self.profiles.done:
                 self.profiles.advance((deadline_s - time.perf_counter()) * 1000.0)
             elif self._integrator is None:
-                s = self.setup
-                self._integrator = PixelIntegrator(
-                    self.profiles.profiles, s.objective, s.lens_medium, s.emission_wavelength_nm,
-                    s.internal_pixel_size_nm, s.internal_padded_size_px, sample_index=s.sample_index,
-                )
+                table = self._psf_table()
+                if table is not None:
+                    s = self.setup
+                    self._integrator = PixelIntegrator(
+                        table, s.objective, s.lens_medium, s.emission_wavelength_nm,
+                        s.internal_pixel_size_nm, s.internal_padded_size_px, sample_index=s.sample_index,
+                    )
             else:
                 self._compute(self._next_planes(wanted))
             if time.perf_counter() >= deadline_s:
                 break
         return self.done
+
+    def _psf_table(self) -> ScaledProfiles | None:
+        """The PSF table of this dye: the widefield profiles, or for a confocal its point-scan table,
+        built in short steps from them (None until finished)."""
+        s = self.setup
+        if s.confocal is None:
+            return self.profiles.table(s, s.emission_wavelength_nm)
+        if self._confocal_steps is None:
+            exc_nm = s.confocal.excitation_wavelength_nm
+            self._confocal_steps = confocal_profile_steps(
+                self.profiles.table(s, exc_nm), self.profiles.table(s, s.emission_wavelength_nm), self.table_defocus_um,
+                exc_nm, s.emission_wavelength_nm, s.usable_numerical_aperture, s.confocal.pinhole_au,
+                max_grid_radius_nm(s.internal_padded_size_px, s.internal_pixel_size_nm, PIXEL_QUADRATURE_NODES))
+        return next(self._confocal_steps)
 
     def _compute(self, planes: np.ndarray) -> None:
         """Compute these table planes; mark every needed defocus they hold as ready."""
@@ -340,6 +406,16 @@ class OtfBuilder:
         for plane, quadrant in zip(planes, self._integrator.quadrants(self.table_defocus_um[planes])):
             self.otfs[plane] = sfft.dctn(quadrant, type=1)[rows]
             self.ready[self._table_index == plane] = True
+
+
+def spectra_key(setup: ImagingSetup, specimen: Specimen, focus_range_um, stage_xy_um) -> tuple:
+    """What an imager's specimen spectra depend on: not the pinhole (they are shared between a
+    confocal's pinhole steps), and in a clear specimen not the confocal at all (the scattering
+    weights are the only difference, `_lose_scattered_light`)."""
+    if setup.confocal is not None:
+        setup = replace(setup, confocal=None if specimen.scattering_length_um is None
+                        else replace(setup.confocal, pinhole_au=None))
+    return setup, specimen, focus_range_um, stage_xy_um
 
 
 def preview_setup(setup: ImagingSetup) -> ImagingSetup:
@@ -364,7 +440,9 @@ def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray, sampled: bool = F
     sigma_0 = 0.21 lambda / NA (best Gaussian fit to the Airy disk), plus the
     geometric defocus blur, sigma_g = |dz| NA / sqrt(n^2 - NA^2) / 2. Light is
     conserved (OTF = 1 at zero frequency); rings and the exact haze shape are
-    missing, which is fine for the second or so a preview is shown.
+    missing, which is fine for the second or so a preview is shown. A confocal
+    setup's planes hold the light its pinhole passes, g(z), with the narrower
+    confocal spot (confocal.gaussian_confocal states how close that is).
 
     With `sampled`, the Gaussian is sampled at the pixel centers (normalized to
     sum 1) and its discrete transform is used: a kernel that is positive
@@ -376,13 +454,19 @@ def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray, sampled: bool = F
     na, n = setup.usable_numerical_aperture, setup.sample_refractive_index
     pixel_um = setup.internal_pixel_size_nm / 1000.0
     size = setup.internal_padded_size_px
-    sigma0_um = 0.21 * setup.emission_wavelength_nm / 1000.0 / na
+    defocus_um = np.asarray(defocus_um, dtype=float)
+    if setup.confocal is None:
+        light = np.ones(defocus_um.size)
+        variances = ((0.21 * setup.emission_wavelength_nm / 1000.0 / na) ** 2
+                     + (np.abs(defocus_um) * na / math.sqrt(n**2 - na**2) / 2.0) ** 2)
+    else:  # confocal: plane light g(z) and the narrower spot (confocal.gaussian_confocal, its accuracy)
+        light, variances = gaussian_confocal(defocus_um, setup.confocal.excitation_wavelength_nm,
+                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au)
     otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
-    for i, dz_um in enumerate(defocus_um):
-        variance = sigma0_um**2 + (abs(dz_um) * na / math.sqrt(n**2 - na**2) / 2.0) ** 2
+    for i, variance in enumerate(variances):
         line = _sampled_gaussian_transfer(size, pixel_um, variance) if sampled else (
             np.exp(-2 * np.pi**2 * variance * sfft.fftfreq(size, d=pixel_um) ** 2))
-        otfs[i] = np.outer(line, line[:size // 2 + 1])
+        otfs[i] = light[i] * np.outer(line, line[:size // 2 + 1])
     return otfs
 
 
@@ -427,6 +511,7 @@ class WidefieldImager:
         stage_xy_um: tuple[float, float] = (0.0, 0.0),
         otfs: np.ndarray | None = None,
         otf_ready: np.ndarray | None = None,
+        spectra_donor: "WidefieldImager | None" = None,
     ) -> None:
         """`stage_xy_um` is the specimen point imaged at the field center
         (moving the stage). `otfs` may be shared from an imager with the same
@@ -434,7 +519,9 @@ class WidefieldImager:
         `otf_ready` (shared with an OtfBuilder still at work) marks the finished
         planes; focus positions whose OTFs are missing cannot be imaged yet.
         The OTF table holds `otf_table_defocus_um` (each |dz| once if the PSF
-        is mirror-symmetric in z)."""
+        is mirror-symmetric in z). `spectra_donor`: an imager with the same
+        `spectra_key`, whose specimen spectra are shared instead of computed
+        again (e.g. the other pinhole steps of a confocal)."""
         self.setup = setup
         self.stage_xy_um = stage_xy_um
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
@@ -442,9 +529,7 @@ class WidefieldImager:
         # Only beads on the internal grid (plus a margin) can reach the image.
         self._grid_half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
         in_view = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=self._grid_half_um + 1.0)
-        self._glow: np.ndarray | None = None  # scattered light, the same at every focus (depth.py)
-        self._specimen_spectra = self._compute_specimen_spectra(in_view)
-        self._changes: PointCloud | None = None
+        self._take_spectra(in_view, spectra_donor)
         self._min_offset = self._plane_lattice[0] - self._focus_lattice[-1]
         defocus_um = np.arange(self._min_offset, self._plane_lattice[-1] - self._focus_lattice[0] + 1) * setup.z_step_um
         self._mirrored = psf_mirror_symmetric(setup)
@@ -461,6 +546,17 @@ class WidefieldImager:
         self._steps: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}  # step -> (OTFs, ready, min offset)
         # step -> (OTFs, ready, focal planes) computed now: for an image at a focus whose steps are missing
         self.step_provider = None
+
+    def _take_spectra(self, in_view: Specimen, donor: "WidefieldImager | None") -> None:
+        """Compute the specimen spectra (and glow), or share the donor's with its changes so far."""
+        self._glow: np.ndarray | None = None  # scattered light, the same at every focus (depth.py)
+        self._changes: PointCloud | None = None
+        self._shares_spectra = donor is not None  # then copy before changing them (set_changes)
+        if donor is None:
+            self._specimen_spectra = self._compute_specimen_spectra(in_view)
+            return
+        donor._shares_spectra = True
+        self._specimen_spectra, self._glow, self._changes = donor._specimen_spectra, donor._glow, donor._changes
 
     def set_depth(self, steps_waves: np.ndarray, um_per_wave: float) -> None:
         """Depth steps (depth.py): each focus image blends the optics of the two steps around it. Step 0
@@ -518,6 +614,10 @@ class WidefieldImager:
         delta = Specimen("changes", clouds=tuple(parts)).translated(
             -self.stage_xy_um[0], -self.stage_xy_um[1], keep_beads_within_um=self._grid_half_um + 1.0)
         if any(len(c.fluorophores) for c in delta.clouds):
+            if self._shares_spectra:  # copy on write: the other imagers keep theirs
+                self._shares_spectra = False
+                self._specimen_spectra = self._specimen_spectra.copy()
+                self._glow = None if self._glow is None else self._glow.copy()
             self._specimen_spectra += self._compute_specimen_spectra(delta)
             self._image_cache.clear()
         self._changes = changes
@@ -535,8 +635,17 @@ class WidefieldImager:
     @property
     def own_memory_mb(self) -> float:
         """Memory of the specimen spectra and cached images (OTFs excluded, they may be shared)."""
-        image_bytes = sum(image.nbytes for image in self._image_cache.values())
-        return (self._specimen_spectra.nbytes + image_bytes) / 1e6
+        return self.image_memory_mb + self.spectra_memory()[1] / 1e6
+
+    @property
+    def image_memory_mb(self) -> float:
+        """Memory of the cached focus images only."""
+        return sum(image.nbytes for image in self._image_cache.values()) / 1e6
+
+    def spectra_memory(self) -> tuple[int, int]:
+        """(identity, bytes) of the specimen spectra (and glow), which imagers may share."""
+        glow = 0 if self._glow is None else self._glow.nbytes
+        return id(self._specimen_spectra), self._specimen_spectra.nbytes + glow
 
     @property
     def fully_prefetched(self) -> bool:
@@ -612,11 +721,19 @@ class WidefieldImager:
         return spectra
 
     def _lose_scattered_light(self, spectra: np.ndarray, scattering_length_um: float | None) -> None:
-        """Keep only the ballistic light in the plane spectra; add the scattered rest to the glow (depth.py)."""
-        ballistic = ballistic_fraction(self.z_planes_um, scattering_length_um, self.setup.emission_wavelength_nm)
+        """Keep only the ballistic light in the plane spectra; add the scattered rest to the glow (depth.py).
+        A confocal also loses the scattered part of its focused excitation, and its pinhole rejects
+        the glow (confocal.py, AUDIT A5)."""
+        s = self.setup
+        ballistic = ballistic_fraction(self.z_planes_um, scattering_length_um, s.emission_wavelength_nm)
+        if s.confocal is not None:
+            ballistic = ballistic * ballistic_fraction(self.z_planes_um, scattering_length_um,
+                                                       s.confocal.excitation_wavelength_nm)
         if np.all(ballistic == 1.0):
             return
-        s = self.setup
+        if s.confocal is not None:
+            spectra *= ballistic.astype(np.float32)[:, None, None]
+            return
         pixel_um, size = s.internal_pixel_size_nm / 1000.0, s.internal_padded_size_px
         f2 = sfft.fftfreq(size, pixel_um)[:, None] ** 2 + sfft.rfftfreq(size, pixel_um)[None, :] ** 2
         if self._glow is None:

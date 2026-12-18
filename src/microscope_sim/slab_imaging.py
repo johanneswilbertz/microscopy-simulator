@@ -371,6 +371,8 @@ class SlabOptics:
 
     def __init__(self, setup: ImagingSetup, plan: SlabPlan, max_offset: int,
                  profiles: ProfileBuilder | None = None, quick: bool = False) -> None:
+        if setup.confocal is not None:  # the far haze is widefield haze: confocal needs g(z) first
+            raise NotImplementedError("thick specimens in confocal come with C0c (CONFOCAL_PLAN)")
         self.setup, self.plan, self.max_offset, self.quick = setup, plan, max_offset, quick
         self._top = band_rows(setup)
         self._f_nodes = np.linspace(0.0, _haze_grid(setup, plan)[0].max(), HAZE_FREQUENCY_NODES)
