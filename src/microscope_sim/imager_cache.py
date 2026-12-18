@@ -24,6 +24,7 @@ from .imaging import (
 from .slab_imaging import (
     SlabImager, SlabOptics, SlabPlan, cached_plan, exact_fits, haze_max_offset, specimen_thickness_um,
 )
+from .depth_slab import SlabStepOptics
 from .presets import THICK_SPECIMEN_UM
 from .specimens import Specimen
 
@@ -53,8 +54,8 @@ def surely_exact(setup: ImagingSetup, specimen: Specimen, focus_range_um=None) -
 
 
 def _shared_optics(builder):
-    """What a builder shares with its imagers: the OTF array, or the SlabOptics itself."""
-    return builder if isinstance(builder, SlabOptics) else builder.otfs
+    """What a builder shares with its imagers: the OTF array, or the SlabOptics (SlabStepOptics) itself."""
+    return builder if isinstance(builder, (SlabOptics, SlabStepOptics)) else builder.otfs
 
 
 class ImagerCache:
@@ -127,7 +128,7 @@ class ImagerCache:
         still being computed; None if nothing was started. For a thick specimen:
         (SlabOptics, [done])."""
         builder = self._builders.get(optics_key)
-        if isinstance(builder, SlabOptics):
+        if isinstance(builder, (SlabOptics, SlabStepOptics)):
             return builder, np.array([builder.done])
         if builder is not None:
             return builder.otfs, builder.ready
@@ -168,6 +169,13 @@ class ImagerCache:
                                              half_rows=True)
         return self._builders[key]
 
+    def slab_step_builder(self, key: tuple, plan, max_offset: int) -> SlabStepOptics:
+        """The optics of one depth step of a thick specimen (depth_slab.py: its own near window, radial near
+        OTFs and haze), in short steps (started on first request). `key` as in `step_builder`."""
+        if key not in self._builders:
+            self._builders[key] = SlabStepOptics(key[0], plan, max_offset)
+        return self._builders[key]
+
     def _profile_builder(self, group: tuple[tuple, ...]) -> ProfileBuilder:
         if group not in self._profiles:
             self._profiles[group] = ProfileBuilder([(k[0], self._table_defocus_um(k)) for k in group])
@@ -203,6 +211,10 @@ class ImagerCache:
     def setups(self) -> list[ImagingSetup]:
         """Setups of all cached imagers and optics computations."""
         return [key[0] for key in self._imagers] + [key[0] for key in self._builders]
+
+    def cached(self, setup, specimen, focus_range_um=None, stage_xy_um=(0.0, 0.0)):
+        """The cached imager for exactly these settings, or None (nothing is computed)."""
+        return self._imagers.get((setup, specimen, focus_range_um, stage_xy_um))
 
     def has(self, setup, specimen, focus_range_um=None, stage_xy_um=(0.0, 0.0)) -> bool:
         """True if an imager for exactly these settings is cached (no setup needed)."""

@@ -589,6 +589,13 @@ IMMERSION_LIQUIDS: dict[str, tuple[str, str]] = {
 }
 
 
+DEPTH_DETAIL_NOTE = (
+    "**Simplified deep image:** focusing this deep spreads each point's light along the optical axis "
+    "(spherical aberration). To fit the browser's memory, the planes furthest along that smear show their "
+    "blur but not their faintest fine detail (up to {contrast_percent:.1f} % contrast). Show fewer colors "
+    "at once to keep all of it."
+)
+
 MEMORY_HEAVY_NOTE = (
     "**Large setup:** this view needs almost all the memory a browser tab can hold. One more color or "
     "a higher magnification may crash the tab. Show fewer colors at once to use less."

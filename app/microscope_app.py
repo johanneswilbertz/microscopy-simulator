@@ -1795,6 +1795,9 @@ def _(
                                kind="warn").text
     if microscope.memory_heavy(list(acquisitions.values())):  # always shown: the browser tab may crash
         _warning += mo.callout(mo.md(MEMORY_HEAVY_NOTE), kind="warn").text
+    _depth_note = microscope.depth_detail_note(list(acquisitions.values()))
+    if _depth_note:  # always shown: the simulation simplified what the image shows (AUDIT B22d)
+        _warning += mo.callout(mo.md(_depth_note), kind="info").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif not multi_channel and not microscope.excitation_reaches_sample(settings):  # always shown: explains the grain
