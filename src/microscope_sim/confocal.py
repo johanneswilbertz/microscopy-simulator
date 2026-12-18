@@ -59,7 +59,9 @@ from functools import lru_cache
 import numpy as np
 from scipy import sparse
 
-from microscope_sim.psf import ScaledProfiles, psf_plane_energy_nm2
+from scipy.special import j0
+
+from microscope_sim.psf import PSF_TAIL_RADII, ScaledProfiles, psf_plane_energy_nm2, radial_psf
 
 AIRY_UNIT_FACTOR = 1.22  # 1 AU = 1.22 lambda / NA (Airy disk diameter to the first dark ring)
 _OVERLAP_ROWS_PER_STEP = 1024  # rows of the overlap matrix built per step (~50 ms natively)
@@ -152,20 +154,22 @@ def pinhole_transmission(detection_rows: np.ndarray, overlap: sparse.csr_matrix,
 
 def confocal_rows(excitation_rows: np.ndarray, detection_rows: np.ndarray, radial_step_nm: float,
                   excitation_wavelength_nm: float, detection_wavelength_nm: float, numerical_aperture: float,
-                  pinhole_au: float) -> np.ndarray:
+                  pinhole_au: float | None) -> np.ndarray:
     """Point-scan confocal PSF h_c(r, z) = h_exc / E_exc * T on the radii j * radial_step_nm, (n_z, n_r).
 
     `excitation_rows` / `detection_rows`: widefield profiles (h(0, 0) = 1) at the laser and the
     detected wavelength, on the same radii and planes. h_c is per nm^2: its plane integral is the
-    fraction of a widefield plane's light that the confocal detects (<= 1).
+    fraction of a widefield plane's light that the confocal detects (<= 1). `pinhole_au` None: open (T = 1).
     """
+    excitation = np.atleast_2d(excitation_rows) / psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture)
+    if pinhole_au is None:
+        return excitation
     n_radii = np.shape(detection_rows)[-1]
     radius_nm = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture)
     overlap = ring_overlap_matrix(radial_step_nm, n_radii, radius_nm)
     transmission = pinhole_transmission(detection_rows, overlap,
                                         psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture))
-    return np.atleast_2d(excitation_rows) / psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture) \
-        * transmission
+    return excitation * transmission
 
 
 def confocal_profiles(excitation: ScaledProfiles, detection: ScaledProfiles, z_um: np.ndarray,
@@ -260,3 +264,101 @@ def gaussian_confocal(z_um: np.ndarray, excitation_wavelength_nm: float, detecti
     a_um = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture) / 1000.0
     light = 1.0 - np.exp(-a_um**2 / (2.0 * (exc_um2 + det_um2)))
     return light, 1.0 / (1.0 / exc_um2 + 1.0 / (det_um2 + a_um**2 / 4.0))
+
+
+# --- Far from focus: the haze of thick specimens (C0c, slab_imaging.py) -----------------------------
+
+FAR_KERNEL_MAX_X = 64.0  # f * |dz| beyond which the far-haze kernel is 0 (it is < 1e-4 of its peak there)
+FAR_KERNEL_NODES = 4096
+SMALL_PINHOLE = 0.1  # pinhole radius / spot radius below which the pinhole passes pi a^2 I (to ~1 %)
+
+
+def _geometric_spot(u: np.ndarray, numerical_aperture: float, refractive_index: float) -> np.ndarray:
+    """Geometric defocus spot of a uniform pupil at unit defocus: light per area (1 / um^2 at
+    |dz| = 1 um) at u = r / |dz| = tan(theta); the same shape at every wavelength. The energy per du is
+    proportional to u / (1 + u^2)^2 (slab_imaging's geometric haze), so the light per area is
+    proportional to 1 / (1 + u^2)^2, out to u_max = NA / sqrt(n^2 - NA^2)."""
+    u_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
+    energy = 0.5 * (1.0 - 1.0 / (1.0 + u_max**2))  # integral of u / (1 + u^2)^2 from 0 to u_max
+    return np.where(u <= u_max, 1.0 / (1.0 + u**2) ** 2 / (2.0 * np.pi * energy), 0.0)
+
+
+@lru_cache(maxsize=16)
+def _far_kernel(numerical_aperture: float, refractive_index: float) -> tuple[np.ndarray, np.ndarray]:
+    """(x, Phi(x)): Phi(x) = integral of I1(u)^2 J0(2 pi x u) 2 pi u du for the unit-defocus spot I1,
+    so that the far transfer is pi a^2 / dz^2 Phi(f |dz|) (`far_confocal_transfer`)."""
+    u_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
+    n_u = int(64 + 8 * FAR_KERNEL_MAX_X * u_max)
+    u = (np.arange(n_u) + 0.5) * (u_max / n_u)
+    weight = _geometric_spot(u, numerical_aperture, refractive_index) ** 2 * 2.0 * np.pi * u * (u_max / n_u)
+    x = np.linspace(0.0, FAR_KERNEL_MAX_X, FAR_KERNEL_NODES)
+    return x, np.concatenate([j0(2.0 * np.pi * np.multiply.outer(x[i:i + 512], u)) @ weight
+                              for i in range(0, x.size, 512)])
+
+
+def far_confocal_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_aperture: float,
+                          refractive_index: float, pinhole_radius_um: float | None) -> np.ndarray:
+    """Transfer function of a far-defocused plane in a point-scan confocal (geometric optics), with
+    the plane's light g(dz) at f = 0 (not 1 as in widefield: that shortfall is the sectioning).
+
+    The excitation and the emission spot have the same geometric shape I, much wider than the pinhole:
+    the pinhole passes pi a^2 I_em(r) of the light from r, so h_c = pi a^2 I^2 and
+    g = pi a^2 integral I^2 dA, falling as 1 / dz^2. Open pinhole: h_c = I_exc (g = 1). A pinhole
+    wider than SMALL_PINHOLE of the spot (only > ~5 AU at 10x near the geometric limit) is
+    integrated exactly on a radial grid instead.
+    """
+    f_per_um = np.asarray(f_per_um, dtype=float)
+    d_um = abs(defocus_um)
+    u_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
+    spot_um = d_um * u_max
+    if pinhole_radius_um is not None and pinhole_radius_um < SMALL_PINHOLE * spot_um:
+        x, phi = _far_kernel(numerical_aperture, refractive_index)
+        return np.pi * pinhole_radius_um**2 / d_um**2 * np.interp(f_per_um * d_um, x, phi, right=0.0)
+    n_r = int(64 + 8 * f_per_um.max() * spot_um)
+    step_um = spot_um / n_r
+    r_um = np.arange(n_r + 1) * step_um
+    spot = _geometric_spot(r_um / d_um, numerical_aperture, refractive_index) / d_um**2
+    if pinhole_radius_um is not None:
+        spot = spot * (ring_overlap_matrix(step_um, r_um.size, pinhole_radius_um) @ spot)
+    return _hankel(f_per_um, r_um, spot)
+
+
+def _hankel(f_per_um: np.ndarray, r_um: np.ndarray, profile: np.ndarray) -> np.ndarray:
+    """2D Fourier transform of a radial profile on r_j = j * step: sum of profile J0(2 pi f r) times the
+    area of each sample's ring, 2 pi r_j step (the center sample: its disk of radius step / 2)."""
+    step_um = r_um[1] - r_um[0]
+    weight = profile * np.where(r_um == 0.0, np.pi * (step_um / 2.0) ** 2, 2.0 * np.pi * r_um * step_um)
+    return np.concatenate([j0(2.0 * np.pi * np.multiply.outer(f_per_um[i:i + 256], r_um)) @ weight
+                           for i in range(0, f_per_um.size, 256)])
+
+
+def diffraction_confocal_transfer(f_per_um: np.ndarray, defocus_um: float, excitation_wavelength_nm: float,
+                                  detection_wavelength_nm: float, numerical_aperture: float,
+                                  refractive_index: float, pinhole_au: float | None) -> np.ndarray:
+    """Transfer function of a plane `defocus_um` from focus, with its light g at f = 0, from the exact
+    radial Debye PSFs (few waves of defocus, where geometric optics is not yet good)."""
+    return diffraction_confocal_transfers(f_per_um, np.array([defocus_um]), excitation_wavelength_nm,
+                                          detection_wavelength_nm, numerical_aperture, refractive_index,
+                                          pinhole_au)[0]
+
+
+def diffraction_confocal_transfers(f_per_um: np.ndarray, defocus_um: np.ndarray, excitation_wavelength_nm: float,
+                                   detection_wavelength_nm: float, numerical_aperture: float,
+                                   refractive_index: float, pinhole_au: float | None) -> np.ndarray:
+    """`diffraction_confocal_transfer` for several defocus values at once, shape (n_defocus, n_f): one
+    radial grid (wide enough for the largest), one diffraction integral and one pinhole overlap matrix."""
+    defocus_um = np.atleast_1d(np.asarray(defocus_um, dtype=float))
+    f_per_um = np.asarray(f_per_um, dtype=float)
+    tan_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
+    step_nm = detection_wavelength_nm / (16.0 * numerical_aperture)  # light within 0.2 % (1 % in focus)
+    r_max_nm = (np.abs(defocus_um).max() * 1000.0 * tan_max
+                + PSF_TAIL_RADII * detection_wavelength_nm / numerical_aperture)
+    r_nm = np.arange(int(r_max_nm / step_nm) + 1) * step_nm
+    rows = confocal_rows(radial_psf(r_nm, defocus_um, excitation_wavelength_nm, numerical_aperture, refractive_index),
+                         radial_psf(r_nm, defocus_um, detection_wavelength_nm, numerical_aperture, refractive_index),
+                         step_nm, excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture,
+                         pinhole_au) * 1e6  # per nm^2 -> per um^2
+    r_um = r_nm / 1000.0
+    transfers = np.stack([_hankel(f_per_um, r_um, row) for row in rows])
+    light = np.array([_hankel(np.zeros(1), r_um, row)[0] for row in rows])
+    return transfers / np.maximum(light, 1.0)[:, None]  # an open pinhole's sum may overshoot 1 by ~0.1 %: g <= 1

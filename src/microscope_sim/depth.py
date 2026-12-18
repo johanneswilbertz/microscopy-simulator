@@ -36,7 +36,8 @@ Both depend only on the depth of the emitter, so they are applied once, when
 the specimen planes are drawn, and cost nothing while focusing.
 Widefield excitation is a broad field: scattering redistributes it but hardly
 weakens it, so it is not attenuated (absorption is small in these samples).
-(A confocal pinhole will reject the scattered glow: the same split serves C0.)
+A confocal's pinhole rejects the scattered glow, and its focused laser loses its scattered part too
+(`detected_ballistic_fraction`, confocal.py).
 """
 
 import numpy as np
@@ -95,6 +96,17 @@ def ballistic_fraction(z_um: np.ndarray, scattering_length_um: float | None, wav
         return np.ones_like(z_um)
     length_um = scattering_length_um * (wavelength_nm / 520.0) ** SCATTERING_WAVELENGTH_EXPONENT
     return np.exp(-z_um / length_um)
+
+
+def detected_ballistic_fraction(z_um: np.ndarray, scattering_length_um: float | None, emission_nm: float,
+                                confocal_excitation_nm: float | None = None) -> np.ndarray:
+    """Share of a plane's light that reaches the image sharp: the unscattered emission, and in a
+    confocal (`confocal_excitation_nm` given) also only the unscattered part of the focused laser
+    excites at the focus (confocal.py, AUDIT A5)."""
+    ballistic = ballistic_fraction(z_um, scattering_length_um, emission_nm)
+    if confocal_excitation_nm is not None:
+        ballistic = ballistic * ballistic_fraction(z_um, scattering_length_um, confocal_excitation_nm)
+    return ballistic
 
 
 def add_scattered_glow(glow: np.ndarray, spectra: np.ndarray, scattered: np.ndarray, z_um: np.ndarray,

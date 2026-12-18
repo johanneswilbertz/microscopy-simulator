@@ -71,7 +71,7 @@ import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promote
 from microscope_sim import optics
 from microscope_sim.aberrations import has_depth_aberration, is_matched, usable_numerical_aperture
 from microscope_sim.confocal import ConfocalOptics, confocal_profile_steps, gaussian_confocal
-from microscope_sim.depth import add_scattered_glow, ballistic_fraction, blend
+from microscope_sim.depth import add_scattered_glow, blend, detected_ballistic_fraction
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import (
     PIXEL_QUADRATURE_NODES, PixelIntegrator, ProfileRequest, ScaledProfiles, max_grid_radius_nm,
@@ -725,10 +725,8 @@ class WidefieldImager:
         A confocal also loses the scattered part of its focused excitation, and its pinhole rejects
         the glow (confocal.py, AUDIT A5)."""
         s = self.setup
-        ballistic = ballistic_fraction(self.z_planes_um, scattering_length_um, s.emission_wavelength_nm)
-        if s.confocal is not None:
-            ballistic = ballistic * ballistic_fraction(self.z_planes_um, scattering_length_um,
-                                                       s.confocal.excitation_wavelength_nm)
+        ballistic = detected_ballistic_fraction(self.z_planes_um, scattering_length_um, s.emission_wavelength_nm,
+                                                s.confocal and s.confocal.excitation_wavelength_nm)
         if np.all(ballistic == 1.0):
             return
         if s.confocal is not None:
