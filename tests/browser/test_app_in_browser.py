@@ -24,7 +24,7 @@ from PIL import Image
 from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
 from microscope_sim.didactic_help import DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP
-from microscope_sim.microscope import SPECIMEN_FACTORIES
+from microscope_sim.microscope import CYTOSKELETON, SPECIMEN_FACTORIES
 
 pytestmark = pytest.mark.browser
 
@@ -89,6 +89,30 @@ def test_multi_channel_shows_a_color_overlay(app):
     app.radio("Acquisition", "Single channel")
     app.settle(before, CHANGE_S, "single channel")
 
+
+def _channel_label(name: str) -> str:
+    return HELP["channel_on"].label.format(channel=name, laser_nm=presets.CHANNELS[name].laser_nm)
+
+
+def test_a_new_specimen_switches_on_its_channels_and_keeps_multi_channel(app):
+    """G1: the cytoskeleton starts with Cy5 (its microtubules) instead of mCherry, the fixed cells with
+    mCherry again; the specimen change keeps multi-channel mode (only the channel cards restart)."""
+    app.tab("Settings")
+    _choose(app, "Specimen", CYTOSKELETON, PREPARE_S)
+    app.tab("Light")
+    before = app.image_signature()
+    app.radio("Acquisition", "Multi-channel")
+    app.settle(before, PREPARE_S, "multi-channel cytoskeleton")
+    assert app.is_checked(_channel_label("Cy5")) and not app.is_checked(_channel_label("mCherry"))
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.tab("Light")
+    app.wait(lambda: app.is_checked(_channel_label("mCherry")) and not app.is_checked(_channel_label("Cy5")),
+             CHANGE_S, "the fixed cells' channels")
+    assert len(app.thumbnails()) >= 3  # still multi-channel: one thumbnail per channel
+    before = app.image_signature()
+    app.radio("Acquisition", "Single channel")
+    app.settle(before, CHANGE_S, "single channel")
 
 def test_transmitted_light_in_every_condenser_position(app):
     before = app.image_signature()

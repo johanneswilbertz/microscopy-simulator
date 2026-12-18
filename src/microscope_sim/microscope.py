@@ -77,11 +77,12 @@ from .arabidopsis import arabidopsis_cotyledon
 WORM = "C. elegans, live adult (muscle GFP, nuclear mCherry)"
 ZEBRAFISH = "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)"
 ARABIDOPSIS = "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)"
+CYTOSKELETON = "Fixed cells, cytoskeleton (DAPI, actin, tubulin)"
 
 SPECIMEN_FACTORIES = {
     "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
     "Live cells (Hoechst, EGFP, mito-mCherry)": lambda: live_cell_culture(seed=1),
-    "Fixed cells, cytoskeleton (DAPI, actin, tubulin)": lambda: cytoskeleton_culture(seed=1),
+    CYTOSKELETON: lambda: cytoskeleton_culture(seed=1),
     "Multi-color beads (sub-resolution)": lambda: bead_slide(
         250, field_um=340.0, seed=1, labels=("DAPI", "EGFP", "mCherry"),
     ),
@@ -94,6 +95,18 @@ SPECIMEN_FACTORIES = {
 }
 # Stage travel (+/- um from the slide center) for specimens larger than the usual field.
 STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM, ZEBRAFISH: ZEBRAFISH_STAGE_LIMIT_UM}
+
+
+# Multi-channel cards switched on when a specimen is chosen (AUDIT G1): the channels its labels need.
+# Most specimens use DAPI, GFP and mCherry (in the worm, fish and leaf the DAPI channel shows their
+# autofluorescence, part of the lesson); the cytoskeleton's microtubules carry Alexa 647 (Cy5 cube).
+DEFAULT_CHANNELS: tuple[str, ...] = ("DAPI", "GFP", "mCherry")
+SPECIMEN_CHANNELS: dict[str, tuple[str, ...]] = {CYTOSKELETON: ("DAPI", "GFP", "Cy5")}
+
+
+def default_channels(specimen_name: str) -> tuple[str, ...]:
+    """Channels switched on in multi-channel mode when this specimen is chosen."""
+    return SPECIMEN_CHANNELS.get(specimen_name, DEFAULT_CHANNELS)
 
 
 def stage_limit_um(specimen_name: str) -> float:

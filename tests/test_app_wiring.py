@@ -73,7 +73,7 @@ def test_display_controls_are_not_in_the_acquisition_dictionary():
 
 # Controls a student sets by hand: rebuilding one returns it to its start value.
 STUDENT_SETTINGS = {
-    "controls", "specimen_menu", "microscope_menu", "immersion", "display_range", "photobleaching", "shutter",
+    "controls", "channel_controls", "specimen_menu", "microscope_menu", "immersion", "display_range", "photobleaching", "shutter",
     "zstack_mode", "acquire_button", "control_tabs", "results_item", "results_view",
 }
 
@@ -87,3 +87,11 @@ def test_moving_the_stage_rebuilds_no_student_control():
     assert not downstream & STUDENT_SETTINGS, downstream & STUDENT_SETTINGS
     assert "view_tabs" not in downstream  # nor is the whole page rebuilt on every drag
 
+
+
+def test_a_new_specimen_resets_only_the_channel_cards():
+    """G1: choosing a specimen switches on the channels its labels need (the cytoskeleton's Cy5), so the
+    channel cards are rebuilt with it; the other imaging controls (multi-channel mode, lamp, ...) stay."""
+    downstream = _downstream({"specimen_menu"})
+    assert "channel_controls" in downstream
+    assert "controls" not in downstream
