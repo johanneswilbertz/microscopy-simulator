@@ -50,7 +50,7 @@ On both, every commit, push, PR and merge still needs the user's approval. After
   spherical aberration growing with focus travel when the lens medium differs from the sample (all
   specimens), exact PSFs at depth steps of equal aberration growth (`depth.py`), blended between steps
   and attached to one imager per dye; best-focus focal shift (63x oil into water 0.74); light scattered
-  out of the image as a wide glow (placeholder scattering lengths in `presets.py`). Tests:
+  out of the image as a wide glow (assumed scattering lengths in `presets.py`, K2). Tests:
   `test_depth_aberration.py`, `test_depth_steps.py`, `test_sample_losses.py`.
 - **F1 Report a problem** (`feat/f1-report-problem`, 2026-12-15, details in AUDIT): header button,
   panel with *Open on GitHub* (issue form `bug_from_app.yml`, report in the link) and *Copy report*.
@@ -162,8 +162,9 @@ S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. S1, B23 and B22 are 
   built), the 40x / 1.20 W in the same spot (stays sharp), a deep Z-stack (each new depth step costs
   ~5-35 s natively at 63x in the zebrafish while a stack records; ask whether that is acceptable or
   whether stacks should build steps ahead).
-- **To verify with the user:** the scattering lengths at 520 nm in `presets.py` (agarose 1.5 mm, worm
-  200 um, zebrafish 150 um, leaf 50 um: placeholders) and the glow width (sigma = depth).
+- **Decided (user, 2026-12-18, AUDIT K2):** the scattering lengths at 520 nm (agarose 1.5 mm, worm
+  200 um, zebrafish 150 um, leaf 50 um), the glow width (sigma = depth) and l ~ lambda stay, labelled
+  as assumptions: no direct measurements exist at 520 nm for these specimens.
 - **Figure 8 layout** (not yet asked): part A is four panels wide (2102 px), against the D1 rule of at
   most three; a 2 x 2 part A would bring it to ~1440 px. Re-rendering takes ~16 min on A.
 - **Then stop and ask before C0b** (confocal PSF engine, CONFOCAL_PLAN §C0b).

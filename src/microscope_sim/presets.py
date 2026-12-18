@@ -652,19 +652,24 @@ THICK_SPECIMEN_UM: float = 20.0
 FOCUS_MARGIN_ABOVE_UM: float = 3.5
 
 # Light lost in thick samples (depth.py, B22c). Scattering length of the emitted light at 520 nm:
-# the depth over which the unscattered (ballistic) light falls to 1/e. TO VERIFY: placeholders of
-# the right order of magnitude (clear agarose ~mm; embryos and worms ~100-200 um; leaves with air
-# spaces tens of um).
+# the depth over which the light that still forms a sharp image falls to 1/e. ASSUMPTIONS (decided
+# with the user, 2026-12-18, AUDIT K2): no direct measurement at 520 nm exists for these specimens,
+# so the values are order-of-magnitude choices: clear agarose ~mm; transparent embryos and worms
+# ~100-200 um; leaves tens of um, because the air spaces between mesophyll cells dominate (filling
+# them with perfluorodecalin roughly doubles the confocal imaging depth, Littlejohn et al. 2010,
+# New Phytol. 186:1018). This is an effective length for image loss, not the scattering mean free
+# path: tissue scatters mostly forward (g ~ 0.8-0.9), so one scattering event blurs little. For
+# C. elegans an angle-resolved fit gives a mean free path of ~12 um with g ~ 0.83 (PMC13253194).
 SCATTERING_LENGTH_520NM_UM: dict[str, float] = {
     "agarose gel": 1500.0,
     "C. elegans": 200.0,
     "zebrafish embryo": 150.0,
     "Arabidopsis cotyledon": 50.0,
 }
-# Scattering length ~ wavelength^b: red light reaches deeper (tissue b ~ 0.5-1.5; TO VERIFY).
+# Scattering length ~ wavelength^b: red light reaches deeper (tissue b ~ 0.5-1.5; assumption, AUDIT K2).
 SCATTERING_WAVELENGTH_EXPONENT: float = 1.0
 # Scattered light still reaches the camera, as a glow spread over about its depth
-# (Gaussian sigma = GLOW_SPREAD x depth; TO VERIFY).
+# (Gaussian sigma = GLOW_SPREAD x depth; assumption, AUDIT K2).
 GLOW_SPREAD: float = 1.0
 
 # Focus drive: like on a real stand, the coarse and fine knobs turn the same
