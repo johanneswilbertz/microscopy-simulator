@@ -101,6 +101,7 @@ from scipy.special import j0
 
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
+    glow_weights,
 )
 from .depth import add_scattered_glow, blend, detected_ballistic_fraction
 from .presets import THICK_SPECIMEN_UM
@@ -341,7 +342,7 @@ def _geometric_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: f
     na, n = _usable_na_and_index(setup)
     pinhole_um = _pinhole_radius_um(setup)
     if pinhole_um is not None:
-        return far_confocal_transfer(f_per_um, defocus_um, na, n, pinhole_um)
+        return far_confocal_transfer(f_per_um, defocus_um, na, n, pinhole_um, setup.confocal.disk_pitch_ratio)
     u_max = tan_max(setup)
     samples = int(64 + 8 * f_per_um.max() * abs(defocus_um) * u_max)
     u = (np.arange(samples) + 0.5) * (u_max / samples)
@@ -355,7 +356,8 @@ def _diffraction_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um:
     na, n = _usable_na_and_index(setup)
     if setup.confocal is not None:
         return diffraction_confocal_transfer(f_per_um, defocus_um, setup.confocal.excitation_wavelength_nm,
-                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au)
+                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au,
+                                             setup.confocal.disk_pitch_ratio)
     wavelength_um = setup.emission_wavelength_nm / 1000.0
     step_um = wavelength_um / (8 * na)
     r_max_um = abs(defocus_um) * tan_max(setup) + PSF_TAIL_RADII * wavelength_um / na
@@ -488,7 +490,8 @@ class SlabOptics:
             return [haze_transfer(s, self._f_nodes, self._d_nodes[first])]
         na, n = _usable_na_and_index(s)
         return list(diffraction_confocal_transfers(self._f_nodes, np.array(batch), s.confocal.excitation_wavelength_nm,
-                                                   s.emission_wavelength_nm, na, n, s.confocal.pinhole_au))
+                                                   s.emission_wavelength_nm, na, n, s.confocal.pinhole_au,
+                                                   s.confocal.disk_pitch_ratio))
 
 
 def _pack(spectra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -725,11 +728,12 @@ class SlabImager:
             spectra = sfft.rfft2(rasterize(part, s.internal_pixel_size_nm * q, coarse, planes_um))
             band = spectra[:, rows, :top] * phase[rows, :top].astype(np.complex64)
             ballistic = self._ballistic[start:start + COARSE_BLOCK_PLANES]
-            if np.any(ballistic < 1.0) and s.confocal is None:  # scattered light: the glow (depth.py)
+            weights = glow_weights(s, ballistic)  # scattered light: the glow (depth.py); a point scan rejects it
+            if np.any(weights > 0.0):
                 if self._glow is None:
                     self._glow = np.zeros(band.shape[1:], dtype=np.complex64)
-                add_scattered_glow(self._glow, band, 1.0 - ballistic, planes_um, f2)
-            band *= ballistic[:, None, None]  # a confocal's pinhole rejects the glow
+                add_scattered_glow(self._glow, band, weights, planes_um, f2)
+            band *= ballistic[:, None, None]
             pairs, factors = _pack(band)
             packed.append(pairs)
             scales.append(factors)

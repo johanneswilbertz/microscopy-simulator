@@ -22,8 +22,11 @@ N_WATER = WATER.refractive_index
 
 
 def _setup(lens=OIL_63X, confocal=False, size_px=256, lens_medium=OIL):
+    """`confocal`: False (widefield), True (point scan, 1 AU) or "disk" (spinning disk, 1.6 AU, pitch 10)."""
+    optics = (None if not confocal else ConfocalOptics(EXC_NM, 1.6, 10.0) if confocal == "disk"
+              else ConfocalOptics(EXC_NM, 1.0))
     return ImagingSetup(OBJECTIVES[lens], EM_NM, image_size_px=size_px, padding_px=32, lens_medium=lens_medium,
-                        sample_index=N_WATER, confocal=ConfocalOptics(EXC_NM, 1.0) if confocal else None)
+                        sample_index=N_WATER, confocal=optics)
 
 
 def _step(setup, travel_um, thickness_um=100.0):
@@ -89,7 +92,7 @@ def test_a_tight_budget_shortens_the_window_and_reports_it():
     assert tight.detail_lost > OUT_OF_BAND_CONTRAST
 
 
-@pytest.mark.parametrize("confocal", [False, True], ids=["widefield", "confocal"])
+@pytest.mark.parametrize("confocal", [False, True, "disk"], ids=["widefield", "confocal", "disk"])
 def test_near_and_haze_light_agree_at_the_window_edges(confocal):
     """Technical check 2 for depth steps: just beyond the window the haze (interpolated between its nodes)
     gives a plane the light the exact radial OTF gives it, within 2 % (measured <= 0.4 %, one 1.9 %)."""

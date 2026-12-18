@@ -49,7 +49,10 @@ Simplifications (each checked to be invisible or stated where it acts)
   widefield glow, Gaussian of sigma = depth) is dropped: a 1 AU pinhole passes ~1e-4 of it.
   Scattered excitation that lights molecules out of focus is not modelled (the pinhole rejects most
   of their light as well).
-- Not here: the spinning disk's crosstalk through neighbouring pinholes (C2a, its own module).
+- **Spinning disk (C2a, spinning_disk.py):** `ConfocalOptics.disk_pitch_ratio` makes the same
+  setup a Nipkow disk with a camera: h_sd = h_em / E_em * S, S the lattice-periodized share of the
+  excitation inside a pinhole (the crosstalk through neighbouring pinholes; far from focus the fill
+  factor F times the widefield haze). Its glow is F times the widefield one.
 """
 
 from collections.abc import Iterator
@@ -62,18 +65,39 @@ from scipy import sparse
 from scipy.special import j0
 
 from microscope_sim.psf import PSF_TAIL_RADII, ScaledProfiles, psf_plane_energy_nm2, radial_psf
+from microscope_sim.spinning_disk import SHELL_FREQUENCY_MARGIN, LatticeSum, disk_rows, fill_factor, support_radii
 
 AIRY_UNIT_FACTOR = 1.22  # 1 AU = 1.22 lambda / NA (Airy disk diameter to the first dark ring)
 _OVERLAP_ROWS_PER_STEP = 1024  # rows of the overlap matrix built per step (~50 ms natively)
 _PLANES_PER_STEP = 64  # planes multiplied by the overlap matrix per step
+_DISK_PLANES_PER_STEP = 16  # a spinning disk's lattice sum per step (~0.15 s at 40x / 1.20 W, 1155 shells)
 
 
 @dataclass(frozen=True)
 class ConfocalOptics:
-    """What makes an imaging.ImagingSetup a point-scanning confocal (None there = widefield)."""
+    """What makes an imaging.ImagingSetup a confocal (None there = widefield): a point scan, or with
+    `disk_pitch_ratio` a spinning disk with a camera (spinning_disk.py)."""
 
     excitation_wavelength_nm: float
     pinhole_au: float | None = 1.0  # pinhole diameter in Airy units; None = wide open (no sectioning)
+    disk_pitch_ratio: float | None = None  # spinning disk: pinhole pitch in pinhole diameters (None: point scan)
+
+    def __post_init__(self) -> None:
+        if self.disk_pitch_ratio is not None and self.pinhole_au is None:
+            raise ValueError("a spinning disk has pinholes (pinhole_au None is a point scan's open pinhole)")
+
+    @property
+    def fill_factor(self) -> float | None:
+        """The disk's share of pinhole area (None: point scan)."""
+        return None if self.disk_pitch_ratio is None else fill_factor(self.disk_pitch_ratio)
+
+
+def disk_lattice(r_nm: np.ndarray, pinhole_au: float, disk_pitch_ratio: float, excitation_wavelength_nm: float,
+                 detection_wavelength_nm: float, numerical_aperture: float) -> LatticeSum:
+    """The pinhole lattice sum of a spinning disk on these radii (shells up to the laser spot's cutoff)."""
+    radius_nm = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture)
+    return LatticeSum(r_nm, radius_nm, 2.0 * radius_nm * disk_pitch_ratio,
+                      SHELL_FREQUENCY_MARGIN * 2.0 * numerical_aperture / excitation_wavelength_nm)
 
 
 def airy_unit_nm(detection_wavelength_nm: float, numerical_aperture: float) -> float:
@@ -154,8 +178,9 @@ def pinhole_transmission(detection_rows: np.ndarray, overlap: sparse.csr_matrix,
 
 def confocal_rows(excitation_rows: np.ndarray, detection_rows: np.ndarray, radial_step_nm: float,
                   excitation_wavelength_nm: float, detection_wavelength_nm: float, numerical_aperture: float,
-                  pinhole_au: float | None) -> np.ndarray:
-    """Point-scan confocal PSF h_c(r, z) = h_exc / E_exc * T on the radii j * radial_step_nm, (n_z, n_r).
+                  pinhole_au: float | None, disk_pitch_ratio: float | None = None) -> np.ndarray:
+    """Point-scan confocal PSF h_c(r, z) = h_exc / E_exc * T on the radii j * radial_step_nm, (n_z, n_r);
+    with `disk_pitch_ratio` the spinning disk's h_sd = h_em / E_em * S (spinning_disk.py).
 
     `excitation_rows` / `detection_rows`: widefield profiles (h(0, 0) = 1) at the laser and the
     detected wavelength, on the same radii and planes. h_c is per nm^2: its plane integral is the
@@ -167,26 +192,63 @@ def confocal_rows(excitation_rows: np.ndarray, detection_rows: np.ndarray, radia
     n_radii = np.shape(detection_rows)[-1]
     radius_nm = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture)
     overlap = ring_overlap_matrix(radial_step_nm, n_radii, radius_nm)
-    transmission = pinhole_transmission(detection_rows, overlap,
-                                        psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture))
-    return excitation * transmission
+    detection_energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
+    if disk_pitch_ratio is not None:
+        r_nm = np.arange(n_radii) * radial_step_nm
+        lattice = disk_lattice(r_nm[:support_radii(r_nm, excitation, detection_rows)], pinhole_au, disk_pitch_ratio,
+                               excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
+        share = np.asarray((overlap @ excitation.T).T)  # g: the excitation's share inside a pinhole
+        return disk_rows(share, detection_rows, lattice, detection_energy)
+    return excitation * pinhole_transmission(detection_rows, overlap, detection_energy)
+
+
+def confocal_row_steps(excitation_rows: np.ndarray, detection_rows: np.ndarray, radial_step_nm: float,
+                       excitation_wavelength_nm: float, detection_wavelength_nm: float, numerical_aperture: float,
+                       pinhole_au: float | None, disk_pitch_ratio: float | None = None) -> Iterator[np.ndarray | None]:
+    """`confocal_rows` in short steps (a spinning disk's lattice sum in blocks of planes): yields None after
+    each, then the rows. One overlap matrix and one lattice serve every block."""
+    n_rows = np.shape(excitation_rows)[0]
+    if pinhole_au is None or disk_pitch_ratio is None:
+        yield confocal_rows(excitation_rows, detection_rows, radial_step_nm, excitation_wavelength_nm,
+                            detection_wavelength_nm, numerical_aperture, pinhole_au)
+        return
+    n_radii = np.shape(detection_rows)[-1]
+    overlap = ring_overlap_matrix(radial_step_nm, n_radii,
+                                  pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture))
+    r_nm = np.arange(n_radii) * radial_step_nm
+    lattice = disk_lattice(r_nm[:support_radii(r_nm, excitation_rows, detection_rows)], pinhole_au, disk_pitch_ratio,
+                           excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
+    exc_energy = psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture)
+    det_energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
+    rows = np.empty((n_rows, n_radii))
+    yield None
+    for start in range(0, n_rows, _DISK_PLANES_PER_STEP):
+        block = slice(start, start + _DISK_PLANES_PER_STEP)
+        share = np.asarray((overlap @ (np.asarray(excitation_rows[block]) / exc_energy).T).T)
+        rows[block] = disk_rows(share, detection_rows[block], lattice, det_energy)
+        yield None
+    yield rows
 
 
 def confocal_profiles(excitation: ScaledProfiles, detection: ScaledProfiles, z_um: np.ndarray,
                       excitation_wavelength_nm: float, detection_wavelength_nm: float, numerical_aperture: float,
-                      pinhole_au: float | None, max_radius_nm: float) -> ScaledProfiles:
+                      pinhole_au: float | None, max_radius_nm: float,
+                      disk_pitch_ratio: float | None = None) -> ScaledProfiles:
     """`confocal_profile_steps` at once."""
     *_, profiles = confocal_profile_steps(excitation, detection, z_um, excitation_wavelength_nm,
-                                          detection_wavelength_nm, numerical_aperture, pinhole_au, max_radius_nm)
+                                          detection_wavelength_nm, numerical_aperture, pinhole_au, max_radius_nm,
+                                          disk_pitch_ratio)
     return profiles
 
 
 def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles, z_um: np.ndarray,
                            excitation_wavelength_nm: float, detection_wavelength_nm: float,
                            numerical_aperture: float, pinhole_au: float | None,
-                           max_radius_nm: float) -> Iterator[ScaledProfiles | None]:
-    """The point-scan PSF of one dye as a `ScaledProfiles` table in units of its detected wavelength,
-    so `psf.PixelIntegrator(..., wavelength_nm=detection_wavelength_nm, ...)` integrates it over the
+                           max_radius_nm: float,
+                           disk_pitch_ratio: float | None = None) -> Iterator[ScaledProfiles | None]:
+    """The point-scan PSF (or with `disk_pitch_ratio` the spinning disk's) of one dye as a
+    `ScaledProfiles` table in units of its detected wavelength, so
+    `psf.PixelIntegrator(..., wavelength_nm=detection_wavelength_nm, ...)` integrates it over the
     pixels unchanged. Yields None after each short step, then the table.
 
     `excitation` / `detection`: widefield tables holding the defocus values z_um at the laser and the
@@ -215,9 +277,18 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
                                           pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture)):
             yield None
         energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
-        for start in range(0, z_um.size, _PLANES_PER_STEP):
-            block = np.s_[start:start + _PLANES_PER_STEP]
-            excitation_rows[block] *= pinhole_transmission(detection_rows[block], overlap, energy)
+        lattice = None if disk_pitch_ratio is None else disk_lattice(
+            r_nm[:support_radii(r_nm, excitation_rows, detection_rows)], pinhole_au, disk_pitch_ratio,
+            excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
+        yield None
+        per_step = _PLANES_PER_STEP if lattice is None else _DISK_PLANES_PER_STEP
+        for start in range(0, z_um.size, per_step):
+            block = np.s_[start:start + per_step]
+            if lattice is None:
+                excitation_rows[block] *= pinhole_transmission(detection_rows[block], overlap, energy)
+            else:  # the excitation's share inside a pinhole, periodized by the lattice, times h_em / E_em
+                share = np.asarray((overlap @ excitation_rows[block].T).T)
+                excitation_rows[block] = disk_rows(share, detection_rows[block], lattice, energy)
             yield None
     energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
     yield ScaledProfiles(detection.radial_step, z_um * 1000.0 / detection_wavelength_nm, excitation_rows * energy)
@@ -243,7 +314,8 @@ def geometric_sigma_per_um(numerical_aperture: float, refractive_index: float) -
 
 def gaussian_confocal(z_um: np.ndarray, excitation_wavelength_nm: float, detection_wavelength_nm: float,
                       numerical_aperture: float, refractive_index: float,
-                      pinhole_au: float | None) -> tuple[np.ndarray, np.ndarray]:
+                      pinhole_au: float | None,
+                      disk_pitch_ratio: float | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Quick-preview model of the point-scan PSF: (light per plane, lateral variance in um^2) at each z.
 
     Excitation and detection spots are Gaussians (core GAUSSIAN_CORE_SIGMA lambda / NA plus the
@@ -263,7 +335,15 @@ def gaussian_confocal(z_um: np.ndarray, excitation_wavelength_nm: float, detecti
         return np.ones_like(z_um), exc_um2
     a_um = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture) / 1000.0
     light = 1.0 - np.exp(-a_um**2 / (2.0 * (exc_um2 + det_um2)))
-    return light, 1.0 / (1.0 / exc_um2 + 1.0 / (det_um2 + a_um**2 / 4.0))
+    variance = 1.0 / (1.0 / exc_um2 + 1.0 / (det_um2 + a_um**2 / 4.0))
+    if disk_pitch_ratio is None:
+        return light, variance
+    # spinning disk: crosstalk adds F of the widefield spot once the excitation spot reaches the
+    # neighbouring pinholes (fitted to the exact disk at 63x / 1.40: within 10 % of its plane light)
+    pitch_um = 2.0 * a_um * disk_pitch_ratio
+    crosstalk = fill_factor(disk_pitch_ratio) * (1.0 - np.exp(-4.0 * exc_um2 / pitch_um**2))
+    total = light + crosstalk
+    return total, (light * variance + crosstalk * det_um2) / total
 
 
 # --- Far from focus: the haze of thick specimens (C0c, slab_imaging.py) -----------------------------
@@ -297,7 +377,8 @@ def _far_kernel(numerical_aperture: float, refractive_index: float) -> tuple[np.
 
 
 def far_confocal_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_aperture: float,
-                          refractive_index: float, pinhole_radius_um: float | None) -> np.ndarray:
+                          refractive_index: float, pinhole_radius_um: float | None,
+                          disk_pitch_ratio: float | None = None) -> np.ndarray:
     """Transfer function of a far-defocused plane in a point-scan confocal (geometric optics), with
     the plane's light g(dz) at f = 0 (not 1 as in widefield: that shortfall is the sectioning).
 
@@ -305,10 +386,13 @@ def far_confocal_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_ape
     the pinhole passes pi a^2 I_em(r) of the light from r, so h_c = pi a^2 I^2 and
     g = pi a^2 integral I^2 dA, falling as 1 / dz^2. Open pinhole: h_c = I_exc (g = 1). A pinhole
     wider than SMALL_PINHOLE of the spot (only > ~5 AU at 10x near the geometric limit) is
-    integrated exactly on a radial grid instead.
+    integrated exactly on a radial grid instead. A spinning disk (`disk_pitch_ratio`): `far_disk_transfer`.
     """
     f_per_um = np.asarray(f_per_um, dtype=float)
     d_um = abs(defocus_um)
+    if disk_pitch_ratio is not None:
+        return far_disk_transfer(f_per_um, d_um, numerical_aperture, refractive_index, pinhole_radius_um,
+                                 disk_pitch_ratio)
     u_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
     spot_um = d_um * u_max
     if pinhole_radius_um is not None and pinhole_radius_um < SMALL_PINHOLE * spot_um:
@@ -323,6 +407,29 @@ def far_confocal_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_ape
     return _hankel(f_per_um, r_um, spot)
 
 
+FAR_DISK_SHELL_X = 16.0  # lattice shells kept up to f |dz| u_max = this (the geometric spot's OTF is ~0 there)
+
+
+def far_disk_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_aperture: float, refractive_index: float,
+                      pinhole_radius_um: float, disk_pitch_ratio: float) -> np.ndarray:
+    """Transfer of a far-defocused plane on a spinning disk (geometric spots I for excitation and emission):
+    h_sd = I_em S, with S the lattice-periodized share of I_exc inside a pinhole (spinning_disk.py), so its
+    light at f = 0 tends to the fill factor F once the spot covers many pinholes."""
+    f_per_um = np.asarray(f_per_um, dtype=float)
+    d_um = abs(defocus_um)
+    u_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
+    spot_um = d_um * u_max
+    pitch_um = 2.0 * pinhole_radius_um * disk_pitch_ratio
+    f_max = FAR_DISK_SHELL_X / spot_um
+    step_um = min(spot_um / (64 + 8 * f_per_um.max() * spot_um), 1.0 / (8.0 * max(f_max, 1.0 / pitch_um)),
+                  pinhole_radius_um / 2.0)
+    r_um = np.arange(int((spot_um + 2.0 * pinhole_radius_um) / step_um) + 2) * step_um
+    spot = _geometric_spot(r_um / d_um, numerical_aperture, refractive_index) / d_um**2
+    share = ring_overlap_matrix(step_um, r_um.size, pinhole_radius_um) @ spot
+    lattice = LatticeSum(r_um, pinhole_radius_um, pitch_um, f_max)
+    return _hankel(f_per_um, r_um, spot * lattice(share)[0])
+
+
 def _hankel(f_per_um: np.ndarray, r_um: np.ndarray, profile: np.ndarray) -> np.ndarray:
     """2D Fourier transform of a radial profile on r_j = j * step: sum of profile J0(2 pi f r) times the
     area of each sample's ring, 2 pi r_j step (the center sample: its disk of radius step / 2)."""
@@ -334,17 +441,19 @@ def _hankel(f_per_um: np.ndarray, r_um: np.ndarray, profile: np.ndarray) -> np.n
 
 def diffraction_confocal_transfer(f_per_um: np.ndarray, defocus_um: float, excitation_wavelength_nm: float,
                                   detection_wavelength_nm: float, numerical_aperture: float,
-                                  refractive_index: float, pinhole_au: float | None) -> np.ndarray:
+                                  refractive_index: float, pinhole_au: float | None,
+                                  disk_pitch_ratio: float | None = None) -> np.ndarray:
     """Transfer function of a plane `defocus_um` from focus, with its light g at f = 0, from the exact
     radial Debye PSFs (few waves of defocus, where geometric optics is not yet good)."""
     return diffraction_confocal_transfers(f_per_um, np.array([defocus_um]), excitation_wavelength_nm,
                                           detection_wavelength_nm, numerical_aperture, refractive_index,
-                                          pinhole_au)[0]
+                                          pinhole_au, disk_pitch_ratio)[0]
 
 
 def diffraction_confocal_transfers(f_per_um: np.ndarray, defocus_um: np.ndarray, excitation_wavelength_nm: float,
                                    detection_wavelength_nm: float, numerical_aperture: float,
-                                   refractive_index: float, pinhole_au: float | None) -> np.ndarray:
+                                   refractive_index: float, pinhole_au: float | None,
+                                   disk_pitch_ratio: float | None = None) -> np.ndarray:
     """`diffraction_confocal_transfer` for several defocus values at once, shape (n_defocus, n_f): one
     radial grid (wide enough for the largest), one diffraction integral and one pinhole overlap matrix."""
     defocus_um = np.atleast_1d(np.asarray(defocus_um, dtype=float))
@@ -357,7 +466,7 @@ def diffraction_confocal_transfers(f_per_um: np.ndarray, defocus_um: np.ndarray,
     rows = confocal_rows(radial_psf(r_nm, defocus_um, excitation_wavelength_nm, numerical_aperture, refractive_index),
                          radial_psf(r_nm, defocus_um, detection_wavelength_nm, numerical_aperture, refractive_index),
                          step_nm, excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture,
-                         pinhole_au) * 1e6  # per nm^2 -> per um^2
+                         pinhole_au, disk_pitch_ratio) * 1e6  # per nm^2 -> per um^2
     r_um = r_nm / 1000.0
     transfers = np.stack([_hankel(f_per_um, r_um, row) for row in rows])
     light = np.array([_hankel(np.zeros(1), r_um, row)[0] for row in rows])
