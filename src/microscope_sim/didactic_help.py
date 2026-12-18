@@ -66,14 +66,14 @@ HELP: dict[str, HelpEntry] = {
     "focus_drive": HelpEntry(
         label="Focus",
         physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
-        "(drag up/down or scroll; anywhere on the page, Left/Right arrow = fine, Shift + arrow = coarse). "
-        "Turning up moves the lens closer to the sample. In watery samples the focus moves ~1.46 µm "
-        "per µm of lens travel with the dry 40x, ~0.74 µm with oil.",
-        image="The focal plane is sharp; other planes add haze. Far from focus only an even glow "
-        "remains (the light is spread out, not lost).",
-        trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
-        "fine focus after switching objectives. With a short working distance (63x: 0.14 mm) the "
-        "coarse knob can hit the coverslip - watch the 'Lens-coverslip gap' readout.",
+        "(drag or scroll; anywhere, Left/Right arrow = fine, Shift + arrow = coarse); up moves the lens "
+        "closer. The readout is lens travel, not depth: in watery samples the focus moves ~1.46 µm per "
+        "µm of travel with the dry 40x (refraction pushes it deeper), ~1.0 with the water 40x, ~0.74 "
+        "with oil. Details shows the depth.",
+        image="The focal plane is sharp; other planes add haze. Far from focus only an even glow remains.",
+        trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm); touch up the fine "
+        "focus after switching objectives. The 63x (working distance 0.14 mm) can hit the coverslip: "
+        "watch the 'Lens-coverslip gap'.",
     ),
     "illumination": HelpEntry(
         label="Illumination",

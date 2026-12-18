@@ -155,3 +155,18 @@ def test_immersion_notes_name_the_objectives_own_liquid():
         liquid, lens = IMMERSION_LIQUIDS["Water"]
         text = IMMERSION_WARNINGS[status].format(liquid=liquid, lens=lens, na_eff=1.0, rms_waves=19.0)
         assert "water" in text and "oil" not in text, text
+
+
+def test_download_buttons_have_short_labels_and_list_the_contents_in_the_tooltip():
+    """G2 (#110): the long contents list made the buttons untidy; it lives in the tooltip."""
+    for key in ("snapshot_download", "zstack_download"):
+        entry = HELP[key]
+        assert entry.label.endswith("(.zip)") and len(entry.label) <= 25, entry.label
+        assert "TIFF" in entry.physics and "metadata.csv" in entry.physics
+
+
+def test_the_focus_tooltip_says_the_readout_is_travel_not_depth():
+    """G3 (#117): the same reading shows different depths with a dry, water or oil lens."""
+    physics = HELP["focus_drive"].physics
+    assert "travel, not depth" in physics
+    assert all(number in physics for number in ("1.46", "1.0", "0.74"))
