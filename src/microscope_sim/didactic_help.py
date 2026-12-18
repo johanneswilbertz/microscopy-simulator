@@ -406,7 +406,7 @@ HELP: dict[str, HelpEntry] = {
         "viewing. With the shutter closed you record dark frames (camera noise only).",
     ),
     "snapshot_download": HelpEntry(
-        label="Download frame (PNG + raw TIFF + settings)",
+        label="Download frame (.zip)",
         physics=("Saves the chosen frame as one ZIP: image.png as shown here (with scale bar), one 16-bit TIFF per "
                  "channel with the raw camera values (ADU) and the pixel size for Fiji, and metadata.json and "
                  "metadata.csv with objective, light, exposure, camera, focus and stage."),
@@ -438,10 +438,10 @@ HELP: dict[str, HelpEntry] = {
         "lost when the page reloads: download what you need.",
     ),
     "zstack_download": HelpEntry(
-        label="Download Z-stack (PNG + raw TIFF stacks + settings)",
+        label="Download Z-stack (.zip)",
         physics=("Saves the chosen stack as one ZIP: the picture shown here (with scale bar), one multi-page 16-bit "
                  "TIFF per channel with every plane in raw camera values (ADU), calibrated for Fiji in X, Y and Z, "
-                 "and metadata.json with settings, Z range, step, duration and dose."),
+                 "and metadata.json and metadata.csv with settings, Z range, step, duration and dose."),
         image="Nothing changes on screen. Fiji opens each TIFF as a Z-stack (Image > Stacks > Z Project redoes the MIP).",
         trade_offs=("The Z spacing is the focus-drive step. If the immersion and the sample's refractive index differ, "
                     "the focal plane moves more or less than that in the sample (see z_step_in_sample_um), so Fiji's "
