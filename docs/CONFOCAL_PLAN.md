@@ -1,7 +1,7 @@
 # Plan: one shared nosepiece, then spinning-disk and point-scanning confocal
 
 *Agreed with the user on 2026-12-16. Status 2026-12-18: S1, B23 and B22 are merged and live; the
-confocal phases (C0b onward) are not started (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
+confocal engine C0b is done (no UI yet; C0c onward not started) (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*
@@ -126,7 +126,8 @@ per-|dz| OTF tables, the focus-image cache, the slab engine and the previews all
      even disc for the disk.
    - Per *detected* photon, the pinhole and the detector QE need more dose, hence more bleaching.
 7. **Depth (from B22):** attenuation acts on excitation and emission.
-   - In confocal the pinhole rejects scattered emission; in widefield it adds haze.
+   - In confocal the pinhole rejects scattered emission; in widefield it adds haze. Done in C0b (A5):
+    ballistic exp(-z/l_exc - z/l_em), glow dropped; scattered excitation not modelled.
    - The 40x/1.20 W vs 63x/1.40 Oil comparison in thick aqueous samples then works on every microscope.
 
 ## 4. Technical checks (user, 2026-12-16): part of the design and the tests
@@ -210,11 +211,13 @@ per-|dz| OTF tables, the focus-image cache, the slab engine and the previews all
 designed as inputs that the confocal profiles can also take.
 
 **C0b `feat/c0-confocal-psf`** (engine only, no UI)
-- New `confocal.py`: pinhole projection, Airy units, ring-overlap matrix, the disk crosstalk term.
-  It also holds `ConfocalProfiles`, with the same `rows()` interface as `ScaledProfiles`, so
-  `PixelIntegrator` and `OtfBuilder` are reused.
-- `ImagingSetup` gains `excitation_wavelength_nm` and `pinhole` (None = widefield): new cache keys.
-- `ProfileBuilder` adds the excitation-wavelength rows to the shared integral.
+- New `confocal.py`: pinhole projection, Airy units, ring-overlap matrix; the confocal table is an
+  ordinary `ScaledProfiles`, so `PixelIntegrator` and `OtfBuilder` are reused. (The disk crosstalk
+  term moved to C2a, its own module: AUDIT C0b.)
+- `ImagingSetup` gains `confocal: ConfocalOptics | None` (laser wavelength, pinhole AU; None =
+  widefield): new cache keys, widefield keys unchanged.
+- `ProfileBuilder` adds the excitation-wavelength rows to the shared integral (own tables for a wrong
+  immersion medium and, at depth steps, for the laser's own travel: AUDIT A1, A2).
 - Plane spectra keyed by the grid; quick preview with Gaussian confocal widths and g(z).
 - Tests: technical check 1; the invariants in §7.
 
@@ -302,7 +305,8 @@ Cy5 display color (D1 follow-up).
   - technical checks 1-5;
   - plane-integrated intensity: constant with z for widefield, ∝ 1/z² far from focus for the point
     scan, tending to the fill factor for the disk;
-  - axial FWHM at 1 AU ≈ widefield / ~1.4; lateral FWHM clearly narrower only near 0.2 AU;
+  - axial FWHM at 1 AU ≈ widefield / 1.29 (→ / 1.44 for a closed pinhole); lateral FWHM clearly narrower
+    only near 0.2 AU (191 → 134 nm at 63x, barely visible on 103 nm camera pixels);
   - in-focus transmission at 1 AU ≈ 0.7-0.8; the AU follows λ / NA;
   - PMT: mean ∝ gain, variance ≈ ENF × mean, SNR independent of gain, √N with averaging;
   - scan timing: ∝ dwell × pixels, bidirectional ≈ ½, the 13 fps calibration;

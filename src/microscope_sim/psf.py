@@ -38,7 +38,7 @@ from scipy import sparse
 from scipy.linalg import blas
 from scipy.special import j0
 
-from microscope_sim.aberrations import pupil_phase, usable_numerical_aperture
+from microscope_sim.aberrations import is_matched, pupil_phase, usable_numerical_aperture
 from microscope_sim.presets import IMAGE_SIZE_PX, ImmersionMedium, Objective
 
 _RADIUS_CHUNK = 512  # radii per Bessel-matrix block: limits peak memory and the length of one step
@@ -251,6 +251,12 @@ class ScaledProfiles:
 
     One table H therefore serves every dye: the expensive integral is computed
     once per objective and medium instead of once per emission color.
+
+    The depth aberration scales this way (its length is the travel, counted in
+    wavelengths). The aberration of a wrong immersion medium does not: its
+    path difference comes from a fixed physical gap (the working distance), so
+    its phase in waves grows as 1 / lambda. With a mismatched medium a table
+    therefore holds one wavelength only (`scaled_profile_steps`; AUDIT A1).
     """
 
     radial_step: float  # radius step in wavelengths
@@ -266,10 +272,26 @@ class ScaledProfiles:
         return rows
 
 
-def _max_grid_radius_nm(size_px: int, pixel_size_nm: float, oversample: int) -> float:
+def max_grid_radius_nm(size_px: int, pixel_size_nm: float, oversample: int) -> float:
     """Largest sub-pixel sample radius of a quadrant (`_quadrant_subpixel_samples`)."""
     top_offset = np.polynomial.legendre.leggauss(oversample)[0].max() / 2.0
     return float(np.sqrt(2.0) * (size_px // 2 + top_offset) * pixel_size_nm)
+
+
+def table_wavelength_nm(objective: Objective, lens_medium: ImmersionMedium | None,
+                        wavelength_nm: float) -> float | None:
+    """The wavelength a profile table of this lens and medium is tied to: None when one table serves
+    every wavelength (right medium), else `wavelength_nm` (gap aberration, see `ScaledProfiles`)."""
+    return None if is_matched(objective, lens_medium or objective.immersion) else float(wavelength_nm)
+
+
+def _table_phase(objective, lens_medium, requests, sample_index, depth_travel_waves):
+    """Pupil phase of a shared table (`pupil_phase` at the wavelength the table is tied to, its travel
+    in those wavelengths); ValueError if the requests need tables of different wavelengths."""
+    phase_nm = table_wavelength_nm(objective, lens_medium, requests[0].wavelength_nm) or _REFERENCE_WAVELENGTH_NM
+    if any(table_wavelength_nm(objective, lens_medium, r.wavelength_nm) not in (None, phase_nm) for r in requests):
+        raise ValueError("with a wrong immersion medium a profile table holds one wavelength only")
+    return pupil_phase(objective, lens_medium, phase_nm, sample_index, depth_travel_waves * phase_nm / 1000.0)
 
 
 def scaled_profile_steps(
@@ -288,16 +310,17 @@ def scaled_profile_steps(
     PSF_TAIL_RADII lambda / NA (zero beyond, see PSF_TAIL_RADII).
     `depth_travel_waves`: objective travel into the sample in wavelengths
     (aberrations.depth_pupil_phase); in these units it is the same table for every dye.
+    With a wrong immersion medium the gap aberration is computed at the requests' wavelength,
+    so they must all have the same one (ValueError otherwise; see `ScaledProfiles`).
     """
     lens_medium = lens_medium or objective.immersion
     n = objective.immersion.refractive_index if sample_index is None else sample_index
     na = usable_numerical_aperture(objective, lens_medium, sample_index)
-    phase, aberration_cycles = pupil_phase(objective, lens_medium, _REFERENCE_WAVELENGTH_NM, sample_index,
-                                           depth_travel_waves * _REFERENCE_WAVELENGTH_NM / 1000.0)
+    phase, aberration_cycles = _table_phase(objective, lens_medium, requests, sample_index, depth_travel_waves)
     # Linear interpolation slightly overshoots near the dark rings; a step of
     # pixel / (4 oversample) keeps the error in total light and peak small.
     step = min(r.pixel_size_nm / (4 * oversample) / r.wavelength_nm for r in requests)
-    extent = max(_max_grid_radius_nm(r.size_px, r.pixel_size_nm, oversample) / r.wavelength_nm for r in requests)
+    extent = max(max_grid_radius_nm(r.size_px, r.pixel_size_nm, oversample) / r.wavelength_nm for r in requests)
     n_radii = int(np.ceil(extent / step)) + 2
     n_computed = n_radii
     if phase is None:  # aberrated PSFs spread further: always computed out to the corners
