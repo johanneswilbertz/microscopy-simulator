@@ -1,7 +1,7 @@
 # Plan: one shared nosepiece, then spinning-disk and point-scanning confocal
 
 *Agreed with the user on 2026-12-16. Status 2026-12-18: S1, B23 and B22 are merged and live; the
-confocal engine C0b is done (no UI yet; C0c onward not started) (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
+confocal engines C0b and C0c are done (no UI yet; C2a onward not started; B22d open) (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*
