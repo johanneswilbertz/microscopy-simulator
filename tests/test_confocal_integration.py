@@ -10,7 +10,6 @@ from microscope_sim.confocal import ConfocalOptics, confocal_profiles, confocal_
 from microscope_sim.imaging import ImagingSetup, OtfBuilder, ProfileBuilder, WidefieldImager, gaussian_otfs
 from microscope_sim.presets import OBJECTIVES, OIL, WATER
 from microscope_sim.psf import ProfileRequest, max_grid_radius_nm, radial_psf, scaled_profile_steps
-from microscope_sim.slab_imaging import SlabOptics
 from microscope_sim.specimens import Bead, Specimen
 
 OIL_63X = OBJECTIVES["63x / 1.40 Oil"]
@@ -175,11 +174,6 @@ def test_a_confocal_loses_excitation_and_emission_in_scattering_tissue_and_rejec
     k = int(round(20.0 / setup.z_step_um))
     total = [abs(im._spectrum_at_lattice(k)[0, 0]) for im in (clear_imager, hazy_imager)]
     assert total[1] == pytest.approx(expected * total[0], rel=0.02)
-
-
-def test_thick_specimens_refuse_confocal_until_c0c():
-    with pytest.raises(NotImplementedError):
-        SlabOptics(replace(SMALL, confocal=CONFOCAL_1AU), None, 0)
 
 
 # --- Quick preview -----------------------------------------------------------------------------------

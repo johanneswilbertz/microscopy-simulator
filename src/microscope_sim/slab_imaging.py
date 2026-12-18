@@ -38,7 +38,18 @@ Haze OTFs (radially symmetric, 1 at zero frequency: no light is lost)
 - Fewer waves (low NA, e.g. 10x): diffraction still matters, so the exact
   radial Debye PSF (psf.radial_psf) is Hankel-transformed:
       H(f) = sum_r h(r) J0(2 pi f r) r / sum_r h(r) r.
-Both are cheap 1D integrals. They are evaluated at defocus nodes spaced
+Both are cheap 1D integrals.
+
+Confocal (C0c; confocal.py): a defocused plane's OTF holds at f = 0 only the light the pinhole
+passes, g(dz) < 1 (that shortfall is the optical sectioning). Far out (>= GEOMETRIC_WAVES) the
+pinhole passes pi a^2 of the emission spot, so h_c = pi a^2 I^2 and g falls as 1 / dz^2
+(`confocal.far_confocal_transfer`, within 2 % of the exact one where it takes over); nearer, the
+exact point-scan PSF is Hankel-transformed, several nodes at once. The slab plan searches the
+confocal OTF itself, so its near slab is never wider than widefield's (measured: narrower). The
+exact and haze plane light agree to <= 0.1 % across the hand-over (CONFOCAL_PLAN technical check 2).
+An open pinhole keeps the widefield haze (g = 1). Depth losses: confocal.py (A5), no glow.
+
+The haze OTFs are evaluated at defocus nodes spaced
 HAZE_NODE_SPACING apart (relative) and interpolated linearly in between.
 The far blur can be wider than the field: it wraps around the padded grid,
 i.e. the tissue around the field is assumed to look like the tissue in it.
@@ -58,7 +69,7 @@ Simplifications: the haze ignores the aberrations of a wrong immersion
 medium and of depth (aberrations.py; it uses only the usable NA and the
 sample's index): far from focus the blur is set by the ray angles, and the
 aberration only reshapes an already featureless glow. Light lost in the
-sample is not modeled here.
+sample: depth.py (ballistic share per plane, the scattered glow in widefield).
 """
 
 import math
@@ -74,8 +85,11 @@ from scipy.special import j0
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
 )
-from .depth import add_scattered_glow, ballistic_fraction, blend
+from .depth import add_scattered_glow, blend, detected_ballistic_fraction
 from .presets import THICK_SPECIMEN_UM
+from .confocal import (
+    diffraction_confocal_transfer, diffraction_confocal_transfers, far_confocal_transfer, pinhole_radius_nm,
+)
 from .psf import PSF_TAIL_RADII, radial_psf
 from .sampling import cubic_weights
 from .specimens import Specimen, add_bead_spectra, rasterize
@@ -89,6 +103,7 @@ MIN_COARSE_SIZE_PX = 16
 GEOMETRIC_WAVES = 16.0  # from this many waves of defocus on, the haze OTF is geometric (<= 1.7 % off)
 HAZE_NODE_SPACING = 0.03  # relative spacing of the defocus nodes of the haze OTF table
 HAZE_FREQUENCY_NODES = 256
+CONFOCAL_NODE_BATCH = 16  # confocal haze nodes of the diffraction regime computed together (one step)
 CHUNK_PLANES = 8  # near planes drawn and transformed at once
 COARSE_BLOCK_PLANES = 32  # coarse haze planes drawn and transformed at once (limits temporary memory)
 EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imaging.py)
@@ -288,9 +303,21 @@ def defocus_waves(setup: ImagingSetup, defocus_um: float) -> float:
     return abs(defocus_um) * (n - math.sqrt(n**2 - na**2)) / (setup.emission_wavelength_nm / 1000.0)
 
 
+def _pinhole_radius_um(setup: ImagingSetup) -> float | None:
+    """A confocal's pinhole radius at the sample (um); None for widefield or an open pinhole."""
+    if setup.confocal is None or setup.confocal.pinhole_au is None:
+        return None
+    return pinhole_radius_nm(setup.confocal.pinhole_au, setup.emission_wavelength_nm,
+                             setup.usable_numerical_aperture) / 1000.0
+
+
 def _geometric_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: float) -> np.ndarray:
-    """Geometric-optics OTF of the uniform pupil at this defocus (see module notes)."""
+    """Geometric-optics OTF of the uniform pupil at this defocus (see module notes); for a confocal
+    its far transfer, with the plane's light g(dz) < 1 at f = 0 (confocal.far_confocal_transfer)."""
     na, n = _usable_na_and_index(setup)
+    pinhole_um = _pinhole_radius_um(setup)
+    if pinhole_um is not None:
+        return far_confocal_transfer(f_per_um, defocus_um, na, n, pinhole_um)
     u_max = tan_max(setup)
     samples = int(64 + 8 * f_per_um.max() * abs(defocus_um) * u_max)
     u = (np.arange(samples) + 0.5) * (u_max / samples)
@@ -299,8 +326,12 @@ def _geometric_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: f
 
 
 def _diffraction_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: float) -> np.ndarray:
-    """OTF from the exact radial Debye PSF (Hankel transform), for few waves of defocus."""
+    """OTF from the exact radial Debye PSF (Hankel transform), for few waves of defocus; for a
+    confocal from its exact point-scan PSF, with the plane's light g at f = 0."""
     na, n = _usable_na_and_index(setup)
+    if setup.confocal is not None:
+        return diffraction_confocal_transfer(f_per_um, defocus_um, setup.confocal.excitation_wavelength_nm,
+                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au)
     wavelength_um = setup.emission_wavelength_nm / 1000.0
     step_um = wavelength_um / (8 * na)
     r_max_um = abs(defocus_um) * tan_max(setup) + PSF_TAIL_RADII * wavelength_um / na
@@ -336,8 +367,9 @@ def _haze_nodes(setup: ImagingSetup, plan: SlabPlan, max_offset: int, spacing: f
 def _assemble_haze_table(setup: ImagingSetup, plan: SlabPlan, max_offset: int, d_nodes: np.ndarray,
                          radial: np.ndarray) -> tuple[int, np.ndarray]:
     """(first offset, OTFs) for plane offsets first..max_offset (|dz| = offset * dz), interpolated
-    linearly between the radial OTFs at the defocus nodes (both neighbours pass 100 % of the
-    light, so the result does too), spread over the coarse grid, times the fine pixel's sinc
+    linearly between the radial OTFs at the defocus nodes (in widefield both neighbours pass 100 %
+    of the light, so the result does too; a confocal's g is interpolated between the nodes, 3 %
+    apart), spread over the coarse grid, times the fine pixel's sinc
     (the exact OTFs include it)."""
     dz_um = setup.z_step_um
     first = int(plan.half_width_um / dz_um)
@@ -371,8 +403,6 @@ class SlabOptics:
 
     def __init__(self, setup: ImagingSetup, plan: SlabPlan, max_offset: int,
                  profiles: ProfileBuilder | None = None, quick: bool = False) -> None:
-        if setup.confocal is not None:  # the far haze is widefield haze: confocal needs g(z) first
-            raise NotImplementedError("thick specimens in confocal come with C0c (CONFOCAL_PLAN)")
         self.setup, self.plan, self.max_offset, self.quick = setup, plan, max_offset, quick
         self._top = band_rows(setup)
         self._f_nodes = np.linspace(0.0, _haze_grid(setup, plan)[0].max(), HAZE_FREQUENCY_NODES)
@@ -414,11 +444,27 @@ class SlabOptics:
         while len(self._radial) < self._d_nodes.size:
             if self._radial and time.perf_counter() >= deadline_s:
                 return False
-            self._radial.append(haze_transfer(self.setup, self._f_nodes, self._d_nodes[len(self._radial)]))
+            self._radial.extend(self._next_haze_nodes())
         if self.haze_otfs is None:
             self.haze_first, self.haze_otfs = _assemble_haze_table(
                 self.setup, self.plan, self.max_offset, self._d_nodes, np.array(self._radial))
         return True
+
+
+    def _next_haze_nodes(self) -> list[np.ndarray]:
+        """Radial haze OTFs of the next defocus node, or for a confocal of the next CONFOCAL_NODE_BATCH
+        nodes still in the diffraction regime at once (one shared integral: ~10x faster than one by one)."""
+        s, first = self.setup, len(self._radial)
+        batch = []
+        while (s.confocal is not None and first + len(batch) < self._d_nodes.size
+               and len(batch) < CONFOCAL_NODE_BATCH
+               and defocus_waves(s, self._d_nodes[first + len(batch)]) < GEOMETRIC_WAVES):
+            batch.append(self._d_nodes[first + len(batch)])
+        if not batch:
+            return [haze_transfer(s, self._f_nodes, self._d_nodes[first])]
+        na, n = _usable_na_and_index(s)
+        return list(diffraction_confocal_transfers(self._f_nodes, np.array(batch), s.confocal.excitation_wavelength_nm,
+                                                   s.emission_wavelength_nm, na, n, s.confocal.pinhole_au))
 
 
 def _pack(spectra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -471,8 +517,9 @@ class SlabImager:
         self._near_w = near_weight(np.arange(-self._near_reach, self._near_reach + 1) * setup.z_step_um, plan)
         self._chunks: OrderedDict[int, np.ndarray] = OrderedDict()
         self._max_chunks = _near_chunks(self._near_reach, len(self._plane_lattice))
-        self._ballistic = ballistic_fraction(self.z_planes_um, specimen.scattering_length_um,
-                                             setup.emission_wavelength_nm).astype(np.float32)
+        self._ballistic = detected_ballistic_fraction(
+            self.z_planes_um, specimen.scattering_length_um, setup.emission_wavelength_nm,
+            setup.confocal and setup.confocal.excitation_wavelength_nm).astype(np.float32)
         self._glow: np.ndarray | None = None  # scattered light in the haze band, the same at every focus
         self._haze_spectra = self._coarse_spectra()
         self._haze_first, self._haze_otfs = optics.haze_first, optics.haze_otfs
@@ -598,11 +645,11 @@ class SlabImager:
             spectra = sfft.rfft2(rasterize(part, s.internal_pixel_size_nm * q, coarse, planes_um))
             band = spectra[:, rows, :top] * phase[rows, :top].astype(np.complex64)
             ballistic = self._ballistic[start:start + COARSE_BLOCK_PLANES]
-            if np.any(ballistic < 1.0):  # the scattered light becomes the glow (depth.py)
+            if np.any(ballistic < 1.0) and s.confocal is None:  # scattered light: the glow (depth.py)
                 if self._glow is None:
                     self._glow = np.zeros(band.shape[1:], dtype=np.complex64)
                 add_scattered_glow(self._glow, band, 1.0 - ballistic, planes_um, f2)
-                band *= ballistic[:, None, None]
+            band *= ballistic[:, None, None]  # a confocal's pinhole rejects the glow
             pairs, factors = _pack(band)
             packed.append(pairs)
             scales.append(factors)
