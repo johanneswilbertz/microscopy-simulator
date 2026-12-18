@@ -25,7 +25,7 @@ weights, so every plane is still counted exactly once.
 
 Near OTFs are kept radially (1D, frequency nodes a third of a grid bin apart): a window may hold
 hundreds of planes. The exact radial Debye PSF with the step's pupil phase (depth and immersion
-aberration, psf.radial_psf), or a confocal's point-scan PSF (confocal.confocal_rows), is
+aberration, psf.radial_psf), or a confocal's point-scan or spinning-disk PSF (confocal.confocal_row_steps), is
 Hankel-transformed. On use it is spread over the 2D band with the pixel's sinc and the grid's
 aliased copies (`BandExpander`: Poisson summation, what the exact pixel-integrated 2D OTFs of
 imaging.OtfBuilder hold). Measured against those (63x / 1.40 oil, 488 / 520 nm): <= 0.005
@@ -70,7 +70,7 @@ import numpy as np
 from scipy.special import j0
 
 from .aberrations import pupil_phase
-from .confocal import confocal_rows, pinhole_radius_nm
+from .confocal import confocal_row_steps, pinhole_radius_nm
 from .imaging import ImagingSetup
 from .psf import (
     PIXEL_QUADRATURE_NODES, PSF_TAIL_RADII, SAMPLES_PER_CYCLE, _radial_psf_blocks, max_grid_radius_nm,
@@ -162,8 +162,10 @@ def halo_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: n
     """Transfer (n_defocus, n_f) of the PSF beyond `core_um` in geometric optics, in pieces (yields None after
     each, then the result; not normalized: at f = 0 it is the light out there). Far from the caustic the PSF
     is smooth and follows the ray density I; a confocal's is pi a^2 I_exc I_em there (as in
-    confocal.far_confocal_transfer), an open pinhole's I_exc. Radii are binned HALO_BIN_UM wide (finer for
-    low frequencies); above HALO_MAX_F_PER_UM the smooth halo adds nothing visible (set to 0)."""
+    confocal.far_confocal_transfer), an open pinhole's I_exc, a spinning disk's F I_em (its pinhole
+    lattice averages the wide excitation to the fill factor F; spinning_disk.py). Radii are binned
+    HALO_BIN_UM wide (finer for low frequencies); above HALO_MAX_F_PER_UM the smooth halo adds nothing
+    visible (set to 0)."""
     defocus_um, f_per_um = np.asarray(defocus_um, dtype=float), np.asarray(f_per_um, dtype=float)
     c, em_nm = setup.confocal, setup.emission_wavelength_nm
     transfers = np.zeros((defocus_um.size, f_per_um.size))
@@ -172,8 +174,11 @@ def halo_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: n
         evaluated = np.flatnonzero(f_per_um <= HALO_MAX_F_PER_UM)
         bin_um = min(HALO_BIN_UM, 1.0 / (40.0 * max(f_per_um[evaluated].max(), 1e-6)))
         n_bins = int(reach_um / bin_um) + 2
-        h = _ray_density(setup, em_nm if c is None else c.excitation_wavelength_nm, defocus_um, bin_um, n_bins)
-        if c is not None and c.pinhole_au is not None:
+        disk = c is not None and c.disk_pitch_ratio is not None
+        h = _ray_density(setup, em_nm if c is None or disk else c.excitation_wavelength_nm, defocus_um, bin_um, n_bins)
+        if disk:
+            h *= c.fill_factor
+        elif c is not None and c.pinhole_au is not None:
             radius_um = pinhole_radius_nm(c.pinhole_au, em_nm, setup.usable_numerical_aperture) / 1000.0
             h *= np.pi * radius_um**2 * _ray_density(setup, em_nm, defocus_um, bin_um, n_bins)
         r_um = np.arange(n_bins) * bin_um
@@ -219,8 +224,12 @@ def radial_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray,
         h = rows[em_nm] / psf_plane_energy_nm2(em_nm, na) * 1e6  # per um^2
     else:
         c = setup.confocal
-        h = confocal_rows(rows[c.excitation_wavelength_nm], rows[em_nm], step_nm, c.excitation_wavelength_nm,
-                          em_nm, na, c.pinhole_au) * 1e6
+        h = None
+        for h in confocal_row_steps(rows[c.excitation_wavelength_nm], rows[em_nm], step_nm,
+                                    c.excitation_wavelength_nm, em_nm, na, c.pinhole_au, c.disk_pitch_ratio):
+            if h is None:
+                yield None
+        h = h * 1e6
     del rows
     r_um = r_nm / 1000.0
     halo = None

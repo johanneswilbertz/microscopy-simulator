@@ -25,9 +25,12 @@ EXC_NM, DET_NM = 488.0, 520.0
 N_WATER = WATER.refractive_index
 
 
-def _setup(lens, pinhole_au=1.0, **kwargs):
+DISK = 10.0  # spinning disk (C2a): pitch in pinhole diameters, CSU-W1 type
+
+
+def _setup(lens, pinhole_au=1.0, disk_pitch_ratio=None, **kwargs):
     return ImagingSetup(OBJECTIVES[lens], DET_NM, sample_index=N_WATER,
-                        confocal=ConfocalOptics(EXC_NM, pinhole_au), **kwargs)
+                        confocal=ConfocalOptics(EXC_NM, pinhole_au, disk_pitch_ratio), **kwargs)
 
 
 # --- The far haze of a confocal ----------------------------------------------------------------------
@@ -70,12 +73,14 @@ def test_a_confocal_slab_needs_no_more_memory_than_widefield(lens):
     assert _memory_mb(confocal, n_planes, plans[1]) <= _memory_mb(widefield, n_planes, plans[0])
 
 
-@pytest.fixture(scope="module", params=[("63x / 1.40 Oil", 1.0), ("10x / 0.30 Dry", 1.0), ("63x / 1.40 Oil", None)],
-                ids=["63x-1AU", "10x-1AU", "63x-open"])
+@pytest.fixture(scope="module", params=[("63x / 1.40 Oil", 1.0, None), ("10x / 0.30 Dry", 1.0, None),
+                                        ("63x / 1.40 Oil", None, None), ("63x / 1.40 Oil", 1.6, DISK),
+                                        ("10x / 0.30 Dry", 2.4, DISK)],
+                ids=["63x-1AU", "10x-1AU", "63x-open", "63x-disk", "10x-disk"])
 def plane_light(request):
     """(setup, plan, offsets, light per plane offset as the slab engine counts it, exact light) on an app grid."""
-    lens, pinhole_au = request.param
-    setup = _setup(lens, pinhole_au)
+    lens, pinhole_au, disk = request.param
+    setup = _setup(lens, pinhole_au, disk)
     plan = plan_slab(setup, 100.0)
     dz_um = setup.z_step_um
     reach = int(np.ceil(plan.reach_um / dz_um))
@@ -89,7 +94,7 @@ def plane_light(request):
     w = near_weight(offsets * dz_um, plan)
     counted = w * np.pad(near, (0, offsets.size - near.size)) + (1 - w) * np.nan_to_num(haze)
     exact = diffraction_confocal_transfers(np.zeros(1), offsets * dz_um, EXC_NM, DET_NM, setup.usable_numerical_aperture,
-                                           setup.sample_refractive_index, pinhole_au)[:, 0]
+                                           setup.sample_refractive_index, pinhole_au, disk)[:, 0]
     return setup, plan, offsets, w, near, haze, counted, exact
 
 
@@ -121,12 +126,14 @@ def test_a_uniform_slab_brightens_smoothly_as_the_focus_enters_it(plane_light):
 
 # --- Images: the slab engine against the exact imager -----------------------------------------------
 
-@pytest.fixture(scope="module", params=[("63x / 1.40 Oil", 512, 12.0), ("10x / 0.30 Dry", 256, 150.0)],
-                ids=["63x", "10x"])
+@pytest.fixture(scope="module", params=[("63x / 1.40 Oil", 512, 12.0, None), ("10x / 0.30 Dry", 256, 150.0, None),
+                                        ("63x / 1.40 Oil", 512, 12.0, DISK)],
+                ids=["63x", "10x", "63x-disk"])
 def confocal_pair(request):
-    """(setup, exact images, slab images) through a tissue-like block, confocal at 1 AU."""
-    lens, size_px, thickness_um = request.param
-    setup = ImagingSetup(OBJECTIVES[lens], DET_NM, image_size_px=size_px, confocal=ConfocalOptics(EXC_NM, 1.0))
+    """(setup, exact images, slab images) through a tissue-like block, confocal at 1 AU (the disk at 1.6 AU)."""
+    lens, size_px, thickness_um, disk = request.param
+    setup = ImagingSetup(OBJECTIVES[lens], DET_NM, image_size_px=size_px,
+                         confocal=ConfocalOptics(EXC_NM, 1.6 if disk else 1.0, disk))
     specimen = _phantom(setup, thickness_um, n_beads=40 if lens.startswith("63x") else 0)
     focus = (0.0, thickness_um)
     exact = WidefieldImager(setup, specimen, focus_range_um=focus)
@@ -197,3 +204,22 @@ def test_deep_aberrated_planes_beyond_the_near_slab_have_no_fine_detail(pinhole)
     f = np.linspace(0.5 / (plan.coarse_factor * setup.internal_pixel_size_nm / 1000.0), 2 * na / (DET_NM / 1000.0), 50)
     contrast = np.abs(j0(2 * np.pi * np.outer(f, r_um)) @ (h * 2 * np.pi * r_um * step_nm / 1000.0).T)
     assert contrast.max() < OUT_OF_BAND_CONTRAST
+
+
+def test_the_disk_keeps_its_fill_factor_of_the_glow():
+    """C2a (user decision): the spinning disk's pinholes pass F of the diffuse light, F (1 - b_exc b_em) per
+    plane where widefield keeps (1 - b_em) of it (depth.py): the glow scales by exactly that."""
+    from microscope_sim.depth import detected_ballistic_fraction
+    from microscope_sim.spinning_disk import fill_factor
+    kwargs = dict(image_size_px=128, padding_px=32, lens_medium=WATER, sample_index=N_WATER)
+    widefield = ImagingSetup(OBJECTIVES["40x / 1.20 Water"], DET_NM, **kwargs)
+    disk = replace(widefield, confocal=ConfocalOptics(EXC_NM, 1.6, DISK))
+    specimen = Specimen("bead", beads=(Bead((0.0, 0.0, 40.0), 2000.0),), medium=WATER, scattering_length_um=30.0)
+    glows = []
+    for setup in (widefield, disk):
+        imager = SlabImager(setup, specimen, plan_slab(setup, 80.0, exact_limit_mb=0.0), focus_range_um=(30.0, 50.0))
+        glows.append(np.abs(imager._glow).sum())
+    z = np.array([40.0])
+    lost_wf = 1 - detected_ballistic_fraction(z, 30.0, DET_NM)[0]
+    lost_disk = 1 - detected_ballistic_fraction(z, 30.0, DET_NM, EXC_NM)[0]
+    assert glows[1] / glows[0] == pytest.approx(fill_factor(DISK) * lost_disk / lost_wf, rel=0.01)

@@ -1,7 +1,7 @@
 # Plan: one shared nosepiece, then spinning-disk and point-scanning confocal
 
 *Agreed with the user on 2026-12-16. Status 2026-12-18: S1, B23 and B22 are merged and live; the
-confocal engines C0b and C0c are done (no UI yet; C2a onward not started; B22d fixed) (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
+confocal engines C0b and C0c are done, B22d fixed, and the spinning-disk engine (C2a part 1); no UI yet (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*
@@ -38,7 +38,7 @@ or literature estimates that stay placeholders until the user supplies figures.*
     512 x 512); GaAsP and conventional multialkali PMT detectors; piezo Z.
   - **Excluded** (too much for students): the 32-channel spectral array and unmixing, Airyscan,
     Lightfield 4D, AI Sample Finder, Definite Focus, the incubation chamber, the eyepiece LED source.
-- **Spinning disk:** Yokogawa CSU-W1 type (50 µm pinholes, ~250 µm pitch, microlens excitation),
+- **Spinning disk:** Yokogawa CSU-W1 type (50 µm pinholes, 500 µm pitch (to verify; the brochure says only "wider" than the CSU-X1), microlens excitation),
   with the shared sCMOS camera (no EMCCD).
 - **Order:**
   - S1 comes first: it halves the lenses B22 must handle, and it removes the "each lens on one
@@ -92,15 +92,16 @@ per-|dz| OTF tables, the focus-image cache, the slab engine and the previews all
      fraction of the emission spot that passes the pinhole (0 .. 1).
    - The in-focus plane sums to the pinhole transmission; defocused planes sum to less. **That
      shortfall is the optical sectioning, with no extra code.**
-2. **Spinning-disk PSF:** averaged over the disk's motion,
-   `h_sd(d) = h_em(d) · Σ_L [P ⊗ h_exc](d + L)` over the pinhole lattice L.
+2. **Spinning-disk PSF** (C2a, [spinning_disk.py](../src/microscope_sim/spinning_disk.py)): averaged over
+   the disk's motion, with the microlens focusing into each pinhole's centre,
+   `h_sd(q, d) = h_em(q, d) / E_em · Σ_L [P ⊗ h_exc / E_exc](q − L, d)` over the pinhole lattice L.
    - The term L = 0 is the single-pinhole confocal.
-   - The L ≠ 0 terms are **pinhole crosstalk**: far from focus they tend to fill factor (π·25²/250²
-     ≈ 3 %, to verify) × widefield. So the disk's sectioning weakens in dense thick samples (zebrafish,
+   - The L ≠ 0 terms are **pinhole crosstalk**: far from focus they tend to fill factor (π·25²/500²
+     ≈ 0.8 % for a CSU-W1, to verify) × widefield. So the disk's sectioning weakens in dense thick samples (zebrafish,
      bead block).
    - The lattice sum is averaged over angle (assumption; invisible at teaching level).
 3. **Airy units:** 1 AU = 1.22 λ_det / NA at the sample.
-   - The disk's fixed 50 µm pinhole is ~1.1 AU at 100x/1.45 but ~2-3 AU at 10x and 40x/0.75, so the
+   - The disk's fixed 50 µm pinhole is 1.0 AU at 100x/1.45 and 1.6 AU at 63x/1.40, but 2.4 AU at 10x/0.30 and 40x/1.20 W, so the
      disk sections well only with high-magnification lenses.
    - A readout shows the size per lens and color; it is the lesson an adjustable LSCM pinhole hides.
 4. **Thick specimens** ([slab_imaging.py](../src/microscope_sim/slab_imaging.py)):

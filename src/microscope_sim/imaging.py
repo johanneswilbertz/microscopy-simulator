@@ -284,6 +284,15 @@ class ProfileBuilder:
         return self.done
 
 
+def glow_fraction(setup: ImagingSetup) -> float:
+    """Share of the scattered glow (depth.py) the detector sees: all of it in widefield, none behind a
+    point scan's pinhole (AUDIT A5), the fill factor F on a spinning disk (its pinholes pass F of the
+    diffuse light: scattered emission and molecules lit by scattered excitation; user decision C2a)."""
+    if setup.confocal is None:
+        return 1.0
+    return setup.confocal.fill_factor or 0.0
+
+
 def _profile_wavelengths(setup: ImagingSetup) -> tuple[float, ...]:
     """Wavelengths whose PSF a setup needs: the emission, plus the laser of a confocal."""
     if setup.confocal is None:
@@ -396,7 +405,8 @@ class OtfBuilder:
             self._confocal_steps = confocal_profile_steps(
                 self.profiles.table(s, exc_nm), self.profiles.table(s, s.emission_wavelength_nm), self.table_defocus_um,
                 exc_nm, s.emission_wavelength_nm, s.usable_numerical_aperture, s.confocal.pinhole_au,
-                max_grid_radius_nm(s.internal_padded_size_px, s.internal_pixel_size_nm, PIXEL_QUADRATURE_NODES))
+                max_grid_radius_nm(s.internal_padded_size_px, s.internal_pixel_size_nm, PIXEL_QUADRATURE_NODES),
+                s.confocal.disk_pitch_ratio)
         return next(self._confocal_steps)
 
     def _compute(self, planes: np.ndarray) -> None:
@@ -461,7 +471,8 @@ def gaussian_otfs(setup: ImagingSetup, defocus_um: np.ndarray, sampled: bool = F
                      + (np.abs(defocus_um) * na / math.sqrt(n**2 - na**2) / 2.0) ** 2)
     else:  # confocal: plane light g(z) and the narrower spot (confocal.gaussian_confocal, its accuracy)
         light, variances = gaussian_confocal(defocus_um, setup.confocal.excitation_wavelength_nm,
-                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au)
+                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au,
+                                             setup.confocal.disk_pitch_ratio)
     otfs = np.empty((defocus_um.size, size, size // 2 + 1), dtype=np.float32)
     for i, variance in enumerate(variances):
         line = _sampled_gaussian_transfer(size, pixel_um, variance) if sampled else (
@@ -723,20 +734,21 @@ class WidefieldImager:
     def _lose_scattered_light(self, spectra: np.ndarray, scattering_length_um: float | None) -> None:
         """Keep only the ballistic light in the plane spectra; add the scattered rest to the glow (depth.py).
         A confocal also loses the scattered part of its focused excitation, and its pinhole rejects
-        the glow (confocal.py, AUDIT A5)."""
+        the glow (confocal.py, AUDIT A5); a spinning disk's pinholes pass its fill factor of it
+        (`glow_fraction`)."""
         s = self.setup
         ballistic = detected_ballistic_fraction(self.z_planes_um, scattering_length_um, s.emission_wavelength_nm,
                                                 s.confocal and s.confocal.excitation_wavelength_nm)
         if np.all(ballistic == 1.0):
             return
-        if s.confocal is not None:
+        if glow_fraction(s) == 0.0:
             spectra *= ballistic.astype(np.float32)[:, None, None]
             return
         pixel_um, size = s.internal_pixel_size_nm / 1000.0, s.internal_padded_size_px
         f2 = sfft.fftfreq(size, pixel_um)[:, None] ** 2 + sfft.rfftfreq(size, pixel_um)[None, :] ** 2
         if self._glow is None:
             self._glow = np.zeros(spectra.shape[1:], dtype=np.complex64)
-        add_scattered_glow(self._glow, spectra, 1.0 - ballistic, self.z_planes_um, f2)
+        add_scattered_glow(self._glow, spectra, glow_fraction(s) * (1.0 - ballistic), self.z_planes_um, f2)
         spectra *= ballistic.astype(np.float32)[:, None, None]
 
     def _to_camera_pixels(self, padded_internal: np.ndarray) -> np.ndarray:
