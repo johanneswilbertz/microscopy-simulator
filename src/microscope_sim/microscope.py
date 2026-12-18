@@ -38,7 +38,11 @@ from .imager_cache import ImagerCache, slab_plan
 from .imaging import (
     ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_table_defocus_um, otf_window, preview_setup,
 )
-from .slab_imaging import SlabImager, SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um
+from .slab_imaging import (
+    DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
+    SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um,
+)
+from .didactic_help import DEPTH_DETAIL_NOTE
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
     excitation_rate_through_cube_per_s, fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2,
@@ -520,20 +524,22 @@ class VirtualMicroscope:
         return replace(setup, depth_travel_waves=float(steps[step])), specimen, (low_um, high_um)
 
     def _step_defocus_um(self, settings: AcquisitionSettings, label: str, key: tuple) -> np.ndarray:
-        """Defocus values a depth step's OTFs cover: a thick specimen's near slab (the haze stays step 0's),
-        or every plane-to-focus offset of the focal planes the step serves."""
-        plan = slab_plan(*self._optics_key(settings, label))
-        return SlabImager.near_defocus_um(key[0], plan) if plan is not None else otf_defocus_um(*key)
+        """Defocus values a thin specimen's depth-step OTFs cover: every plane-to-focus offset of the focal
+        planes the step serves (a thick specimen's steps find their own window, `_step_builder`)."""
+        return otf_defocus_um(*key)
 
     def _step_builder(self, settings: AcquisitionSettings, label: str, step: int):
-        """The OTF builder of one dye's depth step. The dyes of a thin specimen share one diffraction
-        integral; a thick specimen's near OTFs are computed per dye, as at depth 0 (sharing would need
-        every dye's slab plan, a ~1 s search, at once)."""
+        """The optics builder of one dye's depth step. The dyes of a thin specimen share one diffraction
+        integral; a thick specimen's step optics (depth_slab.SlabStepOptics: its own near window that
+        follows the aberrated focus, AUDIT B22d) are computed per dye, as at depth 0."""
         key = self._step_key(settings, label, step)
-        others = ([label] if slab_plan(*self._optics_key(settings, label)) is not None
-                  else self.specimen(settings.specimen_name).labels)
+        optics_key = self._optics_key(settings, label)
+        plan = slab_plan(*optics_key)
+        if plan is not None:
+            return self._imagers.slab_step_builder(key, plan, haze_max_offset(*optics_key))
         group = tuple((other_key, self._step_defocus_um(settings, other, other_key))
-                      for other in others if step < self._depth(settings, other)[0].size
+                      for other in self.specimen(settings.specimen_name).labels
+                      if step < self._depth(settings, other)[0].size
                       for other_key in [self._step_key(settings, other, step)])
         return self._imagers.step_builder(key, self._step_defocus_um(settings, label, key), group)
 
@@ -628,8 +634,30 @@ class VirtualMicroscope:
         imager = self._imagers.get(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um,
                                    keep_recent=keep, group=self._optics_group(settings))
         imager.set_changes(self.stress_cloud(settings.specimen_name, label))
+        if isinstance(imager, SlabImager):  # deep windows (depth_slab): the dyes on screen share the budget
+            share_mb = DEPTH_DETAIL_TOTAL_MB / max(1, self._view_imagers, len(self.exact_dyes(settings)))
+            imager.set_detail_limit(min(DEPTH_DETAIL_BUDGET_MB, max(share_mb, DEPTH_DETAIL_MIN_PER_DYE_MB)))
         self._attach_steps(imager, settings, label)
         return imager
+
+    def depth_detail_lost(self, frames: list[AcquisitionSettings]) -> float:
+        """Largest fine-detail contrast that the thick-specimen engines of these frames gave to the haze
+        to fit the memory budget (depth_slab notes; 0: none)."""
+        lost = 0.0
+        for settings in frames:
+            for label in self.exact_dyes(settings):
+                setup, stage_um = self._imager_key(settings, label)
+                imager = self._imagers.cached(setup, self.dye_specimen(settings.specimen_name, label),
+                                              self.focus_range_um(settings.specimen_name), stage_um)
+                if isinstance(imager, SlabImager):
+                    lost = max(lost, imager.depth_detail_lost)
+        return lost
+
+    def depth_detail_note(self, frames: list[AcquisitionSettings]) -> str | None:
+        """The note explaining a deep focus whose far planes keep only their blur (None if nothing visible
+        was given up: at most OUT_OF_BAND_CONTRAST, the slab engine's own hand-over criterion)."""
+        lost = self.depth_detail_lost(frames)
+        return DEPTH_DETAIL_NOTE.format(contrast_percent=100.0 * lost) if lost > OUT_OF_BAND_CONTRAST else None
 
     def view_memory_mb(self, frames: list[AcquisitionSettings]) -> float:
         """Memory held by the engines of these frames (e.g. all channels on screen; one engine
@@ -1065,7 +1093,7 @@ class VirtualMicroscope:
         builder = self._step_builder(settings, label, step)
         builder.advance(math.inf)
         if slab_plan(*self._optics_key(settings, label)) is not None:
-            return (builder.otfs,)
+            return (builder,)
         return builder.otfs, builder.ready, self._step_key(settings, label, step)[2]
 
     def _wanted_optics(self, frames: list[AcquisitionSettings]) -> set[tuple]:

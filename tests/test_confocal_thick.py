@@ -160,28 +160,33 @@ def test_a_deep_bead_in_scattering_tissue_keeps_only_its_ballistic_confocal_ligh
     assert images[1].max() / images[0].max() == pytest.approx(expected, rel=0.02)
 
 
-# --- Known gap (AUDIT B22d): depth aberration beyond the near slab ---------------------------------
+# --- Depth steps (AUDIT B22d): aberrated planes left to the haze ---------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="AUDIT B22d: aberrated planes beyond the near slab keep fine detail; "
-                                       "the haze is unaberrated (widefield since B22, confocal alike)")
 @pytest.mark.parametrize("pinhole", [False, True], ids=["widefield", "confocal"])
 def test_deep_aberrated_planes_beyond_the_near_slab_have_no_fine_detail(pinhole):
     """The slab engine's premise (OUT_OF_BAND_CONTRAST): planes handed to the coarse haze keep < 0.005
-    contrast beyond the coarse grid's Nyquist frequency. 60 um of 63x oil into water breaks it (~0.18
-    widefield, ~0.03 confocal). When B22d is fixed this test passes and the xfail mark must go."""
+    contrast beyond the coarse grid's Nyquist frequency. After 60 um of 63x oil into water the symmetric
+    slab broke it (~0.18 widefield, ~0.03 confocal); the depth step's own window (B22d) holds the
+    aberrated focus and caustic, so every plane beyond it (checked here with an independent exact PSF)
+    has none left."""
     from scipy.special import j0
     from microscope_sim.aberrations import depth_pupil_phase
     from microscope_sim.confocal import confocal_rows
+    from microscope_sim.depth_slab import SlabStepOptics
     from microscope_sim.presets import OIL
     from microscope_sim.psf import psf_plane_energy_nm2, radial_psf
     from microscope_sim.slab_imaging import OUT_OF_BAND_CONTRAST
     setup = _setup("63x / 1.40 Oil", 1.0 if pinhole else None)
     setup = setup if pinhole else replace(setup, confocal=None)
     plan = plan_slab(setup, 100.0)
+    step = SlabStepOptics(replace(setup, depth_travel_waves=60.0 / (DET_NM / 1000.0)), plan, 400)
+    step.advance()
+    assert step.lo_um < -plan.reach_um or step.hi_um > plan.reach_um  # the window follows the shifted focus
     na, n = setup.usable_numerical_aperture, setup.sample_refractive_index
     step_nm = DET_NM / (8 * na)
     r_nm = np.arange(0.0, 60000.0, step_nm)
-    d_um = np.concatenate([-1, 1] * np.linspace(plan.reach_um, 5 * plan.reach_um, 6)[:, None]).ravel()
+    d_um = np.concatenate([step.lo_um - np.linspace(0.0, 4 * plan.reach_um, 6),
+                           step.hi_um + np.linspace(0.0, 4 * plan.reach_um, 6)])
     spots = {}
     for lam in (EXC_NM, DET_NM):
         phase, cycles = depth_pupil_phase(setup.objective, OIL, n, 60.0, lam)

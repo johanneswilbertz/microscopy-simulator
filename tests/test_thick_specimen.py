@@ -110,14 +110,17 @@ def test_low_na_red_keeps_the_exact_engine():
 
 
 def test_three_colors_fit_the_browser_budget():
-    """All three dyes at 63x (quad cube, three lasers): their imagers stay within ~400 MB."""
+    """All three dyes at 63x (quad cube, three lasers): their imagers stay within the 400 MB cache budget plus
+    what the deep near windows of all three dyes hold (B22d; measured 540 MB),
+    and the browser's predicted peak stays below the warning level."""
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
     settings = _settings(filter_cube_name=QUAD_CUBE_NAME, lasers_on_nm=(405.0, 488.0, 561.0))
     assert len(microscope.visible_dyes(settings)) == 3
     _prepare(microscope, settings)
     frame = microscope.acquire(settings)
     assert np.isfinite(frame).all()
-    assert microscope._imagers.memory_mb < 420.0
+    assert microscope._imagers.memory_mb < 650.0
+    assert not microscope.memory_heavy([settings])
 
 
 def test_only_a_view_close_to_the_browser_memory_limit_is_flagged(monkeypatch):
