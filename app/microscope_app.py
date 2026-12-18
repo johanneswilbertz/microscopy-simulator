@@ -95,7 +95,7 @@ def _():
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
-        ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, snap_stage_um,
+        ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, default_channels, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
@@ -113,7 +113,7 @@ def _():
         EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
         IMMERSION_LIQUIDS, IMMERSION_WARNINGS, Image,
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
-        SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget,
+        SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget, default_channels,
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
@@ -823,6 +823,53 @@ def _(HELP, mo, presets):
 
 
 @app.cell
+def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
+    # The multi-channel cards in a cell of their own (G1): it reads the specimen and microscope menus,
+    # so a new specimen switches on the channels its labels need (the cytoskeleton's microtubules sit
+    # in Cy5), and a new microscope starts from its defaults (B9), while every other control stays.
+    _on = default_channels(specimen_menu.value)
+    channel_controls = mo.ui.dictionary({
+        # One row per channel: on/off, laser power and exposure (presets.CHANNELS).
+        "channels": mo.ui.dictionary({
+            channel.name: mo.ui.dictionary({
+                "on": mo.ui.checkbox(
+                    value=channel.name in _on,
+                    label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
+                ),
+                "laser_power_mw": mo.ui.slider(
+                    steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
+                    label=HELP["channel_laser_power_mw"].label,
+                ),
+                "exposure_ms": mo.ui.slider(
+                    steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
+                    label=HELP["channel_exposure_ms"].label,
+                ),
+            })
+            for channel in presets.CHANNELS.values()
+        }),
+        # The same rows for the LED microscope: each channel's LED behind its one multiband cube.
+        "led_channels": mo.ui.dictionary({
+            channel.name: mo.ui.dictionary({
+                "on": mo.ui.checkbox(
+                    value=channel.name in _on,
+                    label=HELP["led_channel_on"].label.format(channel=channel.name, led_nm=channel.led_nm),
+                ),
+                "led_intensity_percent": mo.ui.slider(
+                    steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=presets.DEFAULT_LED_INTENSITY_PERCENT,
+                    show_value=True, full_width=True, label=HELP["channel_led_intensity_percent"].label,
+                ),
+                "exposure_ms": mo.ui.slider(
+                    steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
+                    label=HELP["channel_exposure_ms"].label,
+                ),
+            })
+            for channel in presets.CHANNELS.values()
+        }),
+    })
+    return (channel_controls,)
+
+
+@app.cell
 def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_manual_levels):
     # Imaging controls; every key must have an entry in HELP. mo.ui.dictionary (not a
     # plain dict) is required: marimo only re-runs dependent cells for controls it can
@@ -860,42 +907,6 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
         "excitation_mode": mo.ui.dropdown(
             options=list(EXCITATION_MODES), value=EXCITATION_MODES[0], label=HELP["excitation_mode"].label,
         ),
-        # One row per channel: on/off, laser power and exposure (presets.CHANNELS).
-        "channels": mo.ui.dictionary({
-            channel.name: mo.ui.dictionary({
-                "on": mo.ui.checkbox(
-                    value=channel.name != "Cy5",
-                    label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
-                ),
-                "laser_power_mw": mo.ui.slider(
-                    steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
-                    label=HELP["channel_laser_power_mw"].label,
-                ),
-                "exposure_ms": mo.ui.slider(
-                    steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
-                    label=HELP["channel_exposure_ms"].label,
-                ),
-            })
-            for channel in presets.CHANNELS.values()
-        }),
-        # The same rows for the LED microscope: each channel's LED behind its one multiband cube.
-        "led_channels": mo.ui.dictionary({
-            channel.name: mo.ui.dictionary({
-                "on": mo.ui.checkbox(
-                    value=channel.name != "Cy5",
-                    label=HELP["led_channel_on"].label.format(channel=channel.name, led_nm=channel.led_nm),
-                ),
-                "led_intensity_percent": mo.ui.slider(
-                    steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=presets.DEFAULT_LED_INTENSITY_PERCENT,
-                    show_value=True, full_width=True, label=HELP["channel_led_intensity_percent"].label,
-                ),
-                "exposure_ms": mo.ui.slider(
-                    steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
-                    label=HELP["channel_exposure_ms"].label,
-                ),
-            })
-            for channel in presets.CHANNELS.values()
-        }),
         # Multi-channel: a transmitted-light frame (lamp, turret, aperture and bias are the controls
         # of transmitted-light mode, shown in its card).
         "transmitted_channel": mo.ui.dictionary({
@@ -1197,7 +1208,8 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 
 @app.cell
 def _(
-    AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, controls,
+    AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, channel_controls,
+    controls,
     focus_drive, immersion, microscope, microscope_menu, objective_menu, photobleaching, shutter, specimen_menu,
     stage_view,
 ):
@@ -1239,7 +1251,7 @@ def _(
     channel_settings = [
         ChannelSetting(name, 0.0, float(row["exposure_ms"]), float(row["led_intensity_percent"])) if _led
         else ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
-        for name, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]
+        for name, row in channel_controls["led_channels" if _led else "channels"].value.items() if row["on"]
     ]
     if controls["transmitted_channel"].value["on"] and _lamp_possible:
         channel_settings.append(ChannelSetting(
@@ -1534,7 +1546,8 @@ def _(
 @app.cell
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
-    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, controls, immersion, microscope_menu, objective_menu,
+    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, immersion, microscope_menu,
+    objective_menu,
     specimen_menu,
     DISPLAY_BLEACHING_NOTE, acquire_button, display_controls, display_range, focus_drive, html, live_acquire,
     live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
@@ -1595,7 +1608,7 @@ def _(
 
     def _channel_card(name, led):
         """One channel row: on/off, laser power (or LED intensity), exposure, framed in the channel's false color."""
-        row = controls["led_channels" if led else "channels"][name]
+        row = channel_controls["led_channels" if led else "channels"][name]
         r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
         light = ("channel_led_intensity_percent", row["led_intensity_percent"]) if led else (
             "channel_laser_power_mw", row["laser_power_mw"])
@@ -1641,7 +1654,7 @@ def _(
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
     _chosen_model = presets.MICROSCOPES[microscope_menu.value]
     _led = _chosen_model.led_source is not None
-    _frame_names = ([n for n, row in controls["led_channels" if _led else "channels"].value.items() if row["on"]]
+    _frame_names = ([n for n, row in channel_controls["led_channels" if _led else "channels"].value.items() if row["on"]]
                     + ([presets.TRANSMITTED_CHANNEL]
                        if controls["transmitted_channel"].value["on"] and _lamp_possible else [])
                     if _multi else ["Camera"])

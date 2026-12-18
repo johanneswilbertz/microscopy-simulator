@@ -66,14 +66,14 @@ HELP: dict[str, HelpEntry] = {
     "focus_drive": HelpEntry(
         label="Focus",
         physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
-        "(drag up/down or scroll; anywhere on the page, Left/Right arrow = fine, Shift + arrow = coarse). "
-        "Turning up moves the lens closer to the sample. In watery samples the focus moves ~1.46 µm "
-        "per µm of lens travel with the dry 40x, ~0.74 µm with oil.",
-        image="The focal plane is sharp; other planes add haze. Far from focus only an even glow "
-        "remains (the light is spread out, not lost).",
-        trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm). Touch up the "
-        "fine focus after switching objectives. With a short working distance (63x: 0.14 mm) the "
-        "coarse knob can hit the coverslip - watch the 'Lens-coverslip gap' readout.",
+        "(drag or scroll; anywhere, Left/Right arrow = fine, Shift + arrow = coarse); up moves the lens "
+        "closer. The readout is lens travel, not depth: in watery samples the focus moves ~1.46 µm per "
+        "µm of travel with the dry 40x (refraction pushes it deeper), ~1.0 with the water 40x, ~0.74 "
+        "with oil. Details shows the depth.",
+        image="The focal plane is sharp; other planes add haze. Far from focus only an even glow remains.",
+        trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm); touch up the fine "
+        "focus after switching objectives. The 63x (working distance 0.14 mm) can hit the coverslip: "
+        "watch the 'Lens-coverslip gap'.",
     ),
     "illumination": HelpEntry(
         label="Illumination",
@@ -406,7 +406,7 @@ HELP: dict[str, HelpEntry] = {
         "viewing. With the shutter closed you record dark frames (camera noise only).",
     ),
     "snapshot_download": HelpEntry(
-        label="Download frame (PNG + raw TIFF + settings)",
+        label="Download frame (.zip)",
         physics=("Saves the chosen frame as one ZIP: image.png as shown here (with scale bar), one 16-bit TIFF per "
                  "channel with the raw camera values (ADU) and the pixel size for Fiji, and metadata.json and "
                  "metadata.csv with objective, light, exposure, camera, focus and stage."),
@@ -438,10 +438,10 @@ HELP: dict[str, HelpEntry] = {
         "lost when the page reloads: download what you need.",
     ),
     "zstack_download": HelpEntry(
-        label="Download Z-stack (PNG + raw TIFF stacks + settings)",
+        label="Download Z-stack (.zip)",
         physics=("Saves the chosen stack as one ZIP: the picture shown here (with scale bar), one multi-page 16-bit "
                  "TIFF per channel with every plane in raw camera values (ADU), calibrated for Fiji in X, Y and Z, "
-                 "and metadata.json with settings, Z range, step, duration and dose."),
+                 "and metadata.json and metadata.csv with settings, Z range, step, duration and dose."),
         image="Nothing changes on screen. Fiji opens each TIFF as a Z-stack (Image > Stacks > Z Project redoes the MIP).",
         trade_offs=("The Z spacing is the focus-drive step. If the immersion and the sample's refractive index differ, "
                     "the focal plane moves more or less than that in the sample (see z_step_in_sample_um), so Fiji's "
