@@ -32,14 +32,24 @@ HELP: dict[str, HelpEntry] = {
     ),
     "microscope": HelpEntry(
         label="Microscope",
-        physics="Which microscope you sit at. Both have the same objectives and camera; only the "
-        "fluorescence light differs. The teaching microscope has lasers and single-band cubes; the LED "
-        "widefield microscope has LEDs (Colibri 7 type) and one quad-band cube (set 90 HE).",
-        image="Changes the light controls; sample, objective, stage and focus stay, so you compare the "
-        "same spot. LED light is even across the field; the laser beam is brighter in the middle.",
-        trade_offs="LED irradiance grows with NA², not with magnification, so a high-NA lens needs no "
-        "less LED power. With LEDs, channels switch in ms (no cube turret), but the quad-band cube "
-        "lets some light of other dyes through.",
+        physics="Which microscope you sit at; all have the same lenses and camera. Teaching: lasers and "
+        "single-band cubes. LED widefield: Colibri 7 type LEDs, one quad-band cube. Spinning disk (CSU-W1 "
+        "type): the teaching lasers through a spinning disk of pinholes.",
+        image="Sample, lens, stage and focus stay: you compare the same spot. LED and disk light is even; "
+        "the widefield laser beam is brighter in the middle. The disk removes most out-of-focus haze.",
+        trade_offs="LED irradiance grows with NA², not magnification. The quad-band cube lets some light of "
+        "other dyes through. The disk spreads the laser over a large field (more power needed) and "
+        "sections well only with high-NA lenses.",
+    ),
+    "pinhole_readout": HelpEntry(
+        label="Pinhole size",
+        physics="The disk's pinholes are 50 µm wide; the lens shrinks them onto the sample. In Airy units "
+        "(1 AU = 1.22 λ / NA, the size of a point's image) the same pinhole is a different size with every "
+        "lens and color.",
+        image="Near 1 AU (100x) the pinhole passes the focus and blocks the haze: thin optical sections. At "
+        "about 2.3 AU (10x, 40x water) far more haze passes.",
+        trade_offs="A confocal mainly improves axial resolution and contrast, hardly lateral sharpness. In "
+        "thick, dense samples light from the neighbouring pinholes brings some haze back (crosstalk).",
     ),
     "objective": HelpEntry(
         label="Objective",
@@ -722,6 +732,15 @@ GREYED_OUT_REASONS: dict[str, str] = {
     "specimen: the simulator does not model how its thick tissue or gel bends the lamp beam that shines "
     "through it. Use fluorescence here; transmitted light works with the cells, beads and microspheres.",
 }
+# The same on the spinning disk, where the reason is the stand, not the specimen (keys: control ids).
+DISK_GREYED_OUT_REASONS: dict[str, str] = {
+    "illumination": "The spinning disk works with fluorescence only here: the simulator has no "
+    "transmitted-light path on this stand. Brightfield, phase contrast and DIC are on the two widefield "
+    "microscopes.",
+}
+# Light tab, spinning disk: the fixed pinhole in Airy units for this lens and each detected color
+# (`sizes`: "1.7 AU at 525 nm", joined), always shown: it is the lesson an adjustable pinhole hides.
+PINHOLE_READOUT = "Pinhole {pinhole_um:g} µm on the disk = **{sizes}** with the {objective}."
 # Camera tab: what the chosen microscope's camera is, always shown. Without Show all, a pointer to its
 # settings. "qe_curve": a camera whose QE depends on the color (presets.Camera.qe_curve).
 CAMERA_FACTS = {

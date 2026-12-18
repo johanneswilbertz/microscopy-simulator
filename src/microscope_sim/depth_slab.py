@@ -85,6 +85,8 @@ WINDOW_MARGIN_HALF_WIDTHS = 2.0  # the candidate range reaches this many W beyon
 WINDOW_GROWTH = 0.5  # a candidate range whose end still has fine detail grows by this share of its length
 HALO_BIN_UM = 0.05  # radial bins of the geometric halo beyond the exact core
 HALO_MAX_F_PER_UM = 2.0  # the halo's transfer is evaluated up to here (beyond: < 0.001 of the light)
+HALO_MAX_BINS = 65536  # radial bins of the halo at most (coarser for halos wider than ~3 mm)
+HALO_BLOCK_VALUES = 8_000_000  # bins x planes of the halo at a time (64 MB; the app's cases: one block)
 RADIAL_PIECE_PLANES = 16  # profiles Hankel-transformed in one piece of work (~0.25 s at 63x)
 FREQUENCY_NODES_PER_BIN = 3  # radial OTF nodes per fine grid frequency bin
 RAY_SAMPLES = 2048  # pupil radii of the geometric haze
@@ -165,31 +167,47 @@ def halo_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: n
     confocal.far_confocal_transfer), an open pinhole's I_exc, a spinning disk's F I_em (its pinhole
     lattice averages the wide excitation to the fill factor F; spinning_disk.py). Radii are binned
     HALO_BIN_UM wide (finer for low frequencies); above HALO_MAX_F_PER_UM the smooth halo adds nothing
-    visible (set to 0)."""
+    visible (set to 0).
+
+    Bounded memory: at most HALO_MAX_BINS bins (a lens far from its medium, e.g. the 40x water lens in air,
+    throws rays millimetres wide: 700 000 fine bins). Wider halos get coarser bins and are evaluated only
+    up to 1 / (40 bins), where they are smooth anyway; the app's cases stay below (up to ~36 000 bins).
+    Planes are taken HALO_BLOCK_VALUES / bins at a time (all at once in those cases)."""
     defocus_um, f_per_um = np.asarray(defocus_um, dtype=float), np.asarray(f_per_um, dtype=float)
-    c, em_nm = setup.confocal, setup.emission_wavelength_nm
     transfers = np.zeros((defocus_um.size, f_per_um.size))
     reach_um = _landing_radius_um(setup, defocus_um)
     if reach_um > core_um:
         evaluated = np.flatnonzero(f_per_um <= HALO_MAX_F_PER_UM)
-        bin_um = min(HALO_BIN_UM, 1.0 / (40.0 * max(f_per_um[evaluated].max(), 1e-6)))
+        bin_um = max(min(HALO_BIN_UM, 1.0 / (40.0 * max(f_per_um[evaluated].max(), 1e-6))), reach_um / HALO_MAX_BINS)
+        evaluated = evaluated[f_per_um[evaluated] <= max(1.0 / (40.0 * bin_um), f_per_um[evaluated].min())]
         n_bins = int(reach_um / bin_um) + 2
-        disk = c is not None and c.disk_pitch_ratio is not None
-        h = _ray_density(setup, em_nm if c is None or disk else c.excitation_wavelength_nm, defocus_um, bin_um, n_bins)
-        if disk:
-            h *= c.fill_factor
-        elif c is not None and c.pinhole_au is not None:
-            radius_um = pinhole_radius_nm(c.pinhole_au, em_nm, setup.usable_numerical_aperture) / 1000.0
-            h *= np.pi * radius_um**2 * _ray_density(setup, em_nm, defocus_um, bin_um, n_bins)
         r_um = np.arange(n_bins) * bin_um
         outside = np.flatnonzero(r_um > core_um)
-        weights = h[:, outside] * (2.0 * np.pi * r_um[outside] * bin_um)
-        block = max(8, int(2e6 // outside.size))
-        for start in range(0, evaluated.size, block):
-            part = evaluated[start:start + block]
-            transfers[:, part] = weights @ j0(2.0 * np.pi * np.multiply.outer(r_um[outside], f_per_um[part]))
-            yield None
+        planes = max(1, HALO_BLOCK_VALUES // n_bins)
+        for first in range(0, defocus_um.size, planes):
+            rows = slice(first, first + planes)
+            weights = _halo_density(setup, defocus_um[rows], bin_um, n_bins)[:, outside]
+            weights *= 2.0 * np.pi * r_um[outside] * bin_um
+            block = max(8, int(2e6 // outside.size))
+            for start in range(0, evaluated.size, block):
+                part = evaluated[start:start + block]
+                transfers[rows, part] = weights @ j0(2.0 * np.pi * np.multiply.outer(r_um[outside], f_per_um[part]))
+                yield None
     yield transfers
+
+
+def _halo_density(setup: ImagingSetup, defocus_um: np.ndarray, bin_um: float, n_bins: int) -> np.ndarray:
+    """The halo's light per area on the radial bins (`halo_transfer_steps`): widefield I_em, a point scan's
+    pi a^2 I_exc I_em (open pinhole: I_exc), a spinning disk's F I_em."""
+    c, em_nm = setup.confocal, setup.emission_wavelength_nm
+    disk = c is not None and c.disk_pitch_ratio is not None
+    h = _ray_density(setup, em_nm if c is None or disk else c.excitation_wavelength_nm, defocus_um, bin_um, n_bins)
+    if disk:
+        h *= c.fill_factor
+    elif c is not None and c.pinhole_au is not None:
+        radius_um = pinhole_radius_nm(c.pinhole_au, em_nm, setup.usable_numerical_aperture) / 1000.0
+        h *= np.pi * radius_um**2 * _ray_density(setup, em_nm, defocus_um, bin_um, n_bins)
+    return h
 
 
 def caustic_range_um(setup: ImagingSetup) -> tuple[float, float]:

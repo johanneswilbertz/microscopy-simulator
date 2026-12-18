@@ -11,7 +11,7 @@ from microscope_sim.confocal import ConfocalOptics
 from microscope_sim.depth import step_travel_waves
 from microscope_sim.depth_slab import SlabStepOptics, caustic_range_um, radial_transfers
 from microscope_sim.imaging import ImagingSetup, OtfBuilder
-from microscope_sim.presets import OBJECTIVES, OIL, WATER
+from microscope_sim.presets import AIR, OBJECTIVES, OIL, WATER
 from microscope_sim.psf import radial_psf
 from microscope_sim.slab_imaging import OUT_OF_BAND_CONTRAST, SlabImager, band_rows, haze_max_offset, plan_slab
 from microscope_sim.specimens import Bead, Specimen
@@ -60,6 +60,27 @@ def test_widefield_plane_light_is_kept_however_far_the_halo_lands():
     _, optics = _step(setup, 60.0)
     light = radial_transfers(optics.setup, np.zeros(1), np.array([-30.0, 0.0, 6.5, 40.0]))[:, 0]
     np.testing.assert_allclose(light, 1.0, atol=1e-3)
+
+
+@pytest.mark.parametrize("confocal", [False, "disk"], ids=["widefield", "disk"])
+def test_a_halo_millimetres_wide_keeps_its_light_in_bounded_memory(confocal, monkeypatch):
+    """C2a browser bug: the 40x water lens in air throws rays millimetres wide; its halo asked for 1387 planes x
+    700 000 bins (7.8 GB; the browser has 4). Now at most HALO_MAX_BINS bins, HALO_BLOCK_VALUES at a time, and
+    a widefield plane still keeps all its light (a disk's: at most that)."""
+    import microscope_sim.depth_slab as depth_slab
+    sizes, density = [], depth_slab._ray_density
+    def recorded(setup, wavelength_nm, defocus_um, bin_um, n_bins):
+        sizes.append((defocus_um.size, n_bins))
+        return density(setup, wavelength_nm, defocus_um, bin_um, n_bins)
+    monkeypatch.setattr(depth_slab, "_ray_density", recorded)
+    setup = replace(_setup("40x / 1.20 Water", confocal=confocal, lens_medium=AIR), depth_travel_waves=6.0 / 0.52)
+    light = radial_transfers(setup, np.zeros(1), np.linspace(-120.0, 120.0, 400))[:, 0]
+    assert sizes and max(n_bins for _, n_bins in sizes) <= depth_slab.HALO_MAX_BINS + 2
+    assert max(planes * n_bins for planes, n_bins in sizes) <= depth_slab.HALO_BLOCK_VALUES + depth_slab.HALO_MAX_BINS
+    if confocal:
+        assert np.all(light <= 1.0 + 1e-3)
+    else:
+        np.testing.assert_allclose(light, 1.0, atol=2e-3)
 
 
 @pytest.mark.parametrize("confocal", [False, True], ids=["widefield", "confocal"])

@@ -126,6 +126,9 @@ def light_source_info(microscope: VirtualMicroscope, settings: AcquisitionSettin
         info = {"type": "Lasers", "power_mw": _lines(per_line(settings.lasers_on_nm, settings.laser_power_mw))}
     info["filter_cube"] = settings.filter_cube_name
     info["irradiance_w_per_cm2"] = _lines(microscope.irradiance_w_per_cm2(settings), 3)
+    if settings.model.disk_unit is not None:  # the pinhole each visible dye's PSF used (its detected color)
+        info["pinhole_au"] = {dye: round(microscope.pinhole_au(settings, dye), 3)
+                              for dye in microscope.visible_dyes(settings)}
     return info
 
 
@@ -166,6 +169,21 @@ def _phototoxicity_info(status: PhototoxicityStatus | None) -> dict | None:
     }
 
 
+def _modality_info(settings: AcquisitionSettings) -> dict:
+    """How the images were formed: widefield, or the spinning disk's unit (placeholders flagged)."""
+    unit = settings.model.disk_unit
+    if unit is None:
+        return {"type": "widefield"}
+    return {
+        "type": "spinning disk", "unit": unit.name,
+        "pinhole_um": unit.disk.pinhole_um, "pinhole_pitch_um": unit.disk.pitch_um,
+        "pitch_verified": unit.disk.pitch_verified, "fill_factor": round(unit.disk.fill_factor, 5),
+        "lit_field_mm": list(unit.field_mm),
+        "excitation_throughput": unit.excitation_throughput, "emission_transmission": unit.emission_transmission,
+        "throughputs_verified": unit.losses_verified,
+    }
+
+
 def _setup_info(microscope: VirtualMicroscope, first: AcquisitionSettings, kind: str, created: str) -> dict:
     """What every export shares: format, app version, specimen, microscope, objective, camera, field."""
     camera = microscope.camera_for(first)
@@ -175,6 +193,7 @@ def _setup_info(microscope: VirtualMicroscope, first: AcquisitionSettings, kind:
         "app_version": __version__, "created": created,
         "specimen": first.specimen_name,
         "microscope": first.microscope_name,
+        "modality": _modality_info(first),
         "objective": _objective_info(microscope, first),
         "camera": _camera_info(camera),
         "field_of_view_um": round(field_of_view_um(IMAGE_SIZE_PX, camera.pixel_size_um, magnification), 2),

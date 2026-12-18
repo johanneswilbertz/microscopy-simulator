@@ -85,7 +85,7 @@ def _():
         RESULTS_MEMORY_NOTE, RESULTS_FRAME_NOTE, ACQUIRE_PLAN,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
-        LED_SEQUENTIAL_NOTE,
+        LED_SEQUENTIAL_NOTE, DISK_GREYED_OUT_REASONS, PINHOLE_READOUT,
     )
     from microscope_sim.spectra import excitation_band_edges_nm
     from microscope_sim.focus import contact_focus_position_um
@@ -95,7 +95,8 @@ def _():
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
-        ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, default_channels, snap_stage_um,
+        ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, default_channels, disk_pinhole_au,
+        snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
@@ -126,6 +127,7 @@ def _():
         SnapshotContext, datetime, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
         StackContext, zstack_metadata, zstack_zip,
         ACQUIRE_PLAN, RESULTS_FRAME_NOTE, frame_plan, record_frame, with_display,
+        DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
     )
 
 
@@ -828,6 +830,7 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
     # so a new specimen switches on the channels its labels need (the cytoskeleton's microtubules sit
     # in Cy5), and a new microscope starts from its defaults (B9), while every other control stays.
     _on = default_channels(specimen_menu.value)
+    _laser_mw = presets.MICROSCOPES[microscope_menu.value].default_laser_power_mw
     channel_controls = mo.ui.dictionary({
         # One row per channel: on/off, laser power and exposure (presets.CHANNELS).
         "channels": mo.ui.dictionary({
@@ -837,7 +840,7 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
                     label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
                 ),
                 "laser_power_mw": mo.ui.slider(
-                    steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
+                    steps=list(presets.LASER_POWER_STEPS_MW), value=_laser_mw, show_value=True, full_width=True,
                     label=HELP["channel_laser_power_mw"].label,
                 ),
                 "exposure_ms": mo.ui.slider(
@@ -926,7 +929,8 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
         # Single-channel mode: every laser line has its own power slider.
         "laser_power_mw": mo.ui.dictionary({
             f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(presets.LASER_POWER_STEPS_MW), value=presets.DEFAULT_LASER_POWER_MW, show_value=True, full_width=True,
+                steps=list(presets.LASER_POWER_STEPS_MW), value=_model.default_laser_power_mw, show_value=True,
+                full_width=True,
                 label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
             )
             for nm in presets.LASER_LINES_NM
@@ -1217,12 +1221,13 @@ def _(
     # single-channel mode, one per switched-on channel in multi-channel mode.
     # Specimens without a transmitted-light model (thick tissues, gel block): the transmitted-light
     # controls are greyed out and ignored here, even if they were set for an earlier specimen.
-    _lamp_possible = microscope.has_transmitted_light_model(specimen_menu.value)
+    # The spinning disk has no transmitted-light path in the simulator: greyed out there too.
+    _model = presets.MICROSCOPES[microscope_menu.value]
+    _lamp_possible = _model.has_transmitted_light and microscope.has_transmitted_light_model(specimen_menu.value)
     transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     # Transmitted light shows one image (multi-channel is fluorescence only, for now).
     multi_channel = controls["acquisition_mode"].value == "Multi-channel" and not transmitted
     # The LED widefield microscope has no lasers and one cube; its channels switch LEDs.
-    _model = presets.MICROSCOPES[microscope_menu.value]
     _led = _model.led_source is not None
     excitation_mode = LED_SEQUENTIAL if _led else controls["excitation_mode"].value
     _lasers_nm = () if _led else tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
@@ -1525,11 +1530,23 @@ def _(
         f"| Stressed cells in view | {phototox_status.fragmenting_cells} fragmenting · "
         f"{phototox_status.blebbing_cells} blebbing (of {phototox_status.cells_in_view}) |\n"
     )
+    # Spinning disk: the pinhole in Airy units that each recorded dye's PSF uses (its detected color).
+    _disk = settings.model.disk_unit
+    _disk_rows = ""
+    if _disk is not None and not settings.transmitted:
+        _sizes = {}
+        for _s in acquisitions.values():
+            _sizes.update({dye: microscope.pinhole_au(_s, dye) for dye in microscope.visible_dyes(_s)})
+        _disk_rows = (
+            f"| Pinhole {_disk.disk.pinhole_um:g} µm (disk), per dye | "
+            f"{' · '.join(f'{dye} {au:.2f} AU' for dye, au in _sizes.items()) or '-'} |\n"
+            f"| Pinhole pitch, fill factor | {_disk.disk.pitch_um:g} µm (to verify), "
+            f"{100 * _disk.disk.fill_factor:.2f} % of the disk |\n")
     readout = mo.md(
         _per_frame
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
 | Fluorescence remaining in view | {_remaining_text} |
-{_phototox_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
+{_phototox_rows}{_disk_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
 | {"Irradiance per LED (part passing the cube)" if _led else "Irradiance per laser line"} | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
@@ -1546,6 +1563,7 @@ def _(
 @app.cell
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
+    DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, immersion, microscope_menu,
     objective_menu,
     specimen_menu,
@@ -1648,11 +1666,15 @@ def _(
         r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding-left:10px">{slider.text}</div>')
 
-    # Thick tissues and the gel block have no transmitted-light model: its controls are greyed out.
-    _lamp_possible = microscope.has_transmitted_light_model(specimen_menu.value)
+    # Thick tissues and the gel block have no transmitted-light model, the spinning disk no lamp path:
+    # its controls are greyed out, with the reason that applies.
+    _chosen_model = presets.MICROSCOPES[microscope_menu.value]
+    _lamp_possible = (_chosen_model.has_transmitted_light
+                      and microscope.has_transmitted_light_model(specimen_menu.value))
+    _lamp_reasons = GREYED_OUT_REASONS if _chosen_model.has_transmitted_light else DISK_GREYED_OUT_REASONS
+    _lamp_reason = _lamp_reasons["illumination"]
     _transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
-    _chosen_model = presets.MICROSCOPES[microscope_menu.value]
     _led = _chosen_model.led_source is not None
     _frame_names = ([n for n, row in channel_controls["led_channels" if _led else "channels"].value.items() if row["on"]]
                     + ([presets.TRANSMITTED_CHANNEL]
@@ -1683,12 +1705,21 @@ def _(
          _shown(mo.md(LED_SEQUENTIAL_NOTE), _led)]
         + [_shown(_channel_card(name, led=False), not _led) for name in presets.CHANNELS]
         + [_shown(_channel_card(name, led=True), _led) for name in presets.CHANNELS], gap=1.1)
+    # Spinning disk: its fixed pinhole in Airy units for this lens and the colors the camera records.
+    _disk = _chosen_model.disk_unit
+    _readout_cubes = ([presets.CHANNELS[n].cube_name for n in _frame_names if n in presets.CHANNELS] if _multi
+                      else [controls["filter_cube"].value])
+    _pinhole_sizes = disk_pinhole_au(_chosen_model, objective_menu.value, _readout_cubes)
+    _pinhole_readout = mo.md(PINHOLE_READOUT.format(
+        pinhole_um=_disk.disk.pinhole_um if _disk else 0.0, objective=objective_menu.value,
+        sizes=" · ".join(f"{au:.1f} AU at {nm:.0f} nm" for nm, au in _pinhole_sizes.items()) or "-"))
     _light_tab = mo.vstack([
+        _shown(with_help("pinhole_readout", _pinhole_readout, hints_on), _disk is not None),
         _shown(_item("acquisition_mode"), not _transmitted),
         _shown(_single_fluorescence, not _transmitted and not _multi),
         _shown(_multi_fluorescence, _multi),
-        _shown(_greyed(_transmitted_card(framed=_multi), _lamp_possible or not _multi,
-                       GREYED_OUT_REASONS["illumination"]), _transmitted or _multi),
+        _shown(_greyed(_transmitted_card(framed=_multi), _lamp_possible or not _multi, _lamp_reason),
+               _transmitted or _multi),
         _shown(_item("exposure_ms"), not _multi),
     ], gap=1.1)
     # A specimen's own explanation (live worm, autofluorescence), shown with the hints.
@@ -1725,7 +1756,7 @@ def _(
                        + with_help("acquire", acquire_button, hints_on).text
                        + f'<div style="font-size:12px;line-height:1.35;margin-top:4px">{live_acquire.text}</div></div>')
     _strip = mo.vstack([with_help("focus_drive", focus_drive, hints_on), with_help("shutter", shutter, hints_on),
-                        _greyed(_item("illumination"), _lamp_possible, GREYED_OUT_REASONS["illumination"]), _acquire],
+                        _greyed(_item("illumination"), _lamp_possible, _lamp_reason), _acquire],
                        gap=0.8)
     panel_strip = mo.Html('<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;'
                           'background:#f9fafb">' + _strip.text + "</div>")

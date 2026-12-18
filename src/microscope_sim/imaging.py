@@ -434,10 +434,12 @@ class OtfBuilder:
 
 
 def spectra_key(setup: ImagingSetup, specimen: Specimen, focus_range_um, stage_xy_um) -> tuple:
-    """What an imager's specimen spectra depend on: not the pinhole (they are shared between a
-    confocal's pinhole steps), and in a clear specimen not the confocal at all (the scattering
-    weights are the only difference, `_lose_scattered_light`)."""
-    if setup.confocal is not None:
+    """What an imager's specimen spectra depend on: not a point scan's pinhole (they are shared between
+    its pinhole steps), and in a clear specimen not the confocal at all (the scattering weights are the
+    only difference, `_lose_scattered_light`). A spinning disk keeps its optics: its glow weight is its
+    fill factor, and its fixed pinhole has no steps to share between."""
+    if setup.confocal is not None and (specimen.scattering_length_um is None
+                                       or setup.confocal.disk_pitch_ratio is None):
         setup = replace(setup, confocal=None if specimen.scattering_length_um is None
                         else replace(setup.confocal, pinhole_au=None))
     return setup, specimen, focus_range_um, stage_xy_um
