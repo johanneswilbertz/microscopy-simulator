@@ -394,6 +394,7 @@ FISH_LABELS = ("GFP", "mCherry")
 TRUNK_XY_UM = (-75.0, 0.0)  # an intersegmental vessel pair in the trunk (left and right side of the fish)
 SIDE_DEPTH_UM, SIDE_UM_PER_PX = 180.0, 0.3  # side views: 0-180 um deep, true proportions
 SIDE_WIDTH_UM = {"10x": 150.0}  # the 10x side view shows only the middle of its field
+SIDE_GAP_PX = 3 * GAP_PX  # wider gaps, so the side views' titles stay apart (K3)
 
 
 def fish_settings(objective: str, stage_xy_um: tuple[float, float], focus_um: float = 0.0) -> AcquisitionSettings:
@@ -451,15 +452,18 @@ def side_view(depths_um, sections, field_um, width_um, title) -> Image.Image:
 def fig8_zebrafish_depth() -> Image.Image:
     """Zebrafish embryo trunk: haze and depth en face, and side views from Z-stacks at 10x, 40x and 63x."""
     microscope = VirtualMicroscope(seed=11)
-    part_a = row([fish_view(microscope, "10x / 0.30 Dry", 62.0, "10x  ·  62 µm deep"),
-                  fish_view(microscope, "63x / 1.40 Oil", 62.0, "63x  ·  62 µm deep", tag="near-side vessel"),
-                  fish_view(microscope, "63x / 1.40 Oil", 99.0, "63x oil  ·  99 µm deep", tag="far-side vessel"),
-                  fish_view(microscope, "40x / 1.20 Water", 99.0, "40x water  ·  99 µm deep", tag="far-side vessel")])
+    # 2 x 2 (D1: at most three panels side by side): the top row compares 10x and 63x at 62 µm,
+    # the bottom row the oil and the water lens at 99 µm (K3).
+    part_a = grid([fish_view(microscope, "10x / 0.30 Dry", 62.0, "10x  ·  62 µm deep"),
+                   fish_view(microscope, "63x / 1.40 Oil", 62.0, "63x oil  ·  62 µm deep", tag="near-side vessel"),
+                   fish_view(microscope, "63x / 1.40 Oil", 99.0, "63x oil  ·  99 µm deep", tag="far-side vessel"),
+                   fish_view(microscope, "40x / 1.20 Water", 99.0, "40x water  ·  99 µm deep", tag="far-side vessel")],
+                  columns=2)
     strips = []
     for objective, step_um, title in (("10x / 0.30 Dry", 2.0, "10x  ·  NA 0.30"),
                                       ("40x / 0.75 Dry", 1.0, "40x  ·  NA 0.75"),
-                                      ("40x / 1.20 Water", 1.0, "40x  ·  NA 1.20 water"),
-                                      ("63x / 1.40 Oil", 1.5, "63x  ·  NA 1.40 oil")):
+                                      ("40x / 1.20 Water", 1.0, "40x W  ·  NA 1.20"),
+                                      ("63x / 1.40 Oil", 1.5, "63x oil  ·  NA 1.40")):
         base = fish_settings(objective, TRUNK_XY_UM)
         field_um = fov_um(base, microscope)
         depths_um, sections = side_section(microscope, base, step_um)
@@ -467,7 +471,7 @@ def fig8_zebrafish_depth() -> Image.Image:
         strips.append(side_view(depths_um, sections, field_um, width_um, title))
     return column([section("A   Same fish, three objectives, two depths (trunk)", part_a),
                         section("B   Side views from Z-stacks (true proportions, coverslip at the bottom)",
-                                row(strips))])
+                                row(strips, gap_px=SIDE_GAP_PX))])
 
 
 FIGURES = {
