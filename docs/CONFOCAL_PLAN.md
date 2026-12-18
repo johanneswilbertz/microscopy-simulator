@@ -1,6 +1,7 @@
 # Plan: one shared nosepiece, then spinning-disk and point-scanning confocal
 
-*Agreed with the user on 2026-12-16. Nothing here is built yet. Work proceeds one phase at a time
+*Agreed with the user on 2026-12-16. Status 2026-12-18: S1, B23 and B22 are merged and live; the
+confocal phases (C0b onward) are not started (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*

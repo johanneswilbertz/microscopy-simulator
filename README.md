@@ -96,40 +96,32 @@ A *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a
 
 ## Project Roadmap
 
-- [x] Project setup: package structure, dependencies, pytest
-- [x] Presets & optical formulas: objectives, resolution, depth of field, brightness, field of view
-- [x] Core 3D widefield PSF engine
-- [x] Image formation: first specimen, focal slices with out-of-focus blur
-- [x] Camera & detector physics: photon budget, shot/read noise, 16-bit, binning, Hi/Lo LUT
-- [x] First interactive Marimo UI with didactic tooltips and mouse-drag stage
-- [x] Browser deployment to GitHub Pages (WebAssembly)
-- [x] Immersion media: missing or wrong immersion, usable NA, spherical aberration
-- [x] Parfocality, working distance, coarse & fine focus
-- [x] Fluorescence spectra, laser lines, filter cubes & bleed-through (live view)
-- [x] Multi-channel acquisition: per-channel laser power & exposure, false-color overlay, sequential vs. simultaneous excitation
-- [x] Photobleaching: live shutter, light dose from laser power and field size, round Gaussian bleached spots (on/off for practice)
-- [x] Phototoxicity (with a live-cell specimen)
-- [x] $Z$-stacks: Z range and step with Nyquist guidance, light dose per stack, plane browser, maximum intensity projection, XZ side view
-- [x] Transmitted light: brightfield, phase contrast, DIC, condenser aperture, transmitted channel in multi-channel images and $Z$-stacks
-- [x] Arrow-key fine focus
-- [x] Control panel in workflow tabs: always-visible focus strip, *Show all* for advanced settings, greyed-out controls with their physical reason
-- [x] Cytoskeleton specimen: DAPI, phalloidin–Alexa 488 (actin), anti-tubulin–Alexa 647 (microtubules), drawn as conserving lines
-- [x] Thick specimens: depth engine (exact near slab + coarse far haze) and a 100 µm thick bead block
-- [x] *C. elegans* (live adult): muscle GFP, nuclear mCherry, gut granule autofluorescence
-- [x] Zebrafish embryo (48 hpf): vessel EGFP, fast-muscle mCherry, yolk autofluorescence
-- [x] *Arabidopsis* cotyledon: membrane GFP, nuclear mCherry, chlorophyll and cell-wall autofluorescence
-- [x] Two widefield microscopes with the same lenses and camera: the teaching microscope (lasers, single-band cubes) and the LED widefield microscope (Colibri 7 LEDs, filter set 90 HE); one shared nosepiece with a 40x / 1.20 W water lens
-- [x] Depth in the sample: spherical aberration that grows with depth when the lens medium differs from the sample (oil lens into water), the best-focus focal shift, and light scattered out of the image in tissue
-- [ ] Slide mini-map
-- [x] Snapshot + metadata export (PNG as shown, raw 16-bit TIFF per channel for Fiji, settings as JSON)
-- [x] Z-stack export (multi-page TIFF per channel, calibrated in X, Y and Z for Fiji, with the stack's plan and cost)
-- [ ] Guided challenges
-- [ ] One shared set of objectives (with a 40x / 1.20 W water lens) and one camera for every microscope; the second widefield microscope differs only in its LED light source ([plan](docs/CONFOCAL_PLAN.md))
-- [ ] Spinning-disk confocal (CSU-W1 type, sCMOS camera): fixed pinholes, pinhole crosstalk ([plan](docs/CONFOCAL_PLAN.md))
-- [ ] Point-scanning confocal inspired by the ZEISS LSM 990: pinhole in Airy units, PMT / GaAsP detectors, scan time ([plan](docs/CONFOCAL_PLAN.md))
-- [ ] *Ideas for later* ([details](docs/IDEAS_2026-12.md)): time-lapse acquisition; a live cell with single mRNA molecules (MS2 / MCP-GFP); a microscope choice at start-up
-- [x] End-to-end browser tests
-- [x] *Report a problem*: a button in the header opens GitHub's *New issue* page with the version, browser, settings and last error filled in, or copies the report for an e-mail
+**Next: confocal microscopes** (one phase at a time; physics, tests and UI in the [plan](docs/CONFOCAL_PLAN.md), order and status in the [work queue](docs/AUDIT_2026-12.md)):
+
+- [ ] Confocal engine: confocal PSF from the same diffraction integral (pinhole in Airy units, optical sectioning), then the thick-specimen version
+- [ ] Spinning-disk confocal (CSU-W1 type, shared sCMOS camera): fixed pinholes whose size in Airy units changes with the lens, pinhole crosstalk in thick samples
+- [ ] Point-scanning confocal inspired by the ZEISS LSM 990: adjustable pinhole, PMT / GaAsP detectors, pixel dwell and frame time; later zoom, bidirectional scan, photon counting, dye saturation
+
+**Later** (not scheduled; [ideas](docs/IDEAS_2026-12.md)):
+
+- [ ] Guided challenges (concrete goals with pass checks)
+- [ ] Time-lapse acquisition
+- [ ] A live cell with single mRNA molecules (MS2 / MCP-GFP)
+- [ ] A microscope choice at start-up
+- [ ] Slide mini-map (paused)
+
+**Built:**
+
+- [x] **Optics:** scalar Debye 3D PSF; image formation with out-of-focus blur; objectives, resolution, depth of field, brightness and field of view; one nosepiece for every microscope (10x, 40x, 40x / 1.20 W water, 63x and 100x oil, phase-contrast versions)
+- [x] **Immersion and focus:** missing or wrong immersion, usable NA and spherical aberration; parfocality, working distance, coarse, fine and arrow-key focus; aberration, focal shift and light scattering that grow with depth in the sample
+- [x] **Fluorescence:** dye spectra, laser lines, filter cubes and bleed-through; multi-channel acquisition with per-channel power and exposure, sequential or simultaneous excitation
+- [x] **Two widefield microscopes** with the same lenses and camera: the teaching microscope (lasers, single-band cubes) and the LED widefield microscope (Colibri 7 LEDs, filter set 90 HE)
+- [x] **Camera and display:** photon budget, shot and read noise, 16-bit, binning, Hi/Lo LUT, logarithmic histogram
+- [x] **Light damage:** photobleaching (live shutter, light dose from power and field size, round bleached spots; off for practice) and phototoxicity in live cells
+- [x] **Transmitted light:** brightfield, phase contrast, DIC, condenser aperture; transmitted channel in multi-channel images and Z-stacks
+- [x] **Acquisition and export:** Z-stacks (Nyquist guidance, light dose, plane browser, maximum projection, XZ side view); Acquire and Results; frames and stacks as raw 16-bit TIFF for Fiji, PNG and metadata (JSON and CSV)
+- [x] **Specimens:** fixed and live cultured cells, cytoskeleton, bead slide and microspheres, a 100 µm bead block, *C. elegans*, zebrafish embryo, *Arabidopsis* cotyledon (with a depth engine for thick samples)
+- [x] **App:** Marimo UI with didactic tooltips and a mouse-drag stage; workflow tabs, *Show all*, greyed-out controls with their physical reason; zero-install browser version (WebAssembly, GitHub Pages); *Report a problem* button; end-to-end browser tests
 
 ---
 
