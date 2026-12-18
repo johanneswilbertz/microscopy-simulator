@@ -101,7 +101,7 @@ from scipy.special import j0
 
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
-    glow_fraction,
+    glow_weights,
 )
 from .depth import add_scattered_glow, blend, detected_ballistic_fraction
 from .presets import THICK_SPECIMEN_UM
@@ -728,11 +728,11 @@ class SlabImager:
             spectra = sfft.rfft2(rasterize(part, s.internal_pixel_size_nm * q, coarse, planes_um))
             band = spectra[:, rows, :top] * phase[rows, :top].astype(np.complex64)
             ballistic = self._ballistic[start:start + COARSE_BLOCK_PLANES]
-            glow_share = glow_fraction(s)  # scattered light: the glow (depth.py); a point scan rejects it
-            if np.any(ballistic < 1.0) and glow_share > 0.0:
+            weights = glow_weights(s, ballistic)  # scattered light: the glow (depth.py); a point scan rejects it
+            if np.any(weights > 0.0):
                 if self._glow is None:
                     self._glow = np.zeros(band.shape[1:], dtype=np.complex64)
-                add_scattered_glow(self._glow, band, glow_share * (1.0 - ballistic), planes_um, f2)
+                add_scattered_glow(self._glow, band, weights, planes_um, f2)
             band *= ballistic[:, None, None]
             pairs, factors = _pack(band)
             packed.append(pairs)

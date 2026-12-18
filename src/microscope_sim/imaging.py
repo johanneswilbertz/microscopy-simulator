@@ -286,11 +286,26 @@ class ProfileBuilder:
 
 def glow_fraction(setup: ImagingSetup) -> float:
     """Share of the scattered glow (depth.py) the detector sees: all of it in widefield, none behind a
-    point scan's pinhole (AUDIT A5), the fill factor F on a spinning disk (its pinholes pass F of the
-    diffuse light: scattered emission and molecules lit by scattered excitation; user decision C2a)."""
+    point scan's pinhole (AUDIT A5), the fill factor F on a spinning disk (`glow_weights`)."""
     if setup.confocal is None:
         return 1.0
     return setup.confocal.fill_factor or 0.0
+
+
+def glow_weights(setup: ImagingSetup, ballistic: np.ndarray) -> np.ndarray:
+    """Weight of each plane's light in the scattered glow, given the light that stays sharp (`ballistic`:
+    depth.detected_ballistic_fraction, b_em in widefield, b_exc b_em for a confocal's focused laser):
+    widefield 1 - b_em, a point scan 0, a spinning disk F (1 - b_exc b_em).
+
+    The disk's is a phenomenological rule (user decision C2a), not radiative transfer: all light that is
+    not doubly ballistic (scattered emission, and molecules lit by scattered excitation, which on average
+    still receive the field's mean irradiance) is treated as diffuse and spread like the widefield glow
+    (Gaussian of sigma = depth), and the pinholes pass their area share F of it. It ignores that the
+    scattered excitation spreads its own way and that a diffuse source near focus is not uniform on the
+    disk. Limits: no scattering (b = 1) gives no glow; fully scattered (b -> 0) gives F of all the
+    plane's light; shallow planes give F (1 - b_exc b_em), up to ~2x F times widefield's (1 - b_em)."""
+    ballistic = np.asarray(ballistic, dtype=float)
+    return glow_fraction(setup) * (1.0 - ballistic)
 
 
 def _profile_wavelengths(setup: ImagingSetup) -> tuple[float, ...]:
@@ -735,20 +750,20 @@ class WidefieldImager:
         """Keep only the ballistic light in the plane spectra; add the scattered rest to the glow (depth.py).
         A confocal also loses the scattered part of its focused excitation, and its pinhole rejects
         the glow (confocal.py, AUDIT A5); a spinning disk's pinholes pass its fill factor of it
-        (`glow_fraction`)."""
+        (`glow_weights`)."""
         s = self.setup
         ballistic = detected_ballistic_fraction(self.z_planes_um, scattering_length_um, s.emission_wavelength_nm,
                                                 s.confocal and s.confocal.excitation_wavelength_nm)
         if np.all(ballistic == 1.0):
             return
-        if glow_fraction(s) == 0.0:
+        if glow_fraction(s) == 0.0:  # a point scan's pinhole rejects the glow
             spectra *= ballistic.astype(np.float32)[:, None, None]
             return
         pixel_um, size = s.internal_pixel_size_nm / 1000.0, s.internal_padded_size_px
         f2 = sfft.fftfreq(size, pixel_um)[:, None] ** 2 + sfft.rfftfreq(size, pixel_um)[None, :] ** 2
         if self._glow is None:
             self._glow = np.zeros(spectra.shape[1:], dtype=np.complex64)
-        add_scattered_glow(self._glow, spectra, glow_fraction(s) * (1.0 - ballistic), self.z_planes_um, f2)
+        add_scattered_glow(self._glow, spectra, glow_weights(s, ballistic), self.z_planes_um, f2)
         spectra *= ballistic.astype(np.float32)[:, None, None]
 
     def _to_camera_pixels(self, padded_internal: np.ndarray) -> np.ndarray:

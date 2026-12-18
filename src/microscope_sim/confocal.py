@@ -65,7 +65,7 @@ from scipy import sparse
 from scipy.special import j0
 
 from microscope_sim.psf import PSF_TAIL_RADII, ScaledProfiles, psf_plane_energy_nm2, radial_psf
-from microscope_sim.spinning_disk import SHELL_FREQUENCY_MARGIN, LatticeSum, disk_rows, fill_factor
+from microscope_sim.spinning_disk import SHELL_FREQUENCY_MARGIN, LatticeSum, disk_rows, fill_factor, support_radii
 
 AIRY_UNIT_FACTOR = 1.22  # 1 AU = 1.22 lambda / NA (Airy disk diameter to the first dark ring)
 _OVERLAP_ROWS_PER_STEP = 1024  # rows of the overlap matrix built per step (~50 ms natively)
@@ -194,7 +194,8 @@ def confocal_rows(excitation_rows: np.ndarray, detection_rows: np.ndarray, radia
     overlap = ring_overlap_matrix(radial_step_nm, n_radii, radius_nm)
     detection_energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
     if disk_pitch_ratio is not None:
-        lattice = disk_lattice(np.arange(n_radii) * radial_step_nm, pinhole_au, disk_pitch_ratio,
+        r_nm = np.arange(n_radii) * radial_step_nm
+        lattice = disk_lattice(r_nm[:support_radii(r_nm, excitation, detection_rows)], pinhole_au, disk_pitch_ratio,
                                excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
         share = np.asarray((overlap @ excitation.T).T)  # g: the excitation's share inside a pinhole
         return disk_rows(share, detection_rows, lattice, detection_energy)
@@ -214,7 +215,8 @@ def confocal_row_steps(excitation_rows: np.ndarray, detection_rows: np.ndarray, 
     n_radii = np.shape(detection_rows)[-1]
     overlap = ring_overlap_matrix(radial_step_nm, n_radii,
                                   pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture))
-    lattice = disk_lattice(np.arange(n_radii) * radial_step_nm, pinhole_au, disk_pitch_ratio,
+    r_nm = np.arange(n_radii) * radial_step_nm
+    lattice = disk_lattice(r_nm[:support_radii(r_nm, excitation_rows, detection_rows)], pinhole_au, disk_pitch_ratio,
                            excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
     exc_energy = psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture)
     det_energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
@@ -276,7 +278,8 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
             yield None
         energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
         lattice = None if disk_pitch_ratio is None else disk_lattice(
-            r_nm, pinhole_au, disk_pitch_ratio, excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
+            r_nm[:support_radii(r_nm, excitation_rows, detection_rows)], pinhole_au, disk_pitch_ratio,
+            excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
         yield None
         per_step = _PLANES_PER_STEP if lattice is None else _DISK_PLANES_PER_STEP
         for start in range(0, z_um.size, per_step):

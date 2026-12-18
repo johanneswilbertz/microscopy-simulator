@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .spinning_disk import NipkowDisk
+
 
 @dataclass(frozen=True)
 class ImmersionMedium:
@@ -589,6 +591,13 @@ class MicroscopeModel:
     def objective_names(self) -> tuple[str, ...]:
         return tuple(OBJECTIVES)
 
+
+# Spinning-disk pinhole disks (C2a; spinning_disk.NipkowDisk, sizes on the disk). CSU-W1: 50 um pinholes
+# (Yokogawa datasheet: diameter); its pitch is NOT in the datasheet, which says only "wider inter-pinhole
+# distance" than the CSU-X1: 500 um is the commonly cited value, a placeholder until the lab confirms it.
+# CSU-X1: 50 um at 253 um (literature reference), for comparison (crosstalk ~4x the W1's).
+CSU_W1_DISK = NipkowDisk("CSU-W1 type", pinhole_um=50.0, pitch_um=500.0, pitch_verified=False)
+CSU_X1_DISK = NipkowDisk("CSU-X1 type (reference)", pinhole_um=50.0, pitch_um=253.0, pitch_verified=False)
 
 TEACHING_MICROSCOPE = "Teaching microscope"
 # Identical to the teaching microscope except its fluorescence light: Colibri-7-type LEDs through
