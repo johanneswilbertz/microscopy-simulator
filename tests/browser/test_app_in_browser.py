@@ -23,7 +23,9 @@ from PIL import Image
 
 from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
-from microscope_sim.didactic_help import DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP
+from microscope_sim.didactic_help import (
+    DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS,
+)
 from microscope_sim.microscope import CYTOSKELETON, SPECIMEN_FACTORIES
 
 pytestmark = pytest.mark.browser
@@ -288,6 +290,31 @@ def test_the_spinning_disk_images_with_every_objective_and_shows_its_pinhole(app
     app.tab("Settings")
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
     app.wait(lambda: reason not in app.text(), CHANGE_S, "the disk's reason to disappear")
+
+
+def test_the_point_scanning_confocal_has_a_detector_tab_and_its_pinhole(app):
+    """C1a: on the point scan the camera tab is called Detector and holds the scan and detector settings
+    with the frame time; the Light tab sets the pinhole in Airy units and shows its size; exposure, binning
+    and transmitted light are greyed out with their reasons. Back on the teaching microscope: Camera."""
+    lamp_reason = LSCM_GREYED_OUT_REASONS["illumination"][:40]
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    _choose(app, "Microscope", presets.LSCM_MICROSCOPE, PREPARE_S)
+    app.wait(lambda: lamp_reason in app.text(), CHANGE_S, "the point scan's reason for no transmitted light")
+    app.tab("Detector")
+    app.wait(lambda: "Frame time" in app.text() and LSCM_GREYED_OUT_REASONS["binning"][:30] in app.text(),
+             CHANGE_S, "the Detector page with the frame time and the greyed binning")
+    app.tab("Light")
+    app.wait(lambda: "µm (GFP)" in app.text() and LSCM_GREYED_OUT_REASONS["exposure_ms"][:30] in app.text(),
+             CHANGE_S, "the pinhole size and the greyed exposure")
+    assert _shows_a_picture(app)
+    _choose(app, HELP["pinhole_au"].label, "open", PREPARE_S)
+    assert _shows_a_picture(app)
+    _choose(app, HELP["pinhole_au"].label, "1 AU", PREPARE_S)
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    app.wait(lambda: lamp_reason not in app.text(), CHANGE_S, "the point scan's reason to disappear")
+    app.tab("Camera")  # the tab is called Camera again
 
 
 def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):

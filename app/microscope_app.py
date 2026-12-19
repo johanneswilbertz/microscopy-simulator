@@ -76,7 +76,7 @@ def _():
     from microscope_sim import presets
     from microscope_sim.camera import is_saturated
     from microscope_sim.channels import (
-        EXCITATION_MODES, LED_SEQUENTIAL, ChannelSetting, acquisition_time_s, channel_acquisitions,
+        EXCITATION_MODES, LED_SEQUENTIAL, SCAN_MODES, ChannelSetting, acquisition_time_s, channel_acquisitions,
         illumination_schedule, illumination_time_s,
     )
     from microscope_sim.didactic_help import (
@@ -86,7 +86,10 @@ def _():
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
         LED_SEQUENTIAL_NOTE, DISK_GREYED_OUT_REASONS, PINHOLE_READOUT,
+        DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
+        SCAN_PINHOLE_READOUT,
     )
+    from microscope_sim import point_detector, scan
     from microscope_sim.spectra import excitation_band_edges_nm
     from microscope_sim.focus import contact_focus_position_um
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
@@ -95,8 +98,8 @@ def _():
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
     )
     from microscope_sim.microscope import (
-        ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, default_channels, disk_pinhole_au,
-        snap_stage_um,
+        ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
+        disk_pinhole_au, scan_pinhole_um, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
@@ -128,6 +131,8 @@ def _():
         StackContext, zstack_metadata, zstack_zip,
         ACQUIRE_PLAN, RESULTS_FRAME_NOTE, frame_plan, record_frame, with_display,
         DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
+        DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
+        SCAN_MODES, SCAN_PINHOLE_READOUT, ScanSettings, point_detector, scan, scan_pinhole_um,
     )
 
 
@@ -727,14 +732,26 @@ def _(anywidget, mo, traitlets):
 
 
 @app.cell
-def _(mo):
-    # The control tab bar, made once and never rebuilt; the open tab's page is shown
+def _():
+    # Which control page is open, kept across a rebuild of the tab bar (a plain dict: setting it
+    # re-runs nothing). The panel cell writes it whenever a tab is clicked.
+    open_control_page = {"page": "Settings"}
+    return (open_control_page,)
+
+
+@app.cell
+def _(microscope_menu, mo, open_control_page, presets):
+    # The control tab bar, rebuilt only when the microscope changes; the open tab's page is shown
     # below it. A tab widget rebuilt with its pages (every time a control changed) lost
     # clicks that came while Python was still busy: the click went to the replaced
-    # widget, and the panel stayed on, or later jumped to, another tab.
+    # widget, and the panel stayed on, or later jumped to, another tab. The point-scanning
+    # confocal calls its camera page "Detector" (C1a); the page keys stay CONTROL_TABS.
     CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z-stack")
-    control_tabs = mo.ui.tabs({name: mo.Html("") for name in CONTROL_TABS}, value=CONTROL_TABS[0])
-    return CONTROL_TABS, control_tabs
+    _point_scan = presets.MICROSCOPES[microscope_menu.value].scan_head is not None
+    control_tab_labels = {name: "Detector" if name == "Camera" and _point_scan else name for name in CONTROL_TABS}
+    control_tabs = mo.ui.tabs({label: mo.Html("") for label in control_tab_labels.values()},
+                              value=control_tab_labels[open_control_page["page"]])
+    return CONTROL_TABS, control_tab_labels, control_tabs
 
 
 @app.cell
@@ -873,7 +890,8 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
 
 
 @app.cell
-def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_manual_levels):
+def _(EXCITATION_MODES, HELP, ILLUMINATIONS, SCAN_MODES, microscope_menu, mo, point_detector, presets, scan,
+      set_manual_levels):
     # Imaging controls; every key must have an entry in HELP. mo.ui.dictionary (not a
     # plain dict) is required: marimo only re-runs dependent cells for controls it can
     # track. `controls` changes what the camera records. This cell reads the microscope
@@ -908,7 +926,8 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
             label=HELP["acquisition_mode"].label,
         ),
         "excitation_mode": mo.ui.dropdown(
-            options=list(EXCITATION_MODES), value=EXCITATION_MODES[0], label=HELP["excitation_mode"].label,
+            options=list(SCAN_MODES if _model.scan_head else EXCITATION_MODES),
+            value=(SCAN_MODES if _model.scan_head else EXCITATION_MODES)[0], label=HELP["excitation_mode"].label,
         ),
         # Multi-channel: a transmitted-light frame (lamp, turret, aperture and bias are the controls
         # of transmitted-light mode, shown in its card).
@@ -954,6 +973,38 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, microscope_menu, mo, presets, set_m
         "binning": mo.ui.dropdown(
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
+        ),
+        # Point-scanning confocal (C1a): detection window, pinhole, scan and detector (Detector tab).
+        "scan_window": mo.ui.dropdown(
+            options=[path.name for path in presets.SCAN_WINDOW_PATHS.values()],
+            value=presets.SCAN_WINDOW_PATHS["GFP"].name, label=HELP["scan_window"].label,
+        ),
+        "pinhole_au": mo.ui.dropdown(
+            options={("open" if au is None else f"{au:g} AU"): au for au in presets.PINHOLE_STEPS_AU},
+            value="1 AU", label=HELP["pinhole_au"].label,
+        ),
+        "pixel_dwell_us": mo.ui.slider(
+            steps=list(scan.PIXEL_DWELL_STEPS_US), value=scan.DEFAULT_PIXEL_DWELL_US, show_value=True,
+            full_width=True, label=HELP["pixel_dwell_us"].label,
+        ),
+        "scan_averaging": mo.ui.dropdown(
+            options={f"{n}x": n for n in scan.SCAN_AVERAGING_STEPS}, value="1x", label=HELP["scan_averaging"].label,
+        ),
+        "detector": mo.ui.dropdown(
+            options=[d.name for d in presets.LSM_SCAN_HEAD.detectors], value=presets.GAASP_DETECTOR.name,
+            label=HELP["detector"].label,
+        ),
+        "detector_gain_v": mo.ui.slider(
+            start=point_detector.GAIN_RANGE_V[0], stop=point_detector.GAIN_RANGE_V[1], step=25,
+            value=point_detector.DEFAULT_GAIN_V, show_value=True, full_width=True, label=HELP["detector_gain_v"].label,
+        ),
+        "detector_offset_percent": mo.ui.slider(
+            start=0.0, stop=5.0, step=0.25, value=point_detector.DEFAULT_OFFSET_PERCENT, show_value=True,
+            full_width=True, label=HELP["detector_offset_percent"].label,
+        ),
+        "detector_bits": mo.ui.radio(
+            options={f"{b} bit": b for b in point_detector.BIT_DEPTHS}, value=f"{point_detector.DEFAULT_BIT_DEPTH} bit",
+            inline=True, label=HELP["detector_bits"].label,
         ),
     })
     return (controls,)
@@ -1212,8 +1263,8 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 
 @app.cell
 def _(
-    AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, acquisition_time_s, channel_acquisitions, channel_controls,
-    controls,
+    AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, ScanSettings, acquisition_time_s, channel_acquisitions,
+    channel_controls, controls,
     focus_drive, immersion, microscope, microscope_menu, objective_menu, photobleaching, shutter, specimen_menu,
     stage_view,
 ):
@@ -1232,7 +1283,17 @@ def _(
     excitation_mode = LED_SEQUENTIAL if _led else controls["excitation_mode"].value
     _lasers_nm = () if _led else tuple(sorted(float(nm) for nm in controls["laser_lines"].value))
     _leds_nm = tuple(sorted(float(nm) for nm in controls["leds"].value)) if _led else ()
-    _cube = controls["filter_cube"].value
+    _point_scan = _model.scan_head is not None
+    _cube = controls["scan_window"].value if _point_scan else controls["filter_cube"].value
+    # Point scan: pinhole, dwell, averaging and detector (ignored by the other microscopes); its frame
+    # time replaces the exposure (microscope.AcquisitionSettings), also for every channel.
+    _scan = ScanSettings(
+        pinhole_au=controls["pinhole_au"].value, pixel_dwell_us=float(controls["pixel_dwell_us"].value),
+        averaging=int(controls["scan_averaging"].value), detector_name=controls["detector"].value,
+        gain_v=float(controls["detector_gain_v"].value),
+        offset_percent=float(controls["detector_offset_percent"].value),
+        bits=int(controls["detector_bits"].value),
+    )
     settings = AcquisitionSettings(
         specimen_name=specimen_menu.value,
         objective_name=objective_menu.value,
@@ -1252,10 +1313,12 @@ def _(
         condenser=controls["condenser"].value,
         dic_bias_nm=float(controls["dic_bias_nm"].value),
         microscope_name=microscope_menu.value,
+        scan=_scan,
     )
     channel_settings = [
         ChannelSetting(name, 0.0, float(row["exposure_ms"]), float(row["led_intensity_percent"])) if _led
-        else ChannelSetting(name, float(row["laser_power_mw"]), float(row["exposure_ms"]))
+        else ChannelSetting(name, float(row["laser_power_mw"]),
+                            settings.exposure_ms if _point_scan else float(row["exposure_ms"]))
         for name, row in channel_controls["led_channels" if _led else "channels"].value.items() if row["on"]
     ]
     if controls["transmitted_channel"].value["on"] and _lamp_possible:
@@ -1542,11 +1605,31 @@ def _(
             f"{' · '.join(f'{dye} {au:.2f} AU' for dye, au in _sizes.items()) or '-'} |\n"
             f"| Pinhole pitch, fill factor | {_disk.disk.pitch_um:g} µm (to verify), "
             f"{100 * _disk.disk.fill_factor:.2f} % of the disk |\n")
+    # Point scan: the pinhole each channel used, the scan's timing and the excitation at the spot centre.
+    _scan_rows = ""
+    if settings.point_scan:
+        _scan = settings.scan
+        def _pinhole_text(s):
+            if microscope.pinhole_um(s) is None:
+                return "open"
+            sizes = ", ".join(f"{dye} {microscope.pinhole_au(s, dye):.2f} AU" for dye in microscope.visible_dyes(s))
+            return f"{microscope.pinhole_um(s):.1f} µm, {sizes}"
+        _pinholes = " · ".join(f"{name}: {_pinhole_text(s)}" for name, s in acquisitions.items())
+        _excited = {}
+        for _s in acquisitions.values():
+            _excited.update(microscope.peak_excited_fraction(_s))
+        _scan_rows = (
+            f"| Pinhole per frame (µm in the image plane, AU per dye) | {_pinholes} |\n"
+            f"| Frame time | {_scan.frame_time_ms / 1000:.2f} s ({_scan.pixel_dwell_us:g} µs per pixel, "
+            f"{_scan.averaging}x averaging, unidirectional) |\n"
+            f"| Molecules excited at the spot centre | "
+            f"{' · '.join(f'{dye} {100 * f:.2g} %' for dye, f in _excited.items()) or '-'} (linear below ~10 %) |\n")
+    _offset_label = "Detector" if settings.point_scan else "Camera"
     readout = mo.md(
         _per_frame
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
 | Fluorescence remaining in view | {_remaining_text} |
-{_phototox_rows}{_disk_rows}| Camera offset (no light) | {_camera.offset_adu} ADU |
+{_phototox_rows}{_disk_rows}{_scan_rows}| {_offset_label} offset (no light) | {_camera.offset_adu} ADU |
 | {"Irradiance per LED (part passing the cube)" if _led else "Irradiance per laser line"} | {_irradiance_text} W/cm² |
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
@@ -1564,6 +1647,8 @@ def _(
 def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
     DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
+    DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SCAN_MODES, SCAN_PINHOLE_READOUT, point_detector, scan,
+    scan_pinhole_um,
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, immersion, microscope_menu,
     objective_menu,
     specimen_menu,
@@ -1624,8 +1709,9 @@ def _(
         note = mo.md(HIDDEN_SETTING_NOTE.format(label=HELP[key].label, value=shown_value))
         return mo.vstack([_shown(_item(key), show_all.value), _shown(note, changed and not show_all.value)], gap=0)
 
-    def _channel_card(name, led):
-        """One channel row: on/off, laser power (or LED intensity), exposure, framed in the channel's false color."""
+    def _channel_card(name, led, point_scan=False):
+        """One channel row: on/off, laser power (or LED intensity), exposure, framed in the channel's false color.
+        On the point scan the exposure is greyed out: every channel takes one frame time."""
         row = channel_controls["led_channels" if led else "channels"][name]
         r, g, b = (int(255 * c) for c in presets.channel_color_rgb(name))
         light = ("channel_led_intensity_percent", row["led_intensity_percent"]) if led else (
@@ -1633,7 +1719,8 @@ def _(
         parts = mo.vstack([
             with_help("led_channel_on" if led else "channel_on", row["on"], hints_on),
             with_help(*light, hints_on),
-            with_help("channel_exposure_ms", row["exposure_ms"], hints_on),
+            _greyed(with_help("channel_exposure_ms", row["exposure_ms"], hints_on), not point_scan,
+                    LSCM_GREYED_OUT_REASONS["channel_exposure_ms"]),
         ], gap=0.4)
         return mo.Html(f'<div style="border-left:4px solid rgb({r},{g},{b});padding:2px 0 2px 10px">{parts.text}</div>')
 
@@ -1671,8 +1758,10 @@ def _(
     _chosen_model = presets.MICROSCOPES[microscope_menu.value]
     _lamp_possible = (_chosen_model.has_transmitted_light
                       and microscope.has_transmitted_light_model(specimen_menu.value))
-    _lamp_reasons = GREYED_OUT_REASONS if _chosen_model.has_transmitted_light else DISK_GREYED_OUT_REASONS
+    _lamp_reasons = {"widefield": GREYED_OUT_REASONS, "spinning_disk": DISK_GREYED_OUT_REASONS,
+                     "point_scan": LSCM_GREYED_OUT_REASONS}[_chosen_model.modality]
     _lamp_reason = _lamp_reasons["illumination"]
+    _scan = _chosen_model.scan_head is not None
     _transmitted = controls["illumination"].value == "Transmitted light" and _lamp_possible
     _multi = controls["acquisition_mode"].value == "Multi-channel" and not _transmitted
     _led = _chosen_model.led_source is not None
@@ -1693,7 +1782,8 @@ def _(
     _leds_on = {f"{float(nm):.0f} nm" for nm in controls["leds"].value}
     _fixed_cube = mo.md(FIXED_CUBE_NOTE.format(cube=_chosen_model.filter_cube_names[0]))
     _single_fluorescence = mo.vstack([
-        _shown(_item("filter_cube"), not _led), _shown(_fixed_cube, _led),
+        _shown(_item("filter_cube"), not _led and not _scan), _shown(_item("scan_window"), _scan),
+        _shown(_fixed_cube, _led),
         _shown(_item("laser_lines"), not _led), _shown(_item("leds"), _led)] + [
         _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on and not _led)
         for label in controls["laser_power_mw"]] + [
@@ -1701,9 +1791,10 @@ def _(
                label in _leds_on and _led)
         for label in controls["led_intensity_percent"]], gap=1.1)
     _multi_fluorescence = mo.vstack(
-        [_shown(_advanced("excitation_mode", EXCITATION_MODES[0], controls["excitation_mode"].value), not _led),
+        [_shown(_advanced("excitation_mode", (SCAN_MODES if _scan else EXCITATION_MODES)[0],
+                          controls["excitation_mode"].value), not _led),
          _shown(mo.md(LED_SEQUENTIAL_NOTE), _led)]
-        + [_shown(_channel_card(name, led=False), not _led) for name in presets.CHANNELS]
+        + [_shown(_channel_card(name, led=False, point_scan=_scan), not _led) for name in presets.CHANNELS]
         + [_shown(_channel_card(name, led=True), _led) for name in presets.CHANNELS], gap=1.1)
     # Spinning disk: its fixed pinhole in Airy units for this lens and the colors the camera records.
     _disk = _chosen_model.disk_unit
@@ -1713,14 +1804,44 @@ def _(
     _pinhole_readout = mo.md(PINHOLE_READOUT.format(
         pinhole_um=_disk.disk.pinhole_um if _disk else 0.0, objective=objective_menu.value,
         sizes=" · ".join(f"{au:.1f} AU at {nm:.0f} nm" for nm, au in _pinhole_sizes.items()) or "-"))
+    # Point scan: the student's pinhole, as a physical size at each recorded channel's window.
+    _windows = ([presets.SCAN_WINDOW_PATHS[n] for n in _frame_names if n in presets.CHANNELS] if _multi
+                else [presets.LIGHT_PATHS[controls["scan_window"].value]])
+    _scan_sizes = []
+    for _path in _windows:
+        _um = scan_pinhole_um(objective_menu.value, _path.name, controls["pinhole_au"].value)
+        _channel = _path.name.split(" window")[0].removeprefix("Confocal ")
+        _scan_sizes.append(f"{'open' if _um is None else f'{_um:.0f} µm'} ({_channel})")
+    _au = controls["pinhole_au"].value
+    _scan_pinhole_readout = mo.md(SCAN_PINHOLE_READOUT.format(
+        pinhole="open" if _au is None else f"{_au:g} AU", sizes=" · ".join(_scan_sizes) or "-",
+        objective=objective_menu.value))
     _light_tab = mo.vstack([
         _shown(with_help("pinhole_readout", _pinhole_readout, hints_on), _disk is not None),
+        _shown(mo.vstack([_item("pinhole_au"), with_help("pinhole_au", _scan_pinhole_readout, hints_on)], gap=0.4),
+               _scan),
         _shown(_item("acquisition_mode"), not _transmitted),
         _shown(_single_fluorescence, not _transmitted and not _multi),
         _shown(_multi_fluorescence, _multi),
         _shown(_greyed(_transmitted_card(framed=_multi), _lamp_possible or not _multi, _lamp_reason),
                _transmitted or _multi),
-        _shown(_item("exposure_ms"), not _multi),
+        _shown(_greyed(_item("exposure_ms"), not _scan, LSCM_GREYED_OUT_REASONS["exposure_ms"]), not _multi),
+    ], gap=1.1)
+    # Detector page of the point scan: what the detector is, its settings, the scan and its frame time.
+    _detector = presets.LSM_SCAN_HEAD.detector(controls["detector"].value)
+    _bits = int(controls["detector_bits"].value)
+    _dwell_us, _averaging = float(controls["pixel_dwell_us"].value), int(controls["scan_averaging"].value)
+    _frame_ms = scan.frame_time_ms(_dwell_us, _averaging)
+    _detector_page = mo.vstack([
+        mo.md(DETECTOR_FACTS.format(
+            name=_detector.name, qe_percent=100 * _detector.quantum_efficiency, bits=_bits, max_adu=2**_bits - 1,
+            adu_per_e=point_detector.adu_per_photoelectron(float(controls["detector_gain_v"].value), _bits))),
+        _item("detector"), _item("detector_gain_v"), _item("detector_offset_percent"), _item("detector_bits"),
+        _item("pixel_dwell_us"), _item("scan_averaging"),
+        with_help("frame_time", mo.md(FRAME_TIME_READOUT.format(
+            frame_s=_frame_ms / 1000.0, fps=1000.0 / _frame_ms, dwell_us=_dwell_us, averaging=_averaging,
+            duty_percent=100 * scan.scan_duty(_dwell_us))), hints_on),
+        _greyed(_item("binning"), False, LSCM_GREYED_OUT_REASONS["binning"]),
     ], gap=1.1)
     # A specimen's own explanation (live worm, autofluorescence), shown with the hints.
     _note = SPECIMEN_NOTES.get(specimen_menu.value) if hints_on else None
@@ -1734,14 +1855,14 @@ def _(
             with_help("immersion", immersion, hints_on), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
             GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
         "Light": _light_tab,
-        "Camera": mo.vstack([
+        "Camera": mo.vstack([_shown(_detector_page, _scan), _shown(mo.vstack([
             mo.md(CAMERA_FACTS["qe_curve" if _chosen_model.camera.qe_curve else "one_qe"].format(
                 name=_chosen_model.camera.name, pixel_um=_chosen_model.camera.pixel_size_um, bits=_chosen_model.camera.bit_depth,
                 max_adu=_chosen_model.camera.max_adu, qe_percent=100 * _chosen_model.camera.quantum_efficiency,
                 read_noise_e=_chosen_model.camera.read_noise_e, gain=_chosen_model.camera.gain_e_per_adu)),
             _advanced("binning", 1, f'{controls["binning"].value} x {controls["binning"].value}'),
             _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
-        ], gap=1.1),
+        ], gap=1.1), not _scan)], gap=0),
         # Whether Acquire records a stack, range from two focus positions, step, cost table (live_zstack).
         "Z-stack": mo.vstack([with_help("zstack_mode", zstack_mode, hints_on),
                               mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
@@ -1774,18 +1895,21 @@ def _(
 
 
 @app.cell
-def _(CONTROL_TABS, control_tabs, mo, panel_pages, panel_strip):
+def _(CONTROL_TABS, control_tab_labels, control_tabs, mo, open_control_page, panel_pages, panel_strip):
     # The open control tab's page below the tab bar (re-runs when a tab is clicked).
     if set(panel_pages) != set(CONTROL_TABS):
         raise ValueError(f"control tab pages {sorted(panel_pages)} do not match the tab bar {CONTROL_TABS}")
-    panel = mo.vstack([panel_strip, control_tabs, panel_pages[control_tabs.value]], gap=0.6)
+    _page = {label: name for name, label in control_tab_labels.items()}.get(control_tabs.value, CONTROL_TABS[0])
+    open_control_page["page"] = _page
+    panel = mo.vstack([panel_strip, control_tabs, panel_pages[_page]], gap=0.6)
     return (panel,)
 
 
 @app.cell
 def _(
     DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
-    NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, excitation_band_edges_nm,
+    NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
+    excitation_band_edges_nm,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, display_clipping,
     acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
@@ -1829,6 +1953,16 @@ def _(
     _depth_note = microscope.depth_detail_note(list(acquisitions.values()))
     if _depth_note:  # always shown: the simulation simplified what the image shows (AUDIT B22d)
         _warning += mo.callout(mo.md(_depth_note), kind="info").text
+    # Point scan: a spot so intense that a real dye would saturate (always shown: the simulation stays
+    # linear, so it overstates the image; CONFOCAL_PLAN technical check 5).
+    _excited = {}
+    for _s in acquisitions.values():
+        for _dye, _fraction in microscope.peak_excited_fraction(_s).items():
+            if _dye in microscope.visible_dyes(_s):
+                _excited[_dye] = max(_fraction, _excited.get(_dye, 0.0))
+    _dye, _fraction = max(_excited.items(), key=lambda item: item[1], default=(None, 0.0))
+    if shutter_open and _fraction > SATURATION_NOTE_FRACTION:
+        _warning += mo.callout(mo.md(SATURATION_NOTE.format(dye=_dye, percent=100 * _fraction)), kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif not multi_channel and not microscope.excitation_reaches_sample(settings):  # always shown: explains the grain
@@ -2163,7 +2297,7 @@ def _(
     )
     mo.Html(
         help_css + _css
-        + '<div class="ms-header"><div style="font-size:1.7em;font-weight:600">Widefield microscope</div>'
+        + '<div class="ms-header"><div style="font-size:1.7em;font-weight:600">Microscopy simulator</div>'
         + f'<div class="ms-report">{with_help("report_problem", report_problem, hints_on).text}</div></div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 360px;max-width:360px;align-self:flex-start">{panel.text}</div>'

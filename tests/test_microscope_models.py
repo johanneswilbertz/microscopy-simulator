@@ -43,7 +43,7 @@ def test_every_microscope_camera_has_the_simulated_pixel_size():
 
 def test_both_widefield_microscopes_share_lenses_and_camera_and_differ_only_in_the_light():
     teaching, led = MICROSCOPES[TEACHING_MICROSCOPE], MICROSCOPES[LED_MICROSCOPE]
-    assert set(MICROSCOPES) == {TEACHING_MICROSCOPE, LED_MICROSCOPE, SPINNING_DISK_MICROSCOPE}
+    assert set(MICROSCOPES) == {TEACHING_MICROSCOPE, LED_MICROSCOPE, SPINNING_DISK_MICROSCOPE, presets.LSCM_MICROSCOPE}
     assert teaching.objective_names == led.objective_names == tuple(OBJECTIVES)
     differing = {f.name for f in fields(MicroscopeModel) if getattr(teaching, f.name) != getattr(led, f.name)}
     assert differing == {"name", "led_source", "filter_cube_names"}
@@ -65,6 +65,18 @@ def test_the_spinning_disk_is_the_teaching_microscope_with_a_disk_unit():
     assert disk.disk_unit is presets.CSU_W1 and disk.disk_unit.disk is presets.CSU_W1_DISK
     with pytest.raises(ValueError):  # the disk is lit by the lasers
         MicroscopeModel("Broken", led_source=presets.COLIBRI_7, disk_unit=presets.CSU_W1)
+
+
+def test_the_point_scanner_has_the_teaching_lasers_and_its_own_detection_windows():
+    """C1a: the same lenses and lasers as the teaching microscope; a scan head, detection windows instead
+    of cubes, a lower default power (at the sample) and no transmitted-light path."""
+    teaching, lscm = MICROSCOPES[TEACHING_MICROSCOPE], MICROSCOPES[presets.LSCM_MICROSCOPE]
+    differing = {f.name for f in fields(MicroscopeModel) if getattr(teaching, f.name) != getattr(lscm, f.name)}
+    assert differing == {"name", "scan_head", "filter_cube_names", "laser_default_mw"}
+    assert lscm.modality == "point_scan" and not lscm.has_transmitted_light
+    assert lscm.default_laser_power_mw == presets.LSCM_DEFAULT_LASER_POWER_MW
+    with pytest.raises(ValueError):
+        MicroscopeModel("Broken", disk_unit=presets.CSU_W1, scan_head=presets.LSM_SCAN_HEAD)
 
 
 def test_the_shared_nosepiece():
@@ -159,7 +171,7 @@ def test_led_63x_and_100x_fit_the_browser_budget():
         assert microscope.view_memory_mb([replace(settings, focus_um=4.0)]) < 400.0
 
 
-@pytest.mark.parametrize("model_name", list(MICROSCOPES))
+@pytest.mark.parametrize("model_name", [name for name, model in MICROSCOPES.items() if model.has_transmitted_light])
 def test_transmitted_light_starts_at_half_the_camera_range(model_name):
     """B14: the default lens with the default lamp and exposure fills ~half the range, not the full well."""
     model = MICROSCOPES[model_name]

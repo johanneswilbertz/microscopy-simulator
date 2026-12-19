@@ -6,9 +6,10 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-17 on computer A: S1 (#112), B23 (#113), B22 with the README gallery (#114)
-and a CI browser-test fix (#115) merged; the live site serves 9119628. Open: the user tries B22 in
-the browser and settles the questions in §3, then **stop and ask before C0b** (confocal PSF).*
+*Last updated: 2026-12-19 on computer A: everything up to PR #130 merged (G1-G3, K1-K3, C0b, C0c,
+B22d, the spinning disk C2a, C1a part 1). Open: the PR for **C1a part 2** (`feat/c1-lscm-ui`, the
+point-scanning confocal in the app); then **ask** before C1b or C2b (§3). Claude's memory notes are
+copied to the private paper repo (`claude-memory/`, with restore steps).*
 
 ---
 
@@ -16,13 +17,12 @@ the browser and settles the questions in §3, then **stop and ask before C0b** (
 
 | Branch | State |
 |---|---|
-| `main` (9119628) | Everything up to PR #115 merged: S1 (one shared nosepiece), B23 note, confocal plan, B22 (depth aberration, scattering, README gallery, figure 8 regenerated on A), CI browser-test fix. Deployed: `build-info.json` on the live site shows 9119628. |
-| Remote leftovers | `docs/d1-readme-figures`, `fix/merged-thumbnail`, `feat/l1-review-column` (all merged; can be deleted on GitHub). |
+| `main` (a83155d) | Everything up to PR #130 merged: the confocal engines (C0b #124-#125, C0c #126), B22d (#127), the spinning disk (C2a #128-#129), the point scan's physics (C1a part 1 #130); G1-G3 (#123); K1-K3 and audit docs (#118-#122). |
+| `feat/c1-lscm-ui` | C1a part 2 (the point-scanning confocal in the app), pushed; PR to open. |
+| Remote leftovers | `docs/k2-scattering-assumptions`, `docs/k3-figure8-layout` (both merged; can be deleted on GitHub). |
 
-Tests on computer A (2026-12-17): native **725 passed, 36 skipped, 1 failed** on the B22 branch:
-`test_zebrafish.py::test_drawing_conserves_light_at_any_pixel_size` ran out of memory inside the full
-run (2.2 GB array; passes alone). Browser suite on `main` with #115: **31 passed** in 4.4 min (6.9 min
-before the fix).
+Tests on computer A (2026-12-19, `feat/c1-lscm-ui`): see the PR description for the latest counts
+(C1a part 1 on `main`: native **859 passed, 38 skipped**; browser **33 passed** in 8.7 min).
 
 Which computer is which: **computer A** has the i5-12500H and no `gh` CLI; **computer B** has `gh`
 and is slower.
@@ -36,6 +36,26 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 `git fetch` before building on it.
 
 ## 2. Done (most recent first)
+
+Details of every item are in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1; this list says what each gave.
+
+- **C1a part 2** (`feat/c1-lscm-ui`, 2026-12-19): the point-scanning confocal ("Point-scanning confocal
+  (LSM type)") on the microscope menu. Light tab: pinhole in fixed AU steps with its size in µm per
+  window, detection windows instead of cubes, exposure greyed. The camera tab is called **Detector**
+  on this stand only (user, 2026-12-19): detector, gain (V), offset, bit depth, pixel dwell, line
+  averaging, frame-time readout; binning greyed. Sequential / simultaneous (one detector per channel)
+  modes; a saturation note above 10 % excited molecules; piezo Z-steps (10 ms); the page title is now
+  "Microscopy simulator". Default 5 µW at the sample.
+- **C1a part 1** (#130, 2026-12-19): `point_detector.py` (PMT / GaAsP noise chain), `scan.py` (dwell,
+  flyback, 13 fps calibration), `ScanSettings`, pinhole in AU -> physical pinhole, the scanned square
+  lit evenly, two-detector channel modes, metadata. Placeholders marked unverified.
+- **C2a** (#128-#129, 2026-12-18/19): the spinning disk (CSU-W1 type) with pinhole crosstalk, its light
+  budget (49x dimmer per mW than widefield; default 1 mW), the AU readout; engine speed-ups and the
+  bounded halo of the depth engine (a 40x water lens in air had asked for 7.8 GB in the browser).
+- **C0b, C0c, B22d** (#124-#127, 2026-12-18): the point-scan confocal PSF engine, its thick-specimen
+  version, and the near window of deep depth steps that follows the aberrated focus.
+- **G1-G3, K1-K3** (#118-#123, 2026-12-17/18): GitHub issues (cytoskeleton channels, short download
+  labels, focus tooltip), scattering lengths labelled as assumptions, figure 8 layout, speed findings.
 
 - **CI browser-test fix** (#115, 2026-12-17): after #114 the CI job `browser-tests` failed and the
   deploy was skipped. The screenshot artifact showed the cause: the stage-drag test chose the 63x oil
@@ -155,19 +175,15 @@ On both, every commit, push, PR and merge still needs the user's approval. After
 ## 3. Open tasks (in agreed order)
 
 **Agreed order** (user, 2026-12-16; details in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)):
-S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. S1, B23 and B22 are merged and live.
-- **Next:** the questions below (B22 in the browser, scattering lengths, figure 8), then C0b.
-- **The user wants to try B22 in the browser** before speed decisions are final: the 63x oil lens in the
-  zebrafish or the bead block (blur and dimming with depth, ~1-3 s preview when a new depth step is
-  built), the 40x / 1.20 W in the same spot (stays sharp), a deep Z-stack (each new depth step costs
-  ~5-35 s natively at 63x in the zebrafish while a stack records; ask whether that is acceptable or
-  whether stacks should build steps ahead).
-- **Decided (user, 2026-12-18, AUDIT K2):** the scattering lengths at 520 nm (agarose 1.5 mm, worm
-  200 um, zebrafish 150 um, leaf 50 um), the glow width (sigma = depth) and l ~ lambda stay, labelled
-  as assumptions: no direct measurements exist at 520 nm for these specimens.
-- **Figure 8 layout** (not yet asked): part A is four panels wide (2102 px), against the D1 rule of at
-  most three; a 2 x 2 part A would bring it to ~1440 px. Re-rendering takes ~16 min on A.
-- **Then stop and ask before C0b** (confocal PSF engine, CONFOCAL_PLAN §C0b).
+S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. Done through C1a (part 2 in its PR).
+- **Next:** after the C1a part 2 merge, ask: **C1b** (scan details behind *Show all*: zoom, bidirectional
+  scan, photon counting, dye saturation, pixel integration along the line) or the optional **C2b**
+  (disk stripes at very short exposures; the disk bypass is the user's call).
+- **Values to verify** (placeholders, AUDIT §1.2): CSU-W1 pitch and throughputs; PMT / GaAsP QE curves,
+  excess noise factor, dark counts, gain scale; shortest dwell at 13 fps; scan-head transmission;
+  40x / 1.20 W working distance. Ask the user for the lab's figures when convenient.
+- **Known slow case:** the 40x / 1.20 W water lens in air on the spinning disk takes ~70 s natively for
+  its first exact frame (preview meanwhile).
 - **B22 lesson for later work:** depth-step optics are attached per imager; anything that takes frames
   without `build_optics` (Z-stacks, figures) relies on `_finish_optics` releasing the steps it passed
   (`ImagerCache.drop_step_builders`). Before that fix a deep 63x stack piled them up, the memory budget
@@ -253,6 +269,12 @@ widefield preview's crosses and dark pixels only).
     spinning disk is a CSU-W1 type with the sCMOS camera (no EMCCD).
   - Order: after B23 and B22, the spinning disk before the LSCM.
   - Datasheet values stay marked "to verify" until the user gives figures.
+- **Confocal choices (2026-12-18/19):** C3 start-up chooser later, the menu stays; the disk's scattered
+  excitation = fill factor x glow; CSU-W1 data as placeholders. On the point scan the camera tab is
+  called "Detector" (only there; "Camera" on the other stands). C1a was split into part 1 (physics)
+  and part 2 (UI), like C2a.
+- **Claude's memory** (2026-12-19): copied to the private paper repo, folder `claude-memory/` (snapshot;
+  restore steps in its README). Refresh the copy before switching computers if it matters.
 
 - **F1 Report a problem (2026-12-15):** the button sits in the page header; students without a GitHub
   account use *Copy report* (clipboard only, no e-mail address stored in the app).
@@ -332,7 +354,10 @@ widefield preview's crosses and dark pixels only).
 - **Widgets that get clicked must not be rebuilt (PR #97):** a marimo UI element rebuilt while a
   click is on its way loses the click (the click goes to the replaced element, `on_change` never
   runs), and a `mo.state` does not help. Keep such widgets (the control tab bar) in a cell that
-  never re-runs and show the changing content beside them. The Live/Results tabs are still rebuilt
+  never re-runs and show the changing content beside them. Exception (C1a): the control tab bar is
+  rebuilt when the microscope changes, to call its camera tab "Detector" on the point scan; the open
+  page survives in a plain dict (`open_control_page`), and `tests/test_app_wiring.py` checks that no
+  other control rebuilds it. The Live/Results tabs are still rebuilt
   (they must be switched from code after a Z-stack). The Acquire button (W1) is made once in a cell
   of its own; what it will record is a LiveHtml line updated in place, never the button's label.
 - **marimo quirks:** changing `disabled` recreates a control (use CSS grey-out instead); the
@@ -364,7 +389,7 @@ git fetch --prune
 git branch -a                                # remote: only main (merged branches are deleted)
 git branch --merged main                     # local branches listed here can be deleted (git branch -d)
 .venv\Scripts\uv sync --locked --extra dev --extra validation   # exact versions of uv.lock
-.venv\Scripts\python -m pytest -q            # expect 723 passed, 40 skipped (timing tests: see §3)
+.venv\Scripts\python -m pytest -q            # expect ~880 passed, 38 skipped (counts in the latest PR)
 ```
 
 On a computer whose `.venv` has no `uv` yet: `.venv\Scripts\python -m pip install -e ".[dev]"` once,
@@ -373,3 +398,6 @@ then the `uv sync` line above.
 Optional browser check: `.venv\Scripts\python scripts\build_web.py`, then
 `.venv\Scripts\python -m http.server --bind 127.0.0.1 -d site 8000` and open
 <http://127.0.0.1:8000>.
+
+Claude's memory: copy the notes from the private paper repo (`claude-memory/README.md` has the
+PowerShell lines), or start without them; this file and the AUDIT carry the project state.

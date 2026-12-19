@@ -29,6 +29,7 @@ import numpy as np
 from .microscope import AcquisitionSettings, VirtualMicroscope
 from .optics import axial_nyquist_step_um, pixel_size_at_sample_nm
 from .presets import OBJECTIVES, TRANSMITTED_WAVELENGTH_NM, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT
+from .scan import PIEZO_SETTLE_S
 
 Schedule = list[tuple[AcquisitionSettings, float]]  # (light path, duty), see channels.illumination_schedule
 
@@ -84,9 +85,14 @@ class ZStack:
     shutter_open: bool = True  # False: dark frames (no light on the sample)
 
 
-def stack_duration_s(n_planes: int, cycle_s: float) -> float:
+def z_step_settle_s(acquisitions: dict[str, AcquisitionSettings]) -> float:
+    """The focus move between planes: the stepper drive, or the point scan's piezo (scan.PIEZO_SETTLE_S)."""
+    return PIEZO_SETTLE_S if any(s.point_scan for s in acquisitions.values()) else Z_STEP_SETTLE_S
+
+
+def stack_duration_s(n_planes: int, cycle_s: float, settle_s: float = Z_STEP_SETTLE_S) -> float:
     """One multi-channel image per plane plus a focus move between planes."""
-    return n_planes * cycle_s + max(0, n_planes - 1) * Z_STEP_SETTLE_S
+    return n_planes * cycle_s + max(0, n_planes - 1) * settle_s
 
 
 def light_on_per_cycle_s(schedule: Schedule, cycle_s: float) -> float:
@@ -157,7 +163,8 @@ def stack_cost(
     touches = any(microscope.lens_touching(replace(s, focus_um=float(z)))
                   for s in acquisitions.values() for z in (plan.bottom_um, plan.top_um))
     return ZStackCost(
-        plan.n_planes, stack_duration_s(plan.n_planes, cycle_s), lit_s, remaining, dose,
+        plan.n_planes, stack_duration_s(plan.n_planes, cycle_s, z_step_settle_s(acquisitions)), lit_s, remaining,
+        dose,
         nyquist_um, plan.z_step_um > nyquist_um * (1 + 1e-9), touches,
     )
 
@@ -186,7 +193,7 @@ def record_zstack(
     # collecting planes in a list and stacking them at the end would briefly need twice the memory)
     for i, z_um in enumerate(plan.planes_um):
         if i:
-            microscope.let_time_pass(Z_STEP_SETTLE_S)  # light off while the focus drive moves
+            microscope.let_time_pass(z_step_settle_s(acquisitions))  # light off while the focus drive moves
         for name, settings in acquisitions.items():
             plane = replace(settings, focus_um=float(z_um))
             frame = microscope.acquire(plane) if shutter_open else microscope.dark_frame(plane)
@@ -202,8 +209,8 @@ def record_zstack(
     first = next(iter(acquisitions.values()))
     magnification = OBJECTIVES[first.objective_name].magnification
     pixel_um = pixel_size_at_sample_nm(microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
-    return ZStack(plan.planes_um, stacks, plan.z_step_um, pixel_um, stack_duration_s(plan.n_planes, cycle_s),
-                  shutter_open=shutter_open)
+    duration_s = stack_duration_s(plan.n_planes, cycle_s, z_step_settle_s(acquisitions))
+    return ZStack(plan.planes_um, stacks, plan.z_step_um, pixel_um, duration_s, shutter_open=shutter_open)
 
 
 def frame_plan(focus_um: float) -> ZStackPlan:

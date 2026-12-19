@@ -57,6 +57,12 @@ def settings_lines(microscope_name: str, acquisitions: dict[str, AcquisitionSett
         f"stage: {first.stage_xy_um[0]:+.1f}, {first.stage_xy_um[1]:+.1f} µm",
         f"binning: {first.binning} x {first.binning}",
     ]
+    if first.point_scan:
+        scan = first.scan
+        pinhole = "open" if scan.pinhole_au is None else f"{_number(scan.pinhole_au)} AU"
+        lines.append(f"scan: pinhole {pinhole}, dwell {_number(scan.pixel_dwell_us)} µs, {scan.averaging}x averaging, "
+                     f"{scan.detector_name} {_number(scan.gain_v)} V, offset {_number(scan.offset_percent)} %, "
+                     f"{scan.bits} bit")
     if first.transmitted:
         lines.append(f"condenser: {first.condenser}, NA {first.condenser_na:.2f}, DIC bias "
                      f"{_number(first.dic_bias_nm)} nm")

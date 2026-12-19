@@ -80,9 +80,10 @@ def test_help_entries_answer_all_three_questions(control_id):
 
 
 def test_greyed_out_reasons_belong_to_controls_and_fill_in():
-    from microscope_sim.didactic_help import DISK_GREYED_OUT_REASONS, GREYED_OUT_REASONS
+    from microscope_sim.didactic_help import DISK_GREYED_OUT_REASONS, GREYED_OUT_REASONS, LSCM_GREYED_OUT_REASONS
 
-    for control_id, reason in (*GREYED_OUT_REASONS.items(), *DISK_GREYED_OUT_REASONS.items()):
+    for control_id, reason in (*GREYED_OUT_REASONS.items(), *DISK_GREYED_OUT_REASONS.items(),
+                               *LSCM_GREYED_OUT_REASONS.items()):
         assert control_id in HELP
         assert reason.format(working_distance_mm=16.0).strip()
 

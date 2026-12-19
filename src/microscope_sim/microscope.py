@@ -128,6 +128,16 @@ def disk_pinhole_au(model: MicroscopeModel, objective_name: str, cube_names) -> 
                                    objective.numerical_aperture) for nm in centers_nm}
 
 
+def scan_pinhole_um(objective_name: str, window_name: str, pinhole_au: float | None) -> float | None:
+    """The point scan's physical pinhole (in the image plane) for a setting in Airy units at a detection
+    window's centre wavelength, with the objective's NA, as a microscope's software sets it (None: open)."""
+    if pinhole_au is None:
+        return None
+    objective = OBJECTIVES[objective_name]
+    window_nm = LIGHT_PATHS[window_name].emission_bands_nm[0][0]
+    return pinhole_au * AIRY_UNIT_FACTOR * window_nm / 1000.0 / objective.numerical_aperture * objective.magnification
+
+
 def default_channels(specimen_name: str) -> tuple[str, ...]:
     """Channels switched on in multi-channel mode when this specimen is chosen."""
     return SPECIMEN_CHANNELS.get(specimen_name, DEFAULT_CHANNELS)
@@ -449,12 +459,9 @@ class VirtualMicroscope:
         model = settings.model
         if model.disk_unit is not None:
             return model.disk_unit.disk.pinhole_um
-        if not settings.point_scan or settings.scan.pinhole_au is None:
+        if not settings.point_scan:
             return None
-        objective = OBJECTIVES[settings.objective_name]
-        window_nm = LIGHT_PATHS[settings.filter_cube_name].emission_bands_nm[0][0]
-        airy_um = AIRY_UNIT_FACTOR * window_nm / 1000.0 / objective.numerical_aperture
-        return settings.scan.pinhole_au * airy_um * objective.magnification
+        return scan_pinhole_um(settings.objective_name, settings.filter_cube_name, settings.scan.pinhole_au)
 
     def pinhole_au(self, settings: AcquisitionSettings, label: str,
                    numerical_aperture: float | None = None) -> float | None:
