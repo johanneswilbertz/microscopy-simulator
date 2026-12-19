@@ -23,7 +23,7 @@ from PIL import Image
 
 from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
-from microscope_sim.didactic_help import DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP
+from microscope_sim.didactic_help import DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP
 from microscope_sim.microscope import CYTOSKELETON, SPECIMEN_FACTORIES
 
 pytestmark = pytest.mark.browser
@@ -267,6 +267,27 @@ def test_transmitted_light_on_the_led_microscope_starts_unsaturated(app):
     app.radio("Illumination", "Fluorescence")
     app.settle(before, CHANGE_S, "fluorescence")
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+
+
+def test_the_spinning_disk_images_with_every_objective_and_shows_its_pinhole(app):
+    """C2a: the disk gives an image with every lens, shows its pinhole in Airy units in the Light tab and
+    greys out transmitted light with the stand's reason; back on the teaching microscope it is gone."""
+    reason = DISK_GREYED_OUT_REASONS["illumination"][:40]
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    _choose(app, "Microscope", presets.SPINNING_DISK_MICROSCOPE, PREPARE_S)
+    app.wait(lambda: reason in app.text(), CHANGE_S, "the disk's reason for no transmitted light")
+    app.tab("Light")
+    app.wait(lambda: "AU at 525 nm" in app.text(), CHANGE_S, "the pinhole readout in Airy units")
+    app.tab("Objective")
+    first = app.selected("Objective")
+    for objective in app.options("Objective"):
+        _choose(app, "Objective", objective, PREPARE_S)
+        assert _shows_a_picture(app), objective
+    _choose(app, "Objective", first, PREPARE_S)
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    app.wait(lambda: reason not in app.text(), CHANGE_S, "the disk's reason to disappear")
 
 
 def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):

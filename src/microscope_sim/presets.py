@@ -567,31 +567,6 @@ SET_90_HE = FilterCube(
 LIGHT_PATHS[SET_90_HE.name] = SET_90_HE
 
 
-@dataclass(frozen=True)
-class MicroscopeModel:
-    """One microscope the student can work at. Every microscope carries the same objectives
-    (OBJECTIVES, in turret order) and the same camera, so cached optics are shared between them
-    (docs/CONFOCAL_PLAN.md, S1); they differ in their fluorescence light source (None: the
-    teaching lasers, LASER_LINES_NM; or an LED source) and its filter cubes (keys of LIGHT_PATHS).
-    `default_objective` is the lens in place when the student sits down; `lamp_default_percent`
-    the transmitted-light lamp setting that fills about half the camera range with it (AUDIT B14)."""
-
-    name: str
-    default_objective: str = "40x / 0.75 Dry"
-    led_source: "LedSource | None" = None
-    filter_cube_names: tuple[str, ...] = tuple(FILTER_CUBES)
-    camera: Camera = SCMOS_CAMERA
-    lamp_default_percent: float = LAMP_DEFAULT_PERCENT
-
-    def __post_init__(self) -> None:
-        if self.default_objective not in OBJECTIVES:
-            raise ValueError(f"{self.default_objective!r} is not on the nosepiece")
-
-    @property
-    def objective_names(self) -> tuple[str, ...]:
-        return tuple(OBJECTIVES)
-
-
 # Spinning-disk pinhole disks (C2a; spinning_disk.NipkowDisk, sizes on the disk). CSU-W1: 50 um pinholes
 # (Yokogawa datasheet: diameter); its pitch is NOT in the datasheet, which says only "wider inter-pinhole
 # distance" than the CSU-X1: 500 um is the commonly cited value, a placeholder until the lab confirms it.
@@ -599,15 +574,101 @@ class MicroscopeModel:
 CSU_W1_DISK = NipkowDisk("CSU-W1 type", pinhole_um=50.0, pitch_um=500.0, pitch_verified=False)
 CSU_X1_DISK = NipkowDisk("CSU-X1 type (reference)", pinhole_um=50.0, pitch_um=253.0, pitch_verified=False)
 
+
+
+@dataclass(frozen=True)
+class CsuDisk:
+    """A spinning-disk unit (C2a): its pinhole disk, the field its laser lights and its light losses
+    outside the pinholes (those are in the PSF, spinning_disk.py). The laser is spread evenly over the
+    lit field (`field_mm` on the disk, / M at the sample), much larger than the camera field, so only
+    its share A_camera / A_lit reaches what the camera sees; the even field is a disc of the same
+    area (`field_number_mm`). `excitation_throughput`: the laser power that leaves the objective /
+    the power entering the unit (microlens collection into the pinholes, disk and dichroic);
+    `emission_transmission`: the unit's relay optics and dichroic on the way to the camera."""
+
+    name: str
+    disk: NipkowDisk
+    field_mm: tuple[float, float]
+    excitation_throughput: float
+    emission_transmission: float
+    losses_verified: bool = False
+
+    @property
+    def lit_area_mm2(self) -> float:
+        return self.field_mm[0] * self.field_mm[1]
+
+    @property
+    def field_number_mm(self) -> float:
+        """Diameter of the disc with the lit field's area (on the disk)."""
+        return math.sqrt(4.0 * self.lit_area_mm2 / math.pi)
+
+
+# CSU-W1 type: field 17 x 16 mm (Yokogawa brochure). Throughputs are placeholders (to verify): the
+# microlens array focuses most of the laser into the pinholes (assumed 50 % reaches the sample),
+# and the unit's dichroic and relay lenses pass an assumed 75 % of the emission.
+CSU_W1 = CsuDisk("CSU-W1 type", CSU_W1_DISK, field_mm=(17.0, 16.0), excitation_throughput=0.5,
+                 emission_transmission=0.75, losses_verified=False)
+
+
+@dataclass(frozen=True)
+class MicroscopeModel:
+    """One microscope the student can work at. Every microscope carries the same objectives
+    (OBJECTIVES, in turret order) and the same camera, so cached optics are shared between them
+    (docs/CONFOCAL_PLAN.md, S1); they differ in their fluorescence light source (None: the
+    teaching lasers, LASER_LINES_NM; or an LED source) and its filter cubes (keys of LIGHT_PATHS).
+    `default_objective` is the lens in place when the student sits down; `lamp_default_percent`
+    the transmitted-light lamp setting that fills about half the camera range with it (AUDIT B14).
+    `disk_unit`: a spinning-disk confocal (C2a) with the teaching lasers and cubes; it has no
+    transmitted-light path in the simulator."""
+
+    name: str
+    default_objective: str = "40x / 0.75 Dry"
+    led_source: "LedSource | None" = None
+    filter_cube_names: tuple[str, ...] = tuple(FILTER_CUBES)
+    camera: Camera = SCMOS_CAMERA
+    lamp_default_percent: float = LAMP_DEFAULT_PERCENT
+    disk_unit: CsuDisk | None = None
+    laser_default_mw: float | None = None  # None: DEFAULT_LASER_POWER_MW
+
+    def __post_init__(self) -> None:
+        if self.default_objective not in OBJECTIVES:
+            raise ValueError(f"{self.default_objective!r} is not on the nosepiece")
+        if self.disk_unit is not None and self.led_source is not None:
+            raise ValueError("the spinning disk is lit by the lasers")
+
+    @property
+    def modality(self) -> str:
+        """How the image is formed: "widefield" or "spinning_disk"."""
+        return "widefield" if self.disk_unit is None else "spinning_disk"
+
+    @property
+    def has_transmitted_light(self) -> bool:
+        return self.disk_unit is None
+
+    @property
+    def default_laser_power_mw(self) -> float:
+        return DEFAULT_LASER_POWER_MW if self.laser_default_mw is None else self.laser_default_mw
+
+    @property
+    def objective_names(self) -> tuple[str, ...]:
+        return tuple(OBJECTIVES)
+
+
 TEACHING_MICROSCOPE = "Teaching microscope"
 # Identical to the teaching microscope except its fluorescence light: Colibri-7-type LEDs through
 # the multiband set 90 HE, channels switched by switching LEDs (AUDIT H2, H3; S1).
 LED_MICROSCOPE = "LED widefield microscope"
+# The teaching lasers and cubes through a CSU-W1-type disk onto the same camera (C2a). Its unit spreads
+# the laser over its whole lit field (CsuDisk), so 1 mW gives the camera field about the irradiance of
+# the widefield default (1 mW x 0.5 x 11.1 / 272 mm^2 = 0.02 mW there): the same light dose at start.
+DISK_DEFAULT_LASER_POWER_MW: float = 1.0
+SPINNING_DISK_MICROSCOPE = "Spinning disk (CSU-W1 type)"
 MICROSCOPES: dict[str, MicroscopeModel] = {
     model.name: model
     for model in (
         MicroscopeModel(TEACHING_MICROSCOPE),
         MicroscopeModel(LED_MICROSCOPE, led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,)),
+        MicroscopeModel(SPINNING_DISK_MICROSCOPE, disk_unit=CSU_W1, laser_default_mw=DISK_DEFAULT_LASER_POWER_MW),
     )
 }
 

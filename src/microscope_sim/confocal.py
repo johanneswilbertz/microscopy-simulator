@@ -71,6 +71,7 @@ AIRY_UNIT_FACTOR = 1.22  # 1 AU = 1.22 lambda / NA (Airy disk diameter to the fi
 _OVERLAP_ROWS_PER_STEP = 1024  # rows of the overlap matrix built per step (~50 ms natively)
 _PLANES_PER_STEP = 64  # planes multiplied by the overlap matrix per step
 _DISK_PLANES_PER_STEP = 16  # a spinning disk's lattice sum per step (~0.15 s at 40x / 1.20 W, 1155 shells)
+LATTICE_RADII_BUCKET = 64  # a disk lattice's radii, rounded up: depth steps with nearly the same support share it
 
 
 @dataclass(frozen=True)
@@ -92,12 +93,23 @@ class ConfocalOptics:
         return None if self.disk_pitch_ratio is None else fill_factor(self.disk_pitch_ratio)
 
 
-def disk_lattice(r_nm: np.ndarray, pinhole_au: float, disk_pitch_ratio: float, excitation_wavelength_nm: float,
-                 detection_wavelength_nm: float, numerical_aperture: float) -> LatticeSum:
-    """The pinhole lattice sum of a spinning disk on these radii (shells up to the laser spot's cutoff)."""
+def disk_lattice(r_nm: np.ndarray, n_support: int, pinhole_au: float, disk_pitch_ratio: float,
+                 excitation_wavelength_nm: float, detection_wavelength_nm: float,
+                 numerical_aperture: float) -> LatticeSum:
+    """The pinhole lattice sum of a spinning disk on the first `n_support` radii of `r_nm` (support_radii;
+    rounded up to LATTICE_RADII_BUCKET radii), shells up to the laser spot's cutoff. The last one is
+    kept (`_cached_lattice`): the depth steps of a dye share it (63x, 2 steps: 1.1 -> 0.5 s)."""
+    n_radii = min(r_nm.size, -(-n_support // LATTICE_RADII_BUCKET) * LATTICE_RADII_BUCKET)
     radius_nm = pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture)
-    return LatticeSum(r_nm, radius_nm, 2.0 * radius_nm * disk_pitch_ratio,
-                      SHELL_FREQUENCY_MARGIN * 2.0 * numerical_aperture / excitation_wavelength_nm)
+    return _cached_lattice(float(r_nm[1] - r_nm[0]), n_radii, radius_nm, 2.0 * radius_nm * disk_pitch_ratio,
+                           SHELL_FREQUENCY_MARGIN * 2.0 * numerical_aperture / excitation_wavelength_nm)
+
+
+@lru_cache(maxsize=1)
+def _cached_lattice(radial_step_nm: float, n_radii: int, radius_nm: float, pitch_nm: float,
+                    f_max_per_nm: float) -> LatticeSum:
+    """One LatticeSum (<= ~16 MB, 40x / 1.20 W) kept between calls; it is never changed after it is built."""
+    return LatticeSum(np.arange(n_radii) * radial_step_nm, radius_nm, pitch_nm, f_max_per_nm)
 
 
 def airy_unit_nm(detection_wavelength_nm: float, numerical_aperture: float) -> float:
@@ -195,7 +207,7 @@ def confocal_rows(excitation_rows: np.ndarray, detection_rows: np.ndarray, radia
     detection_energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
     if disk_pitch_ratio is not None:
         r_nm = np.arange(n_radii) * radial_step_nm
-        lattice = disk_lattice(r_nm[:support_radii(r_nm, excitation, detection_rows)], pinhole_au, disk_pitch_ratio,
+        lattice = disk_lattice(r_nm, support_radii(r_nm, excitation, detection_rows), pinhole_au, disk_pitch_ratio,
                                excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
         share = np.asarray((overlap @ excitation.T).T)  # g: the excitation's share inside a pinhole
         return disk_rows(share, detection_rows, lattice, detection_energy)
@@ -216,7 +228,7 @@ def confocal_row_steps(excitation_rows: np.ndarray, detection_rows: np.ndarray, 
     overlap = ring_overlap_matrix(radial_step_nm, n_radii,
                                   pinhole_radius_nm(pinhole_au, detection_wavelength_nm, numerical_aperture))
     r_nm = np.arange(n_radii) * radial_step_nm
-    lattice = disk_lattice(r_nm[:support_radii(r_nm, excitation_rows, detection_rows)], pinhole_au, disk_pitch_ratio,
+    lattice = disk_lattice(r_nm, support_radii(r_nm, excitation_rows, detection_rows), pinhole_au, disk_pitch_ratio,
                            excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
     exc_energy = psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture)
     det_energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
@@ -278,7 +290,7 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
             yield None
         energy = psf_plane_energy_nm2(detection_wavelength_nm, numerical_aperture)
         lattice = None if disk_pitch_ratio is None else disk_lattice(
-            r_nm[:support_radii(r_nm, excitation_rows, detection_rows)], pinhole_au, disk_pitch_ratio,
+            r_nm, support_radii(r_nm, excitation_rows, detection_rows), pinhole_au, disk_pitch_ratio,
             excitation_wavelength_nm, detection_wavelength_nm, numerical_aperture)
         yield None
         per_step = _PLANES_PER_STEP if lattice is None else _DISK_PLANES_PER_STEP
@@ -414,7 +426,9 @@ def far_disk_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_apertur
                       pinhole_radius_um: float, disk_pitch_ratio: float) -> np.ndarray:
     """Transfer of a far-defocused plane on a spinning disk (geometric spots I for excitation and emission):
     h_sd = I_em S, with S the lattice-periodized share of I_exc inside a pinhole (spinning_disk.py), so its
-    light at f = 0 tends to the fill factor F once the spot covers many pinholes."""
+    light at f = 0 tends to the fill factor F once the spot covers many pinholes. A pinhole narrower than
+    SMALL_PINHOLE of the spot holds the share pi a^2 I_exc (as in `far_confocal_transfer`; error of order
+    (a / spot)^2): no overlap matrix, whose rows are the slow part (bead block 63x: 12 of 20 s)."""
     f_per_um = np.asarray(f_per_um, dtype=float)
     d_um = abs(defocus_um)
     u_max = numerical_aperture / np.sqrt(refractive_index**2 - numerical_aperture**2)
@@ -425,7 +439,10 @@ def far_disk_transfer(f_per_um: np.ndarray, defocus_um: float, numerical_apertur
                   pinhole_radius_um / 2.0)
     r_um = np.arange(int((spot_um + 2.0 * pinhole_radius_um) / step_um) + 2) * step_um
     spot = _geometric_spot(r_um / d_um, numerical_aperture, refractive_index) / d_um**2
-    share = ring_overlap_matrix(step_um, r_um.size, pinhole_radius_um) @ spot
+    if pinhole_radius_um < SMALL_PINHOLE * spot_um:
+        share = np.pi * pinhole_radius_um**2 * spot
+    else:
+        share = ring_overlap_matrix(step_um, r_um.size, pinhole_radius_um) @ spot
     lattice = LatticeSum(r_um, pinhole_radius_um, pitch_um, f_max)
     return _hankel(f_per_um, r_um, spot * lattice(share)[0])
 

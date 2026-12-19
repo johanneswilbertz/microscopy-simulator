@@ -1,7 +1,8 @@
 # Plan: one shared nosepiece, then spinning-disk and point-scanning confocal
 
 *Agreed with the user on 2026-12-16. Status 2026-12-18: S1, B23 and B22 are merged and live; the
-confocal engines C0b and C0c are done, B22d fixed, and the spinning-disk engine (C2a part 1); no UI yet (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
+confocal engines C0b and C0c are done, B22d fixed, and the spinning disk (C2a) is the first visible
+confocal (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*
@@ -101,7 +102,7 @@ per-|dz| OTF tables, the focus-image cache, the slab engine and the previews all
      bead block).
    - The lattice sum is averaged over angle (assumption; invisible at teaching level).
 3. **Airy units:** 1 AU = 1.22 λ_det / NA at the sample.
-   - The disk's fixed 50 µm pinhole is 1.0 AU at 100x/1.45 and 1.6 AU at 63x/1.40, but 2.4 AU at 10x/0.30 and 40x/1.20 W, so the
+   - The disk's fixed 50 µm pinhole is 1.1 AU at 100x/1.45 and 1.7 AU at 63x/1.40, but 2.3 AU at 10x/0.30 and 40x/1.20 W (at 525 nm, with each lens's NA; an oil lens in a watery sample uses a lower NA, the pinhole keeps its size), so the
      disk sections well only with high-magnification lenses.
    - A readout shows the size per lens and color; it is the lesson an adjustable LSCM pinhole hides.
 4. **Thick specimens** ([slab_imaging.py](../src/microscope_sim/slab_imaging.py)):
@@ -114,7 +115,9 @@ per-|dz| OTF tables, the focus-image cache, the slab engine and the previews all
 5. **Photon budget** ([photon_budget.py](../src/microscope_sim/photon_budget.py)):
    - The mean irradiance over the lit field is P_sample / A_field. The dose time is the frame time
      (LSCM) or the exposure (disk).
-   - Disk: microlens efficiency on excitation, disk and relay transmission on emission (to verify).
+   - Disk (C2a): the unit spreads the laser over its lit field (17 x 16 mm on the disk), of which the
+     camera field gets A_camera / A_lit; excitation throughput 50 % and emission transmission 75 % (to
+     verify). Default 1 mW: the widefield default's irradiance on the camera field.
    - LSCM: frame time = lines × (pixels × dwell / scan efficiency + flyback), halved when scanning in
      both directions. Calibrated so that 512 x 512 at the minimum dwell is ≈ 13 fps.
    - The peak spot irradiance is shown as a readout.
@@ -229,7 +232,8 @@ designed as inputs that the confocal profiles can also take.
 **C2a `feat/c2-spinning-disk`** (first visible instrument)
 - `MicroscopeModel("Spinning disk (CSU-W1)", modality="spinning_disk")` with the shared lenses, the
   teaching lasers and the sCMOS camera.
-- Preset `CsuDisk`: pinhole, pitch, microlens efficiency, transmission, field (to verify).
+- Preset `CsuDisk`: pinhole disk, lit field (brochure), excitation throughput and emission transmission
+  (to verify). Done 2026-12-18 (AUDIT C2a part 2).
 - The Light and Camera tabs work as today (power, exposure, binning, sequential channels).
 - New readout: "Pinhole 50 µm = x.x AU" for this lens and color.
 - Transmitted light greyed out with its reason; a `modality` block in the metadata; help entries.

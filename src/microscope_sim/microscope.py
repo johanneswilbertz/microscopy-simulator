@@ -42,6 +42,7 @@ from .slab_imaging import (
     DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
     SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um,
 )
+from .confocal import ConfocalOptics, pinhole_au_from_um
 from .didactic_help import DEPTH_DETAIL_NOTE
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
@@ -69,7 +70,7 @@ from .phototoxicity import (
 from .spectra import (
     OWN_CHANNEL_FRACTION, detected_wavelength_nm, imaging_wavelength_nm, is_own_channel, led_band_through_cube,
     led_excitation_factor_nm,
-    led_transmitted_fraction, usable_laser_lines_nm,
+    led_transmitted_fraction, relative_excitation, usable_laser_lines_nm,
 )
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide, peak_column_density_per_um2
 from .cells import cell_culture, live_cell_culture
@@ -106,6 +107,18 @@ STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM, ZEBRAFISH: ZEBRAFISH_STAGE_LIMIT_U
 # autofluorescence, part of the lesson); the cytoskeleton's microtubules carry Alexa 647 (Cy5 cube).
 DEFAULT_CHANNELS: tuple[str, ...] = ("DAPI", "GFP", "mCherry")
 SPECIMEN_CHANNELS: dict[str, tuple[str, ...]] = {CYTOSKELETON: ("DAPI", "GFP", "Cy5")}
+
+
+def disk_pinhole_au(model: MicroscopeModel, objective_name: str, cube_names) -> dict[float, float]:
+    """A spinning disk's pinhole in Airy units at the centre of each emission band of these cubes (the
+    Light tab's readout per lens and color; the PSF uses each dye's own detected wavelength,
+    VirtualMicroscope.pinhole_au). Empty on a widefield microscope."""
+    if model.disk_unit is None:
+        return {}
+    objective = OBJECTIVES[objective_name]
+    centers_nm = sorted({center for name in cube_names for center, _ in LIGHT_PATHS[name].emission_bands_nm})
+    return {nm: pinhole_au_from_um(model.disk_unit.disk.pinhole_um, objective.magnification, nm,
+                                   objective.numerical_aperture) for nm in centers_nm}
 
 
 def default_channels(specimen_name: str) -> tuple[str, ...]:
@@ -329,10 +342,14 @@ class VirtualMicroscope:
         return dict(self._photons[settings])
 
     def _compute_dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
+        """Photons per molecule reaching the camera; a spinning disk's unit passes its emission
+        transmission (the pinholes' share of the light is in its PSF, spinning_disk.py)."""
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         specimen = self.specimen(settings.specimen_name)
+        disk = settings.model.disk_unit
+        unit_transmission = 1.0 if disk is None else disk.emission_transmission
         return {
-            label: photons_from_excitation_rate(
+            label: unit_transmission * photons_from_excitation_rate(
                 k_per_s, self.fluorophores[label], objective, cube, settings.exposure_ms, self.lens_medium(settings),
                 specimen.medium,
             )
@@ -348,11 +365,53 @@ class VirtualMicroscope:
             return {label: self._led_rate_per_s(settings, label) for label in labels}
         return {
             label: excitation_rate_through_cube_per_s(
-                self.fluorophores[label], objective, cube, settings.lasers_on_nm, settings.laser_power_mw,
+                self.fluorophores[label], objective, cube, settings.lasers_on_nm, self._laser_powers_mw(settings),
                 self.camera.pixel_size_um, IMAGE_SIZE_PX,
             )
             for label in labels
         }
+
+    def _laser_powers_mw(self, settings: AcquisitionSettings) -> tuple[float, ...]:
+        """Power of each laser line that is on (`lasers_on_nm` order), as if spread over the camera field:
+        the laser power itself in widefield; a spinning disk's unit passes its excitation throughput and
+        spreads it over its whole lit field, of which the camera field gets A_camera / A_lit."""
+        powers_mw = line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw)
+        disk = settings.model.disk_unit
+        share = 1.0
+        if disk is not None:
+            camera_area_mm2 = (IMAGE_SIZE_PX * self.camera.pixel_size_um / 1000.0) ** 2
+            share = disk.excitation_throughput * camera_area_mm2 / disk.lit_area_mm2
+        return tuple(share * powers_mw[nm] for nm in settings.lasers_on_nm)
+
+    # --- Spinning disk (C2a: presets.CsuDisk, spinning_disk.py) ---------------
+
+    def disk_excitation_nm(self, settings: AcquisitionSettings, label: str) -> float:
+        """The laser line whose focused spots form a dye's disk PSF: of the lines that are on and pass the
+        cube, the one exciting it most (photons ~ P lambda epsilon); with none, its best line on the
+        microscope (no light reaches it then, but its optics stay defined)."""
+        dye = self.fluorophores[label]
+        usable = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
+        if not usable:
+            return max(LASER_LINES_NM, key=lambda nm: relative_excitation(dye, nm))
+        powers_mw = line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw)
+        return max(usable, key=lambda nm: powers_mw[nm] * nm * relative_excitation(dye, nm))
+
+    def pinhole_au(self, settings: AcquisitionSettings, label: str, numerical_aperture: float | None = None) -> float:
+        """The disk's pinhole in Airy units for this lens and dye: d / M / (1.22 lambda_det / NA). With the
+        objective's NA by default (the figure a microscope's software shows); the PSF uses the NA it can
+        use in the sample (`_disk_optics`), so that the pinhole keeps its physical size."""
+        objective = OBJECTIVES[settings.objective_name]
+        na = objective.numerical_aperture if numerical_aperture is None else numerical_aperture
+        return pinhole_au_from_um(settings.model.disk_unit.disk.pinhole_um, objective.magnification,
+                                  self.imaging_wavelength_nm(settings, label), na)
+
+    def _disk_optics(self, settings: AcquisitionSettings, label: str, setup: ImagingSetup) -> ConfocalOptics | None:
+        """The confocal optics of a dye on a spinning disk (None on a widefield microscope)."""
+        disk = settings.model.disk_unit
+        if disk is None or settings.transmitted:
+            return None
+        return ConfocalOptics(self.disk_excitation_nm(settings, label),
+                              self.pinhole_au(settings, label, setup.usable_numerical_aperture), disk.disk.pitch_ratio)
 
     # --- LED light (AUDIT H2: presets.LedSource, spectra.py point 4) -------
 
@@ -366,6 +425,17 @@ class VirtualMicroscope:
         width_um = self._field(settings)[2]
         magnification = OBJECTIVES[settings.objective_name].magnification
         return FlatField(width_um, source.field_number_mm * 1000.0 / (2.0 * magnification), source.corner_falloff)
+
+    def _flat_field(self, settings: AcquisitionSettings) -> FlatField | None:
+        """The even field of an LED source (field diaphragm) or a spinning disk (its whole lit field, a
+        disc of the same area, even: CsuDisk); None: the Gaussian beam of the widefield lasers."""
+        if self._led_source(settings) is not None:
+            return self._led_field(settings)
+        disk = settings.model.disk_unit
+        if disk is None:
+            return None
+        magnification = OBJECTIVES[settings.objective_name].magnification
+        return FlatField(self._field(settings)[2], disk.field_number_mm * 1000.0 / (2.0 * magnification), 0.0)
 
     def led_field_mean_w_per_cm2(self, settings: AcquisitionSettings) -> dict[float, float]:
         """Irradiance of each LED that is on (whole band, before the cube), mean over the camera field.
@@ -607,6 +677,7 @@ class VirtualMicroscope:
             lens_medium=self.lens_medium(settings),
             sample_index=self.specimen(settings.specimen_name).medium.refractive_index,
         )
+        setup = replace(setup, confocal=self._disk_optics(settings, label, setup))
         return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
                                     stage_limit_um(settings.specimen_name))
 
@@ -1032,7 +1103,7 @@ class VirtualMicroscope:
         area_um2 = fov_area_um2(magnification, self.camera.pixel_size_um, IMAGE_SIZE_PX)
         return {
             nm: irradiance_w_per_cm2(irradiance_mw_per_um2(power_mw, area_um2))
-            for nm, power_mw in line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw).items()
+            for nm, power_mw in zip(settings.lasers_on_nm, self._laser_powers_mw(settings))
         }
 
     def acquire(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
@@ -1141,6 +1212,8 @@ class VirtualMicroscope:
             magnification = OBJECTIVES[name].magnification
             if model.led_source is not None:
                 return model.led_source.field_number_mm * 1000.0 / (2.0 * magnification)
+            if model.disk_unit is not None:
+                return model.disk_unit.field_number_mm * 1000.0 / (2.0 * magnification)
             return BEAM_REACH * beam_radius_um(self._fov_um(magnification))
         reach = max(reach_um(model, name) for model in MICROSCOPES.values() for name in model.objective_names)
         return stage_limit_um(specimen_name) + reach + 5.0
@@ -1167,12 +1240,12 @@ class VirtualMicroscope:
 
     def illumination(self, settings: AcquisitionSettings) -> np.ndarray:
         """Relative excitation irradiance at each camera pixel, mean 1 over the field (Gaussian laser
-        beam, or the even LED field)."""
+        beam, or the even field of the LEDs or a spinning disk)."""
         _, pixel_um, width_um = self._field(settings)
-        led = self._led_source(settings) is not None
-        key = (round(pixel_um, 9), led)
+        field = self._flat_field(settings)
+        key = (round(pixel_um, 9), field)
         if key not in self._illumination:
-            self._illumination[key] = (self._led_field(settings).pixel_profile(IMAGE_SIZE_PX, pixel_um) if led
+            self._illumination[key] = (field.pixel_profile(IMAGE_SIZE_PX, pixel_um) if field is not None
                                        else irradiance_profile(IMAGE_SIZE_PX, pixel_um, beam_radius_um(width_um)))
         return self._illumination[key]
 
@@ -1217,11 +1290,11 @@ class VirtualMicroscope:
 
     def _light_adder(self, settings: AcquisitionSettings):
         """f(map, field-mean amount): adds the light of this frame to a BleachMap, centered on the
-        field and shaped like the Gaussian laser beam or the even LED field."""
+        field and shaped like the Gaussian laser beam or an even field (LEDs, spinning disk)."""
         center_um, pixel_um, width_um = self._field(settings)
         light_center_um = (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
-        if self._led_source(settings) is not None:
-            field = self._led_field(settings)
+        field = self._flat_field(settings)
+        if field is not None:
             return lambda light_map, amount: light_map.add_flat_field(light_center_um, field, amount * field.peak_per_mean)
         radius_um = beam_radius_um(width_um)
         peak_per_mean = 1.0 / field_mean(width_um, radius_um)
@@ -1289,13 +1362,13 @@ class VirtualMicroscope:
 
     def _cell_dose_rates(self, schedule: list[tuple[AcquisitionSettings, float]], centers_um: np.ndarray) -> np.ndarray:
         """Dose rate (J/cm^2/s, 488 nm equivalent) at each cell center under the live light schedule:
-        each light path's field-mean rate x duty, shaped by the Gaussian beam."""
+        each light path's field-mean rate x duty, shaped by the Gaussian beam or the even field."""
         rates = np.zeros(len(centers_um))
         for settings, duty in schedule:
             center_um, pixel_um, width_um = self._field(settings)
             r2 = np.sum((centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)) ** 2, axis=1)
-            if self._led_source(settings) is not None:
-                field = self._led_field(settings)
+            field = self._flat_field(settings)
+            if field is not None:
                 profile = field.relative(r2) * field.peak_per_mean
             else:
                 radius_um = beam_radius_um(width_um)

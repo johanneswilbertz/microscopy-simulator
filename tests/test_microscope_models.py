@@ -12,8 +12,8 @@ from microscope_sim.focus import contact_focus_position_um
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import lateral_resolution_nm, pixel_size_at_sample_nm
 from microscope_sim.presets import (
-    AIR, LED_MICROSCOPE, MICROSCOPES, OBJECTIVES, OIL, PHASE_RINGS, SCMOS_CAMERA, TEACHING_MICROSCOPE, WATER,
-    MicroscopeModel,
+    AIR, LED_MICROSCOPE, MICROSCOPES, OBJECTIVES, OIL, PHASE_RINGS, SCMOS_CAMERA, SPINNING_DISK_MICROSCOPE,
+    TEACHING_MICROSCOPE, WATER, MicroscopeModel,
 )
 
 CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
@@ -43,7 +43,7 @@ def test_every_microscope_camera_has_the_simulated_pixel_size():
 
 def test_both_widefield_microscopes_share_lenses_and_camera_and_differ_only_in_the_light():
     teaching, led = MICROSCOPES[TEACHING_MICROSCOPE], MICROSCOPES[LED_MICROSCOPE]
-    assert set(MICROSCOPES) == {TEACHING_MICROSCOPE, LED_MICROSCOPE}
+    assert set(MICROSCOPES) == {TEACHING_MICROSCOPE, LED_MICROSCOPE, SPINNING_DISK_MICROSCOPE}
     assert teaching.objective_names == led.objective_names == tuple(OBJECTIVES)
     differing = {f.name for f in fields(MicroscopeModel) if getattr(teaching, f.name) != getattr(led, f.name)}
     assert differing == {"name", "led_source", "filter_cube_names"}
@@ -52,6 +52,19 @@ def test_both_widefield_microscopes_share_lenses_and_camera_and_differ_only_in_t
     assert teaching.camera is led.camera is SCMOS_CAMERA
     with pytest.raises(ValueError):
         MicroscopeModel("Broken", default_objective="20x / 0.80 Dry")  # not on the nosepiece
+
+
+def test_the_spinning_disk_is_the_teaching_microscope_with_a_disk_unit():
+    """C2a: the same lenses, camera, lasers and cubes as the teaching microscope; only the disk unit, its
+    default laser power and the missing transmitted-light path differ."""
+    teaching, disk = MICROSCOPES[TEACHING_MICROSCOPE], MICROSCOPES[SPINNING_DISK_MICROSCOPE]
+    differing = {f.name for f in fields(MicroscopeModel) if getattr(teaching, f.name) != getattr(disk, f.name)}
+    assert differing == {"name", "disk_unit", "laser_default_mw"}
+    assert (teaching.modality, disk.modality) == ("widefield", "spinning_disk")
+    assert teaching.has_transmitted_light and not disk.has_transmitted_light
+    assert disk.disk_unit is presets.CSU_W1 and disk.disk_unit.disk is presets.CSU_W1_DISK
+    with pytest.raises(ValueError):  # the disk is lit by the lasers
+        MicroscopeModel("Broken", led_source=presets.COLIBRI_7, disk_unit=presets.CSU_W1)
 
 
 def test_the_shared_nosepiece():
