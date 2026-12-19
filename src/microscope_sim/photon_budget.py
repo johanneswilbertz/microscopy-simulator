@@ -109,6 +109,12 @@ def excitation_rate_per_s(
     return sigma_cm2 * irradiance_w_per_cm2(irradiance_mw_per_um2) / photon_energy_j
 
 
+def focused_peak_irradiance_mw_per_um2(power_mw: float, wavelength_nm: float, numerical_aperture: float) -> float:
+    """Irradiance at the centre of a diffraction-limited laser focus: P pi NA^2 / lambda^2 (the Airy
+    pattern's peak per unit power; point-scanning confocal, C1a)."""
+    return power_mw * math.pi * numerical_aperture**2 / (wavelength_nm / 1000.0) ** 2
+
+
 def collection_efficiency(numerical_aperture: float, refractive_index: float) -> float:
     """Exact solid-angle fraction collected: (1 - sqrt(1 - (NA/n)^2)) / 2."""
     return 0.5 * (1.0 - math.sqrt(1.0 - (numerical_aperture / refractive_index) ** 2))

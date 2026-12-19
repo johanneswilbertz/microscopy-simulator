@@ -69,10 +69,10 @@ def test_the_disk_psf_uses_the_line_that_excites_the_dye_most(microscope):
     """CONFOCAL_PLAN §8: with several lines on, the excitation spot is the one exciting the dye most."""
     quad = next(name for name, cube in presets.LIGHT_PATHS.items() if len(cube.excitation_bands_nm) == 4)
     settings = _settings(filter_cube_name=quad, lasers_on_nm=(488.0, 561.0), laser_power_mw=(1.0, 1.0))
-    assert microscope.disk_excitation_nm(settings, "EGFP") == 488.0
-    assert microscope.disk_excitation_nm(settings, "mCherry") == 561.0
+    assert microscope.confocal_excitation_nm(settings, "EGFP") == 488.0
+    assert microscope.confocal_excitation_nm(settings, "mCherry") == 561.0
     dark = _settings(lasers_on_nm=(), laser_power_mw=())  # nothing on: the dye's best line keeps optics defined
-    assert microscope.disk_excitation_nm(dark, "EGFP") == 488.0
+    assert microscope.confocal_excitation_nm(dark, "EGFP") == 488.0
 
 
 def test_the_disk_unit_spreads_the_laser_over_its_lit_field(microscope):

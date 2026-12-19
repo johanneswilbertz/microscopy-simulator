@@ -42,7 +42,7 @@ import math
 import numpy as np
 from scipy import ndimage
 
-from .illumination import FlatField, cell_averaged_profile_1d
+from .illumination import FlatField, ScanField, cell_averaged_profile_1d
 from .presets import Fluorophore
 
 BLEACH_GRID_UM = 4.0  # map sampling: the smallest beam (100x) has w ~ 47 um, so < 0.5 % interpolation error
@@ -88,17 +88,16 @@ class BleachMap:
         gx = cell_averaged_profile_1d(self._edges_um[cols.start:cols.stop + 1], cx_um, radius_um)
         self.depth[rows, cols] += np.outer((peak_depth * gy).astype(np.float32), gx.astype(np.float32))
 
-    def add_flat_field(self, center_um: tuple[float, float], field: FlatField, peak_depth: float) -> None:
-        """Add an even LED field: depth peak x field.relative(r^2) at each cell center (its disc
-        is >= 100 um wide, so the 4 um cells blur only its edge)."""
+    def add_flat_field(self, center_um: tuple[float, float], field: FlatField | ScanField, peak_depth: float) -> None:
+        """Add an even field (LEDs, spinning disk, or a confocal's scanned square): depth peak x the
+        field's relative irradiance over each cell (`cell_average`)."""
         cx_um, cy_um = center_um
         rows, cols = self._cells_within(cy_um, field.radius_um), self._cells_within(cx_um, field.radius_um)
         if rows.stop <= rows.start or cols.stop <= cols.start:
             return
-        ys_um = self.origin_um + (np.arange(rows.start, rows.stop) + 0.5) * self.step_um - cy_um
-        xs_um = self.origin_um + (np.arange(cols.start, cols.stop) + 0.5) * self.step_um - cx_um
-        r2_um2 = ys_um[:, None] ** 2 + xs_um[None, :] ** 2
-        self.depth[rows, cols] += (peak_depth * field.relative(r2_um2)).astype(np.float32)
+        y_edges_um = self._edges_um[rows.start:rows.stop + 1] - cy_um
+        x_edges_um = self._edges_um[cols.start:cols.stop + 1] - cx_um
+        self.depth[rows, cols] += (peak_depth * field.cell_average(x_edges_um, y_edges_um)).astype(np.float32)
 
     def _cell_index(self, position_um: np.ndarray) -> np.ndarray:
         """Fractional grid index of positions, measured between cell centers."""

@@ -77,6 +77,16 @@ class FlatField:
     radius_um: float
     corner_falloff: float
 
+    def relative_xy(self, dx_um: np.ndarray, dy_um: np.ndarray) -> np.ndarray:
+        """Irradiance relative to the center at offsets (dx, dy) from it."""
+        return self.relative(np.asarray(dx_um) ** 2 + np.asarray(dy_um) ** 2)
+
+    def cell_average(self, x_edges_um: np.ndarray, y_edges_um: np.ndarray) -> np.ndarray:
+        """Relative irradiance over a grid of cells (rows y, columns x; edges as offsets from the center):
+        taken at the cell centers (the disc is >= 100 um wide, so 4 um cells blur only its edge)."""
+        xs_um, ys_um = (x_edges_um[1:] + x_edges_um[:-1]) / 2, (y_edges_um[1:] + y_edges_um[:-1]) / 2
+        return self.relative_xy(xs_um[None, :], ys_um[:, None])
+
     def relative(self, r2_um2: np.ndarray) -> np.ndarray:
         """Irradiance relative to the center at squared distances r^2 from it: 1 / (1 + a r^2)
         inside the disc (1 - corner_falloff at the camera corners), 0 outside."""
@@ -97,6 +107,37 @@ class FlatField:
     def pixel_profile(self, size_px: int, pixel_um: float) -> np.ndarray:
         """Relative irradiance at each camera pixel, mean 1 over the field (like `irradiance_profile`)."""
         return (self._relative_on_grid(size_px, pixel_um) * self.peak_per_mean).astype(np.float32)
+
+
+@dataclass(frozen=True)
+class ScanField:
+    """The square a point-scanning confocal scans (C1a): every point inside gets the same light per
+    frame, nothing outside (the beam is blanked during the flyback). The interface of FlatField;
+    `radius_um` is the half diagonal (the farthest reach of its light)."""
+
+    field_width_um: float
+    peak_per_mean: float = 1.0
+
+    @property
+    def radius_um(self) -> float:
+        return self.field_width_um / np.sqrt(2.0)
+
+    def relative_xy(self, dx_um: np.ndarray, dy_um: np.ndarray) -> np.ndarray:
+        half_um = self.field_width_um / 2.0
+        return ((np.abs(dx_um) <= half_um) & (np.abs(dy_um) <= half_um)).astype(float)
+
+    def cell_average(self, x_edges_um: np.ndarray, y_edges_um: np.ndarray) -> np.ndarray:
+        """The share of each cell inside the square (exact: the overlaps along x and y multiply), so a
+        square smaller than a few cells (100x: 33 um on 4 um cells) still gets its full dose."""
+        def overlap(edges_um):
+            half_um = self.field_width_um / 2.0
+            covered_um = np.clip(np.minimum(edges_um[1:], half_um) - np.maximum(edges_um[:-1], -half_um), 0.0, None)
+            return covered_um / np.diff(edges_um)
+        return np.outer(overlap(y_edges_um), overlap(x_edges_um))
+
+    def pixel_profile(self, size_px: int, pixel_um: float) -> np.ndarray:
+        """Every scanned pixel gets the mean light (1)."""
+        return np.ones((size_px, size_px), dtype=np.float32)
 
 
 def cell_averaged_profile_1d(edges_um: np.ndarray, center_um: float, radius_um: float) -> np.ndarray:
