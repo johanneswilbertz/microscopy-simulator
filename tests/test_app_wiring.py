@@ -89,6 +89,14 @@ def test_moving_the_stage_rebuilds_no_student_control():
 
 
 
+def test_the_control_tab_bar_is_rebuilt_only_with_the_microscope():
+    """The tab bar is rebuilt only when the microscope changes (the point scan calls its camera tab
+    "Detector"): a bar rebuilt by every control change lost tab clicks made while Python was busy."""
+    assert "control_tabs" in _downstream({"microscope_menu"})
+    assert "control_tabs" not in _downstream({"controls", "channel_controls", "stage_view", "specimen_menu",
+                                              "focus_drive", "display_controls"})
+
+
 def test_a_new_specimen_resets_only_the_channel_cards():
     """G1: choosing a specimen switches on the channels its labels need (the cytoskeleton's Cy5), so the
     channel cards are rebuilt with it; the other imaging controls (multi-channel mode, lamp, ...) stay."""

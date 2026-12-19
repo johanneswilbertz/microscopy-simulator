@@ -1,6 +1,6 @@
 # Microscopy Simulator
 
-A virtual microscope simulator (fluorescence and transmitted light) that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, switch between brightfield, phase contrast and DIC, and see exactly what a real camera would record, including the blur, the noise and the bleaching. Nothing to break, lots to learn.
+A virtual microscope simulator (fluorescence and transmitted light) that runs in your web browser. Choose an objective, focus through cells, set the light power and exposure time, switch between brightfield, phase contrast and DIC, compare widefield with a spinning-disk and a point-scanning confocal, and see exactly what a real camera or detector would record, including the blur, the noise and the bleaching. Nothing to break, lots to learn.
 
 **Try it:** https://johanneswilbertz.github.io/microscopy-simulator/ (Nothing to install. Simulator loading in your browser takes a few seconds.).
 
@@ -96,11 +96,12 @@ A *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a
 
 ## Project Roadmap
 
-**Next: confocal microscopes** (one phase at a time; physics, tests and UI in the [plan](docs/CONFOCAL_PLAN.md), order and status in the [work queue](docs/AUDIT_2026-12.md)):
+**Confocal microscopes** (one phase at a time; physics, tests and UI in the [plan](docs/CONFOCAL_PLAN.md), order and status in the [work queue](docs/AUDIT_2026-12.md)):
 
-- [ ] Confocal engine: confocal PSF from the same diffraction integral (pinhole in Airy units, optical sectioning), then the thick-specimen version
-- [ ] Spinning-disk confocal (CSU-W1 type, shared sCMOS camera): fixed pinholes whose size in Airy units changes with the lens, pinhole crosstalk in thick samples
-- [ ] Point-scanning confocal inspired by the ZEISS LSM 990: adjustable pinhole, PMT / GaAsP detectors, pixel dwell and frame time; later zoom, bidirectional scan, photon counting, dye saturation
+- [x] Confocal engine: confocal PSF from the same diffraction integral (pinhole in Airy units, optical sectioning), then the thick-specimen version
+- [x] Spinning-disk confocal (CSU-W1 type, shared sCMOS camera): fixed pinholes whose size in Airy units changes with the lens, pinhole crosstalk in thick samples
+- [x] Point-scanning confocal inspired by the ZEISS LSM 990: adjustable pinhole, PMT / GaAsP detectors, pixel dwell and frame time
+- [ ] Next: scan details (zoom, bidirectional scan, photon counting, dye saturation); spinning-disk details (stripes at very short exposures)
 
 **Later** (not scheduled; [ideas](docs/IDEAS_2026-12.md)):
 
@@ -206,6 +207,17 @@ The third *Microscope* choice sends the teaching lasers through a spinning disk 
 - **Airy units:** the Light tab shows the pinhole's size for the lens and colors in use: 1.1 AU at 100x/1.45, 1.7 at 63x/1.40, 2.3 at 10x/0.30 and 40x/1.20 W (525 nm). It sections well only with the high-NA lenses.
 - **Light budget:** the unit spreads the laser evenly over a 17 x 16 mm field on the disk, far wider than the camera's, and passes an assumed 50 % of it; the emission passes an assumed 75 % of the unit's optics (both *placeholders*). At the same laser power the camera field gets ~49x less light than from the widefield beam, so the disk starts at 1 mW: about the widefield default's irradiance and light dose.
 
+### Point-scanning confocal *(implemented)*
+
+The fourth *Microscope* choice scans one focused laser spot across the field, pixel by pixel, and records each pixel through a pinhole with a photomultiplier (inspired by the ZEISS LSM 990; no spectral array, Airyscan or transmitted-light detector). It uses the same lenses and laser lines; only fluorescence is available on it, and its camera tab is called *Detector*. The scan field is the camera field (512 x 512 pixels on the same grid), so the same spot compares directly with widefield and the spinning disk.
+
+- **Pinhole:** set in Airy units at each channel's detection window (0.2, 0.5, 0.8, 1, 1.5, 2, 3, 5 AU or open); the Light tab shows its size in µm for the lens in use. Smaller pinholes give thinner sections and dimmer images; wide open, the image has no sectioning.
+- **Detection windows** instead of filter cubes: DAPI 415–480, GFP 495–550, mCherry 570–630, Cy5 650–730 nm, behind a main beam splitter for all four lines.
+- **Scan:** pixel dwell 0.2–32 µs and line averaging 1–16x. A unidirectional galvo scan, calibrated so 512 x 512 at 0.2 µs runs at 13 frames/s bidirectionally, i.e. 6.5 frames/s one way; 1 µs gives 0.36 s per frame. The laser is blanked during the line flyback, and the light dose per frame is power x dwell x pixels x averaging, spread evenly over the scanned square (which bleaches as a square).
+- **Detectors:** GaAsP (QE up to ~45 %, weak beyond 650 nm) or a multialkali PMT (~25 % in the blue). Poisson photoelectrons and dark counts, a gamma-distributed gain with excess noise factor 1.3 (more gain makes the image brighter, not less noisy), gain ~ V⁷ over 400–1000 V, an offset (% of range) that keeps the dark floor above zero, 8- or 16-bit output with saturation. Detector values, the gain scale, the shortest dwell and the 60 % detection-path transmission are *placeholders*.
+- **Light:** the laser power is the power at the sample (default 5 µW). A note appears when the focused spot excites more than ~10 % of a dye's molecules: a real dye then saturates, which the linear model does not yet show.
+- **Multi-channel:** sequential frame switching (one laser per frame, ~10 ms between frames) or simultaneous detection (all lasers in one scan, one detector per channel: faster, with cross-excitation and bleed-through). $Z$-stacks move a piezo (~10 ms per step).
+
 ### Multi-channel acquisition *(implemented)*
 
 - **Channels:** DAPI (405 nm), GFP (488 nm), mCherry (561 nm) and Cy5 (640 nm), each switched on or off with its own laser power and exposure. With one camera, channels are always recorded one after another.
@@ -283,9 +295,9 @@ The layout follows usability research on progressive disclosure (Nielsen Norman 
 - **Always visible:** coarse and fine focus (also ← / → anywhere on the page, Shift for coarse), shutter, light path (fluorescence / transmitted light) and *Acquire*; on the right, the image, channel thumbnails, histogram and the time and dose readouts.
 - **Screen size:** the image takes the width next to the control panel (up to 800 px on wide screens, shown from the same 512 x 512 simulation, so no extra computing) and stays pinned in view while the panel scrolls, but only in windows at least 760 px tall, where the controls below it stay reachable. On narrow screens it moves above the panel. Notes under the image have a fixed height with their own scroll bar, so nothing below jumps when a note appears.
 - **Channel thumbnails:** in multi-channel images every channel is also shown on its own in grey, two per row; a click shows that channel alone in the image (grey on black is the best way to judge its levels), a second click the merge. In Results, a download saves the picture as shown.
-- **Workflow tabs:** *Settings* (specimen, photobleaching, didactic hints, Show all), *Objective* (lens, immersion medium), *Light* (channels with laser power and exposure, or lamp, condenser and DIC bias), *Camera* (camera facts, binning), *$Z$-stack* (Acquire as Z-stack, range, step, cost). The open tab stays open while settings change. *Acquire* sits above the tabs.
+- **Workflow tabs:** *Settings* (specimen, microscope, photobleaching, didactic hints, Show all), *Objective* (lens, immersion medium), *Light* (channels with laser power and exposure, or lamp, condenser and DIC bias; on the confocals the pinhole), *Camera* (camera facts, binning; on the point-scanning confocal *Detector*: detector, gain, offset, bit depth, dwell, averaging, frame time), *$Z$-stack* (Acquire as Z-stack, range, step, cost). The open tab stays open while settings change. *Acquire* sits above the tabs.
 - **Show all** (off by default): reveals sequential / simultaneous excitation, the condenser aperture and camera binning. Hidden, they keep their defaults; one changed and then hidden is named in a note, so nothing changes the image unseen.
-- **Hidden vs. greyed out:** controls of the inactive mode are hidden. A control that cannot be used for a physical reason is greyed out with the reason underneath: the immersion medium of a lens working farther from the coverslip than a drop can bridge, the DIC bias without the DIC prisms. *Acquire* is never greyed out: the line under it gives the reason instead.
+- **Hidden vs. greyed out:** controls of the inactive mode are hidden. A control that cannot be used for a physical reason is greyed out with the reason underneath: the immersion medium of a lens working farther from the coverslip than a drop can bridge, the DIC bias without the DIC prisms, transmitted light on the confocals, exposure and binning on the point scanner. *Acquire* is never greyed out: the line under it gives the reason instead.
 
 ### Specimens & labels
 

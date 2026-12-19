@@ -32,14 +32,14 @@ HELP: dict[str, HelpEntry] = {
     ),
     "microscope": HelpEntry(
         label="Microscope",
-        physics="Which microscope you sit at; all have the same lenses and camera. Teaching: lasers and "
-        "single-band cubes. LED widefield: Colibri 7 type LEDs, one quad-band cube. Spinning disk (CSU-W1 "
-        "type): the teaching lasers through a spinning disk of pinholes.",
-        image="Sample, lens, stage and focus stay: you compare the same spot. LED and disk light is even; "
-        "the widefield laser beam is brighter in the middle. The disk removes most out-of-focus haze.",
-        trade_offs="LED irradiance grows with NA², not magnification. The quad-band cube lets some light of "
-        "other dyes through. The disk spreads the laser over a large field (more power needed) and "
-        "sections well only with high-NA lenses.",
+        physics="Which microscope you sit at; all have the same lenses. Teaching: lasers, cubes, camera. LED "
+        "widefield: LEDs, one quad-band cube. Spinning disk (CSU-W1 type): the lasers through a disk of "
+        "pinholes onto the camera. Point-scanning confocal: one laser spot scans the field; a pinhole and a "
+        "PMT detector record each pixel.",
+        image="Sample, lens, stage and focus stay: you compare the same spot. The confocals remove most "
+        "out-of-focus haze; LED, disk and scan light is even.",
+        trade_offs="The disk needs more laser power and sections well only at high NA. The point scan "
+        "takes ~0.4 s per frame and lets you choose the pinhole.",
     ),
     "pinhole_readout": HelpEntry(
         label="Pinhole size",
@@ -50,6 +50,24 @@ HELP: dict[str, HelpEntry] = {
         "about 2.3 AU (10x, 40x water) far more haze passes.",
         trade_offs="A confocal mainly improves axial resolution and contrast, hardly lateral sharpness. In "
         "thick, dense samples light from the neighbouring pinholes brings some haze back (crosstalk).",
+    ),
+    "scan_window": HelpEntry(
+        label="Detection window",
+        physics="The main beam splitter reflects all four laser lines to the sample; the emission between the "
+        "window's edges goes through the pinhole to the detector. The windows leave out every laser line.",
+        image="Each dye shows in its own window; a dye whose spectrum reaches the next window shows a little "
+        "there too (bleed-through), as with filter cubes.",
+        trade_offs="A wider window collects more light but more bleed-through. Pick the window that matches "
+        "the laser you switched on.",
+    ),
+    "pinhole_au": HelpEntry(
+        label="Pinhole (Airy units)",
+        physics="A hole in front of the detector, in the image of the focus. 1 AU (1.22 λ / NA, the size of "
+        "a point's image) passes the focus and blocks light from above and below it.",
+        image="Smaller: thinner optical sections and less haze, but a dimmer, noisier image. Open: as bright "
+        "as widefield detection, with no sectioning.",
+        trade_offs="The smallest pinhole is not the best: below ~0.5 AU you lose most of the signal for "
+        "little gain. Confocal mainly improves axial resolution and contrast, hardly lateral sharpness.",
     ),
     "objective": HelpEntry(
         label="Objective",
@@ -266,6 +284,65 @@ HELP: dict[str, HelpEntry] = {
         "only as the square root of the signal, so the signal-to-noise ratio improves as √N.",
         trade_offs="Long exposures blur moving samples, slow down acquisition and increase the light "
         "dose (bleaching). Too long and bright structures saturate (check with the Hi/Lo LUT).",
+    ),
+    "pixel_dwell_us": HelpEntry(
+        label="Pixel dwell (µs)",
+        physics="How long the laser spot rests on each pixel while the detector counts photons. A frame "
+        "scans 512 x 512 pixels one after another, plus the mirror's return at each line end.",
+        image="Longer dwell: more photons per pixel, a smoother image, and a slower frame (1 µs: ~0.4 s).",
+        trade_offs="Dwell and laser power both set the light dose: doubling either doubles the bleaching. "
+        "Moving samples blur or skew during slow frames.",
+    ),
+    "scan_averaging": HelpEntry(
+        label="Line averaging",
+        physics="Each line is scanned N times and the readings averaged before the next line.",
+        image="The same brightness, the noise falls by √N: 4x averaging halves it.",
+        trade_offs="N times the frame time and the light dose; for noise alone, a longer dwell does the same "
+        "at the same dose. Averaging helps most against noise from the detector itself.",
+    ),
+    "detector": HelpEntry(
+        label="Detector",
+        physics="A photomultiplier counts the photons that pass the pinhole. GaAsP: up to ~45 % of the "
+        "photons in the green, few beyond 650 nm. Multialkali PMT: ~25 % in the blue, less toward red.",
+        image="GaAsP gives about twice the signal in green and red at the same gain; in the far red (Cy5) "
+        "both are weak.",
+        trade_offs="More detected photons is the only thing that lowers shot noise. Values are typical "
+        "datasheet curves (to verify).",
+    ),
+    "detector_gain_v": HelpEntry(
+        label="Detector gain (V)",
+        physics="The voltage across the photomultiplier's dynodes: each photoelectron is multiplied into a "
+        "pulse whose size grows steeply with it (~V^7) and varies from pulse to pulse.",
+        image="More gain makes the image brighter; at high gain single photons show as bright specks.",
+        trade_offs="More gain is not more signal: the signal-to-noise ratio stays (the gain's own scatter "
+        "even adds a little noise). Set the gain so the brightest structures do not saturate.",
+    ),
+    "detector_offset_percent": HelpEntry(
+        label="Offset (% of range)",
+        physics="A constant added to every pixel before digitizing, so that the noise around zero light "
+        "is not cut off.",
+        image="With 0 the dark background is clipped to 0 and looks deceptively black; a little offset "
+        "keeps it just above.",
+        trade_offs="Too much offset wastes grey levels; too little loses the faint end. Subtract it before "
+        "measuring intensities.",
+    ),
+    "detector_bits": HelpEntry(
+        label="Bit depth",
+        physics="8 bit: 256 grey levels (0-255); 16 bit: 65,536. The detector's signal is cut into that many "
+        "steps.",
+        image="8 bit saturates easily (check with the Hi/Lo LUT); 16 bit keeps more steps between dark and "
+        "bright.",
+        trade_offs="16-bit files are twice as large. More bits do not add photons: they only record the "
+        "noise more finely.",
+    ),
+    "frame_time": HelpEntry(
+        label="Frame time",
+        physics="512 lines x (512 pixels x dwell + the mirror's return), times the averaging. The laser is "
+        "blanked while the mirror returns.",
+        image="The live image shows a new frame when a setting changes; each frame takes this long on a real "
+        "scanner.",
+        trade_offs="A camera records all pixels at once; a point scanner collects them one by one, so it is "
+        "slower at the same light per pixel.",
     ),
     "shutter": HelpEntry(
         label="Shutter",
@@ -738,6 +815,36 @@ DISK_GREYED_OUT_REASONS: dict[str, str] = {
     "transmitted-light path on this stand. Brightfield, phase contrast and DIC are on the two widefield "
     "microscopes.",
 }
+# The same on the point-scanning confocal (keys: control ids): no lamp path, and a scan has no exposure
+# time or camera binning (scan.py: its frame time comes from the dwell and averaging).
+LSCM_GREYED_OUT_REASONS: dict[str, str] = {
+    "illumination": "The point-scanning confocal works with fluorescence only here: the simulator has no "
+    "transmitted-light detector on this stand. Brightfield, phase contrast and DIC are on the two widefield "
+    "microscopes.",
+    "exposure_ms": "A point scanner has no exposure time: each pixel gets the pixel dwell (Detector tab), and "
+    "the frame takes the frame time shown there.",
+    "channel_exposure_ms": "Set by the scan: every channel takes one frame time (pixel dwell and averaging, "
+    "Detector tab).",
+    "binning": "A point scanner records each pixel on its own: no camera, no binning. Fewer pixels would "
+    "need a zoom setting (not yet simulated).",
+}
+# Light tab, point scan: the student's pinhole as a physical size and in Airy units per detected color.
+# `sizes`: "28.7 µm (GFP window)", joined; each channel's pinhole is set in AU at its own window.
+SCAN_PINHOLE_READOUT = "Pinhole **{pinhole}** = {sizes} with the {objective} (1 AU = 1.22 λ / NA at the window)."
+# Detector tab, point scan: the frame time of the scan (always shown).
+FRAME_TIME_READOUT = (
+    "Frame time **{frame_s:.2f} s** ({fps:.1f} frames/s): 512 x 512 pixels at {dwell_us:g} µs, {averaging}x "
+    "averaged; the laser is on {duty_percent:.0f} % of the time.")
+# Detector tab, point scan: what the chosen detector is (always shown).
+DETECTOR_FACTS = (
+    "**{name}** detector: up to {qe_percent:.0f} % of the photons at its best color, {bits}-bit (0 - {max_adu:,} "
+    "grey levels), about {adu_per_e:.2g} grey levels per photoelectron at this gain.")
+# Light tab, point scan: shown when the focused spot excites more than ~10 % of a dye's molecules.
+SATURATION_NOTE = (
+    "**The laser spot is very intense:** at its centre {dye} molecules are excited {percent:.0f} % of the "
+    "time. Above ~10 % a real dye saturates and bleaches faster; the simulator stays linear, so this image "
+    "is brighter than a real one. Lower the power and use a longer dwell or averaging instead.")
+SATURATION_NOTE_FRACTION = 0.1
 # Light tab, spinning disk: the fixed pinhole in Airy units for this lens and each detected color
 # (`sizes`: "1.7 AU at 525 nm", joined), always shown: it is the lesson an adjustable pinhole hides.
 PINHOLE_READOUT = "Pinhole {pinhole_um:g} µm on the disk = **{sizes}** with the {objective}."

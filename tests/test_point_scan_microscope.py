@@ -42,11 +42,11 @@ def microscope():
     return VirtualMicroscope(seed=5)
 
 
-def test_the_point_scanner_is_a_model_but_not_yet_on_the_menu():
-    """Part 2 adds its controls and puts it on the app's microscope menu."""
+def test_the_point_scanner_is_on_the_microscope_menu():
+    """C1a part 2 put it on the app's menu with its controls."""
     model = MICROSCOPE_MODELS[LSCM_MICROSCOPE]
     assert model.modality == "point_scan" and not model.has_transmitted_light
-    assert LSCM_MICROSCOPE not in MICROSCOPES
+    assert MICROSCOPES[LSCM_MICROSCOPE] is model
     assert model.filter_cube_names == tuple(SCAN_WINDOW_PATHS[name].name for name in CHANNELS)
 
 
@@ -200,3 +200,21 @@ def test_the_metadata_describe_the_scan(microscope):
     assert info["pinhole_au"]["EGFP"] == pytest.approx(1.5, abs=0.05)
     assert info["peak_excited_fraction"]["EGFP"] > 0.0
     assert not LSM_SCAN_HEAD.losses_verified
+
+
+def test_a_point_scan_stack_moves_the_piezo_between_planes():
+    """Z-stacks on the point scan: the piezo settles in ~10 ms, not the stepper drive's 50 ms."""
+    from microscope_sim.presets import Z_STEP_SETTLE_S
+    from microscope_sim.scan import PIEZO_SETTLE_S
+    from microscope_sim.zstack import stack_duration_s, z_step_settle_s
+    scanned = {"GFP": _settings()}
+    widefield = {"Camera": replace(_settings(), microscope_name=TEACHING_MICROSCOPE)}
+    assert z_step_settle_s(scanned) == PIEZO_SETTLE_S and z_step_settle_s(widefield) == Z_STEP_SETTLE_S
+    assert stack_duration_s(11, 0.5, PIEZO_SETTLE_S) == pytest.approx(11 * 0.5 + 10 * PIEZO_SETTLE_S)
+
+
+def test_the_problem_report_names_the_scan_settings():
+    from microscope_sim.problem_report import settings_lines
+    lines = settings_lines(LSCM_MICROSCOPE, {"Camera": _settings(scan=ScanSettings(pinhole_au=None, averaging=2))})
+    scan_line = next(line for line in lines if line.startswith("scan:"))
+    assert "pinhole open" in scan_line and "2x averaging" in scan_line and "GaAsP" in scan_line

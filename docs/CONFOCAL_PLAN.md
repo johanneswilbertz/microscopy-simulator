@@ -2,8 +2,8 @@
 
 *Agreed with the user on 2026-12-16. Status 2026-12-19: S1, B23 and B22 are merged and live; the
 confocal engines C0b and C0c are done, B22d fixed, and the spinning disk (C2a) is the first visible
-confocal. C1a part 1 (the point scan's physics and instrument, no UI yet) is done; part 2 adds its
-controls (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
+confocal. C1a (the point-scanning confocal, physics and app) is done; next C1b or the optional C2b
+(next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*
@@ -334,14 +334,15 @@ Cy5 display color (D1 follow-up).
 - Radially averaged disk lattice sum; pixel-area integration on the LSCM in C1a; the C1a scan field
   equals the camera field [yes].
 - With several lasers on, the excitation PSF uses the line that excites the dye most [yes].
-- Rename the "Camera" tab to "Detector" [ask at C1a]; the disk bypass switch [ask at C2b].
+- Rename the "Camera" tab to "Detector": on the point scan only (user, 2026-12-19); the disk bypass
+  switch [ask at C2b].
 - **To verify** (placeholders until the user gives figures): the 40x/1.20 W working distance and
   parfocal error; the CSU-W1 pitch, microlens efficiency and transmission; PMT and GaAsP QE curves
   (peaks 25 % / 45 %), excess noise factor (1.3), dark counts (50 / 200 per s); the shortest dwell
   (0.2 µs) at 13 fps; the PMT gain scale (1 grey level per photoelectron at 700 V, 8 bit, ~V^7);
   the scan head's detection-path transmission (60 %).
-- C1a part 1 choices [yes unless the user objects]: the LSCM laser power is the power at the sample
-  (default 2 µW); its detection windows are fixed per channel (DAPI 415-480, GFP 495-550, mCherry
+- C1a choices [yes unless the user objects]: the LSCM laser power is the power at the sample
+  (default 5 µW); its detection windows are fixed per channel (DAPI 415-480, GFP 495-550, mCherry
   570-630, Cy5 650-730 nm; one detector of the chosen type per channel, also in simultaneous mode);
   sequential frame switching costs 10 ms; line averaging (not frame averaging); 8-bit default;
   the point scan reuses the camera grid's pixel-area integration (a real scan samples points; the
