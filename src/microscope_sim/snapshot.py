@@ -126,9 +126,15 @@ def light_source_info(microscope: VirtualMicroscope, settings: AcquisitionSettin
         info = {"type": "Lasers", "power_mw": _lines(per_line(settings.lasers_on_nm, settings.laser_power_mw))}
     info["filter_cube"] = settings.filter_cube_name
     info["irradiance_w_per_cm2"] = _lines(microscope.irradiance_w_per_cm2(settings), 3)
-    if settings.model.disk_unit is not None:  # the pinhole each visible dye's PSF used (its detected color)
-        info["pinhole_au"] = {dye: round(microscope.pinhole_au(settings, dye), 3)
+    if settings.model.modality != "widefield":  # the pinhole each visible dye's PSF used (its detected color)
+        pinhole_um = microscope.pinhole_um(settings)
+        info["pinhole_um"] = None if pinhole_um is None else round(pinhole_um, 2)
+        info["pinhole_au"] = {dye: None if pinhole_um is None else round(microscope.pinhole_au(settings, dye), 3)
                               for dye in microscope.visible_dyes(settings)}
+    if settings.point_scan:
+        info["power_at_sample"] = True
+        info["peak_excited_fraction"] = {dye: float(f"{f:.3g}")
+                                         for dye, f in microscope.peak_excited_fraction(settings).items()}
     return info
 
 
@@ -169,8 +175,25 @@ def _phototoxicity_info(status: PhototoxicityStatus | None) -> dict | None:
     }
 
 
+def _scan_info(settings: AcquisitionSettings) -> dict:
+    """The point scan's settings shared by every channel (placeholders flagged; C1a)."""
+    scan, head = settings.scan, settings.model.scan_head
+    detector = head.detector(scan.detector_name)
+    return {
+        "type": "point scan", "scan_head": head.name, "scan_direction": "unidirectional", "zoom": 1.0,
+        "pixel_dwell_us": scan.pixel_dwell_us, "line_averaging": scan.averaging,
+        "frame_time_ms": round(scan.frame_time_ms, 2), "pinhole_au_setting": scan.pinhole_au,
+        "detector": detector.name, "detector_gain_v": scan.gain_v, "detector_offset_percent": scan.offset_percent,
+        "bit_depth": scan.bits, "detector_peak_qe": detector.quantum_efficiency,
+        "excess_noise_factor": detector.excess_noise_factor, "detector_values_verified": detector.verified,
+        "emission_transmission": head.emission_transmission, "throughputs_verified": head.losses_verified,
+    }
+
+
 def _modality_info(settings: AcquisitionSettings) -> dict:
-    """How the images were formed: widefield, or the spinning disk's unit (placeholders flagged)."""
+    """How the images were formed: widefield, the spinning disk's unit or the point scan (placeholders flagged)."""
+    if settings.point_scan:
+        return _scan_info(settings)
     unit = settings.model.disk_unit
     if unit is None:
         return {"type": "widefield"}

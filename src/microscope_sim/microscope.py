@@ -5,7 +5,8 @@ Pipeline per frame (each step documented in its own module):
     -> widefield image of each dye at the focus, with its own emission PSF (imaging.py)
     -> photons per molecule of each dye for the chosen cube and lasers (spectra.py,
        photon_budget.py); bleed-through is just a nonzero value for the "wrong" dye
-    -> sum of the dye images, weighted by their photons -> noisy 16-bit frame (camera.py)
+    -> sum of the dye images, weighted by their photons -> noisy 16-bit frame (camera.py), or on the
+       point-scanning confocal a PMT frame (point_detector.py; its timing: scan.py)
 
 Slow work (specimen rasterization, OTFs) happens once per specimen, dye and
 objective and is cached (imager_cache.ImagerCache). Dyes that contribute nothing
@@ -28,6 +29,10 @@ from .aberrations import (
 from .depth import blend, rms_waves_per_travel_wave, step_travel_waves
 from .sampling import cubic_weights
 from .camera import acquire_frame
+from .point_detector import (
+    DEFAULT_BIT_DEPTH, DEFAULT_GAIN_V, DEFAULT_OFFSET_PERCENT, acquire_point_frame, equivalent_camera,
+)
+from .scan import DEFAULT_PIXEL_DWELL_US, frame_time_ms, scan_duty
 from .focus import (
     blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
@@ -42,17 +47,19 @@ from .slab_imaging import (
     DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
     SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um,
 )
-from .confocal import ConfocalOptics, pinhole_au_from_um
+from .confocal import AIRY_UNIT_FACTOR, ConfocalOptics, pinhole_au_from_um
 from .didactic_help import DEPTH_DETAIL_NOTE
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
-    excitation_rate_through_cube_per_s, fov_area_um2, irradiance_mw_per_um2, irradiance_w_per_cm2,
+    excitation_rate_per_s, excitation_rate_through_cube_per_s, focused_peak_irradiance_mw_per_um2, fov_area_um2,
+    irradiance_mw_per_um2, irradiance_w_per_cm2,
     led_excitation_rate_per_s, led_irradiance_w_per_cm2, line_powers_mw, per_line, photons_from_excitation_rate,
 )
 from .presets import (
     CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
-    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource, MICROSCOPES,
-    TEACHING_MICROSCOPE, MicroscopeModel,
+    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource,
+    MICROSCOPE_MODELS,
+    TEACHING_MICROSCOPE, MicroscopeModel, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
     BROWSER_BUILD_MARGIN_MB, BROWSER_MEMORY_WARNING_MB, BROWSER_STARTUP_MB, RESULTS_MEMORY_MB,
@@ -63,7 +70,7 @@ from .brightfield import (
 from .weak_object import ABERRATION_SAMPLES, DicPrism, TransmittedOptics
 from .blobs import prepare_texture
 from .bleaching import BEAM_REACH, BleachMap, bleach_quantum_yield
-from .illumination import FlatField, beam_radius_um, field_mean, irradiance_profile
+from .illumination import FlatField, ScanField, beam_radius_um, field_mean, irradiance_profile
 from .phototoxicity import (
     DAMAGE_STEPS, STRESS_REFRESH_S, THRESHOLDS_J_PER_CM2, PhototoxicityTracker, phototoxic_weight, stress_changes,
 )
@@ -168,6 +175,25 @@ class PhototoxicityStatus:
 
 
 @dataclass(frozen=True)
+class ScanSettings:
+    """The point-scanning confocal's own settings (C1a; ignored on the other microscopes): pinhole in
+    Airy units at the channel's detection window (None: wide open), pixel dwell, line averaging, and
+    the detector (a name on presets.ScanHead), its voltage, offset (% of the range) and bit depth."""
+
+    pinhole_au: float | None = 1.0
+    pixel_dwell_us: float = DEFAULT_PIXEL_DWELL_US
+    averaging: int = 1
+    detector_name: str = "GaAsP"
+    gain_v: float = DEFAULT_GAIN_V
+    offset_percent: float = DEFAULT_OFFSET_PERCENT
+    bits: int = DEFAULT_BIT_DEPTH
+
+    @property
+    def frame_time_ms(self) -> float:
+        return frame_time_ms(self.pixel_dwell_us, self.averaging)
+
+
+@dataclass(frozen=True)
 class AcquisitionSettings:
     """Everything the student chooses for one camera frame."""
 
@@ -192,10 +218,23 @@ class AcquisitionSettings:
     # Which microscope (a key of presets.MICROSCOPES): every microscope carries the same lenses,
     # so the objective no longer tells (S1).
     microscope_name: str = TEACHING_MICROSCOPE
+    scan: ScanSettings = ScanSettings()  # point-scanning confocal only
+
+    def __post_init__(self) -> None:
+        """A point scan has no exposure and no binning: its frame time (scan.py: dwell, averaging) is
+        the time the frame takes and lights the sample, so `exposure_ms` is set to it, and binning to 1.
+        Everything that times frames (channels, Z-stacks, live view, light dose) then works unchanged."""
+        if self.model.scan_head is not None:
+            object.__setattr__(self, "exposure_ms", self.scan.frame_time_ms)
+            object.__setattr__(self, "binning", 1)
 
     @property
     def model(self) -> MicroscopeModel:
-        return MICROSCOPES[self.microscope_name]
+        return MICROSCOPE_MODELS[self.microscope_name]
+
+    @property
+    def point_scan(self) -> bool:
+        return self.model.scan_head is not None
 
     @property
     def transmitted(self) -> bool:
@@ -342,12 +381,13 @@ class VirtualMicroscope:
         return dict(self._photons[settings])
 
     def _compute_dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
-        """Photons per molecule reaching the camera; a spinning disk's unit passes its emission
-        transmission (the pinholes' share of the light is in its PSF, spinning_disk.py)."""
+        """Photons per molecule reaching the camera (or the confocal's detector, summed over the scans of
+        a frame: `exposure_ms` is its frame time); a confocal's unit or scan head passes its emission
+        transmission (the pinholes' share of the light is in the PSF, confocal.py, spinning_disk.py)."""
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         specimen = self.specimen(settings.specimen_name)
-        disk = settings.model.disk_unit
-        unit_transmission = 1.0 if disk is None else disk.emission_transmission
+        unit = settings.model.disk_unit or settings.model.scan_head
+        unit_transmission = 1.0 if unit is None else unit.emission_transmission
         return {
             label: unit_transmission * photons_from_excitation_rate(
                 k_per_s, self.fluorophores[label], objective, cube, settings.exposure_ms, self.lens_medium(settings),
@@ -374,21 +414,26 @@ class VirtualMicroscope:
     def _laser_powers_mw(self, settings: AcquisitionSettings) -> tuple[float, ...]:
         """Power of each laser line that is on (`lasers_on_nm` order), as if spread over the camera field:
         the laser power itself in widefield; a spinning disk's unit passes its excitation throughput and
-        spreads it over its whole lit field, of which the camera field gets A_camera / A_lit."""
+        spreads it over its whole lit field, of which the camera field gets A_camera / A_lit; a point scan
+        lights the field only while recording pixels (scan.scan_duty: blanked during the flyback), so its
+        mean over the frame time is power x duty (the scanned field is the camera field)."""
         powers_mw = line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw)
         disk = settings.model.disk_unit
         share = 1.0
+        if settings.point_scan:
+            share = scan_duty(settings.scan.pixel_dwell_us)
         if disk is not None:
             camera_area_mm2 = (IMAGE_SIZE_PX * self.camera.pixel_size_um / 1000.0) ** 2
             share = disk.excitation_throughput * camera_area_mm2 / disk.lit_area_mm2
         return tuple(share * powers_mw[nm] for nm in settings.lasers_on_nm)
 
-    # --- Spinning disk (C2a: presets.CsuDisk, spinning_disk.py) ---------------
+    # --- Confocals: spinning disk (C2a: presets.CsuDisk, spinning_disk.py), point scan (C1a) ----------
 
-    def disk_excitation_nm(self, settings: AcquisitionSettings, label: str) -> float:
-        """The laser line whose focused spots form a dye's disk PSF: of the lines that are on and pass the
-        cube, the one exciting it most (photons ~ P lambda epsilon); with none, its best line on the
-        microscope (no light reaches it then, but its optics stay defined)."""
+    def confocal_excitation_nm(self, settings: AcquisitionSettings, label: str) -> float:
+        """The laser line whose focused spot forms a dye's confocal PSF: of the lines that are on and pass
+        the cube, the one exciting it most (photons ~ P lambda epsilon); with none, its best line on the
+        microscope (no light reaches it then, but its optics stay defined). With several lines exciting
+        one dye (simultaneous channels), their slightly different spot sizes are not mixed."""
         dye = self.fluorophores[label]
         usable = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
         if not usable:
@@ -396,22 +441,59 @@ class VirtualMicroscope:
         powers_mw = line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw)
         return max(usable, key=lambda nm: powers_mw[nm] * nm * relative_excitation(dye, nm))
 
-    def pinhole_au(self, settings: AcquisitionSettings, label: str, numerical_aperture: float | None = None) -> float:
-        """The disk's pinhole in Airy units for this lens and dye: d / M / (1.22 lambda_det / NA). With the
-        objective's NA by default (the figure a microscope's software shows); the PSF uses the NA it can
-        use in the sample (`_disk_optics`), so that the pinhole keeps its physical size."""
+    def pinhole_um(self, settings: AcquisitionSettings) -> float | None:
+        """The physical pinhole diameter (in the image plane, M x its size at the sample): the disk's
+        fixed pinholes; on the point scan the student's Airy units at the channel's detection window
+        (its centre wavelength, the objective's NA), as a microscope's software sets it. None: wide
+        open (point scan) or no pinhole (widefield)."""
+        model = settings.model
+        if model.disk_unit is not None:
+            return model.disk_unit.disk.pinhole_um
+        if not settings.point_scan or settings.scan.pinhole_au is None:
+            return None
+        objective = OBJECTIVES[settings.objective_name]
+        window_nm = LIGHT_PATHS[settings.filter_cube_name].emission_bands_nm[0][0]
+        airy_um = AIRY_UNIT_FACTOR * window_nm / 1000.0 / objective.numerical_aperture
+        return settings.scan.pinhole_au * airy_um * objective.magnification
+
+    def pinhole_au(self, settings: AcquisitionSettings, label: str,
+                   numerical_aperture: float | None = None) -> float | None:
+        """The pinhole in Airy units for this lens and dye: d / M / (1.22 lambda_det / NA) (None: open). With
+        the objective's NA by default (the figure a microscope's software shows); the PSF uses the NA it can
+        use in the sample (`_confocal_optics`), so that the pinhole keeps its physical size."""
+        pinhole_um = self.pinhole_um(settings)
+        if pinhole_um is None:
+            return None
         objective = OBJECTIVES[settings.objective_name]
         na = objective.numerical_aperture if numerical_aperture is None else numerical_aperture
-        return pinhole_au_from_um(settings.model.disk_unit.disk.pinhole_um, objective.magnification,
-                                  self.imaging_wavelength_nm(settings, label), na)
+        return pinhole_au_from_um(pinhole_um, objective.magnification, self.imaging_wavelength_nm(settings, label), na)
 
-    def _disk_optics(self, settings: AcquisitionSettings, label: str, setup: ImagingSetup) -> ConfocalOptics | None:
-        """The confocal optics of a dye on a spinning disk (None on a widefield microscope)."""
-        disk = settings.model.disk_unit
-        if disk is None or settings.transmitted:
+    def peak_excited_fraction(self, settings: AcquisitionSettings) -> dict[str, float]:
+        """Point scan: k_exc x lifetime of each dye at the centre of the focused spot, from every line that
+        is on and passes the beam splitter (CONFOCAL_PLAN §4.5; empty on the other microscopes). The
+        model is linear in the laser power; above ~0.1 a real dye starts to saturate (C1b), so the
+        simulated signal is then too high. Uses the NA the lens reaches in the sample."""
+        if not settings.point_scan or settings.transmitted:
+            return {}
+        na = self.usable_numerical_aperture(settings)
+        powers_mw = line_powers_mw(settings.lasers_on_nm, settings.laser_power_mw)
+        lines_nm = usable_laser_lines_nm(LIGHT_PATHS[settings.filter_cube_name], settings.lasers_on_nm)
+        fractions = {}
+        for label in self.specimen(settings.specimen_name).labels:
+            dye = self.fluorophores[label]
+            k_per_s = sum(excitation_rate_per_s(focused_peak_irradiance_mw_per_um2(powers_mw[nm], nm, na), dye, nm,
+                                                relative_excitation(dye, nm)) for nm in lines_nm)
+            fractions[label] = k_per_s * dye.lifetime_ns * 1e-9
+        return fractions
+
+    def _confocal_optics(self, settings: AcquisitionSettings, label: str, setup: ImagingSetup) -> ConfocalOptics | None:
+        """The confocal optics of a dye on a spinning disk or the point scan (None: widefield)."""
+        model = settings.model
+        if model.modality == "widefield" or settings.transmitted:
             return None
-        return ConfocalOptics(self.disk_excitation_nm(settings, label),
-                              self.pinhole_au(settings, label, setup.usable_numerical_aperture), disk.disk.pitch_ratio)
+        pitch_ratio = None if model.disk_unit is None else model.disk_unit.disk.pitch_ratio
+        return ConfocalOptics(self.confocal_excitation_nm(settings, label),
+                              self.pinhole_au(settings, label, setup.usable_numerical_aperture), pitch_ratio)
 
     # --- LED light (AUDIT H2: presets.LedSource, spectra.py point 4) -------
 
@@ -426,11 +508,14 @@ class VirtualMicroscope:
         magnification = OBJECTIVES[settings.objective_name].magnification
         return FlatField(width_um, source.field_number_mm * 1000.0 / (2.0 * magnification), source.corner_falloff)
 
-    def _flat_field(self, settings: AcquisitionSettings) -> FlatField | None:
-        """The even field of an LED source (field diaphragm) or a spinning disk (its whole lit field, a
-        disc of the same area, even: CsuDisk); None: the Gaussian beam of the widefield lasers."""
+    def _flat_field(self, settings: AcquisitionSettings) -> FlatField | ScanField | None:
+        """The even field of an LED source (field diaphragm), a spinning disk (its whole lit field, a
+        disc of the same area, even: CsuDisk) or the point scan (the scanned square, the camera field);
+        None: the Gaussian beam of the widefield lasers."""
         if self._led_source(settings) is not None:
             return self._led_field(settings)
+        if settings.point_scan:
+            return ScanField(self._field(settings)[2])
         disk = settings.model.disk_unit
         if disk is None:
             return None
@@ -496,8 +581,15 @@ class VirtualMicroscope:
         return photons_per_molecule * density * area_um2 * camera.quantum_efficiency * self.qe_weight(settings, label)
 
     def camera_for(self, settings: AcquisitionSettings) -> Camera:
-        """The camera of the chosen microscope (AUDIT H4)."""
-        return self._camera_override or settings.model.camera
+        """The camera of the chosen microscope (AUDIT H4); on the point scan its detector chain described
+        as a camera (point_detector.equivalent_camera: scale, saturation, QE curve)."""
+        if self._camera_override is not None:
+            return self._camera_override
+        if settings.point_scan:
+            scan = settings.scan
+            return equivalent_camera(settings.model.scan_head.detector(scan.detector_name), scan.gain_v,
+                                     scan.offset_percent, scan.bits, scan.averaging)
+        return settings.model.camera
 
     def qe_weight(self, settings: AcquisitionSettings, label: str) -> float:
         """QE at the dye's mean detected wavelength / the camera's peak QE (1 without a QE curve):
@@ -677,7 +769,7 @@ class VirtualMicroscope:
             lens_medium=self.lens_medium(settings),
             sample_index=self.specimen(settings.specimen_name).medium.refractive_index,
         )
-        setup = replace(setup, confocal=self._disk_optics(settings, label, setup))
+        setup = replace(setup, confocal=self._confocal_optics(settings, label, setup))
         return setup, snap_stage_um(settings.stage_xy_um, setup.pixel_size_nm / 1000.0,
                                     stage_limit_um(settings.specimen_name))
 
@@ -1111,7 +1203,15 @@ class VirtualMicroscope:
         camera = self.camera_for(settings)
         if not preview and not settings.transmitted:
             self._finish_optics(settings)
-        return acquire_frame(self.mean_photon_image(settings, preview), camera, self._rng, settings.binning)
+        return self._record(settings, self.mean_photon_image(settings, preview), camera)
+
+    def _record(self, settings: AcquisitionSettings, mean_photons: np.ndarray, camera: Camera) -> np.ndarray:
+        """The detector's noisy frame of these mean photons: the camera, or the point scan's PMT."""
+        if not settings.point_scan or self._camera_override is not None:
+            return acquire_frame(mean_photons, camera, self._rng, settings.binning)
+        scan = settings.scan
+        return acquire_point_frame(mean_photons, settings.model.scan_head.detector(scan.detector_name), scan.gain_v,
+                                   scan.offset_percent, scan.bits, scan.pixel_dwell_us, scan.averaging, self._rng)
 
     def _finish_optics(self, settings: AcquisitionSettings) -> None:
         """Compute now the OTFs this frame still needs at its focus (its depth steps' too). Optics are
@@ -1214,8 +1314,10 @@ class VirtualMicroscope:
                 return model.led_source.field_number_mm * 1000.0 / (2.0 * magnification)
             if model.disk_unit is not None:
                 return model.disk_unit.field_number_mm * 1000.0 / (2.0 * magnification)
+            if model.scan_head is not None:
+                return ScanField(self._fov_um(magnification)).radius_um
             return BEAM_REACH * beam_radius_um(self._fov_um(magnification))
-        reach = max(reach_um(model, name) for model in MICROSCOPES.values() for name in model.objective_names)
+        reach = max(reach_um(model, name) for model in MICROSCOPE_MODELS.values() for name in model.objective_names)
         return stage_limit_um(specimen_name) + reach + 5.0
 
     def _viewable_half_extent_um(self, specimen_name: str) -> float:
@@ -1368,8 +1470,9 @@ class VirtualMicroscope:
             center_um, pixel_um, width_um = self._field(settings)
             r2 = np.sum((centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)) ** 2, axis=1)
             field = self._flat_field(settings)
+            offsets_um = centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
             if field is not None:
-                profile = field.relative(r2) * field.peak_per_mean
+                profile = field.relative_xy(offsets_um[:, 0], offsets_um[:, 1]) * field.peak_per_mean
             else:
                 radius_um = beam_radius_um(width_um)
                 profile = np.exp(-2.0 * r2 / radius_um**2) / field_mean(width_um, radius_um)
@@ -1423,6 +1526,7 @@ class VirtualMicroscope:
         return remaining
 
     def dark_frame(self, settings: AcquisitionSettings) -> np.ndarray:
-        """Camera frame with the shutter closed: no light, only the camera's offset and read noise."""
+        """Frame with the shutter closed: no light, only the camera's offset and read noise (point scan: the
+        detector's dark counts, offset and amplifier noise)."""
         dark = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
-        return acquire_frame(dark, self.camera_for(settings), self._rng, settings.binning)
+        return self._record(settings, dark, self.camera_for(settings))

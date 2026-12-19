@@ -306,6 +306,9 @@ class Fluorophore:
     # 500 photons/s per molecule under widefield arc-lamp illumination
     # (<= 10 W/cm^2). The bleaching quantum yield follows from it (bleaching.py).
     photostability_half_life_s: float = 100.0
+    # Excited-state lifetime: a focused laser spot excites a molecule k_exc times per second; above
+    # k_exc x lifetime ~ 0.1 the dye starts to saturate (microscope.peak_excited_fraction, C1a).
+    lifetime_ns: float = 3.0  # typical of the dyes here (approximate where not set)
 
 
 # Widths chosen to reproduce typical published spectra where it matters for
@@ -325,12 +328,14 @@ EGFP = Fluorophore(
     excitation_sigma_blue_nm=40.0, excitation_sigma_red_nm=14.0,
     emission_sigma_blue_nm=10.0, emission_sigma_red_nm=30.0,
     photostability_half_life_s=174.0,  # Shaner et al. 2005, Table 1
+    lifetime_ns=2.6,  # EGFP ~2.6 ns (literature)
 )
 MCHERRY = Fluorophore(
     "mCherry", 587.0, 610.0, extinction_coefficient_per_m_cm=72_000.0, quantum_yield=0.22,
     excitation_sigma_blue_nm=45.0, excitation_sigma_red_nm=15.0,
     emission_sigma_blue_nm=15.0, emission_sigma_red_nm=30.0,
     photostability_half_life_s=96.0,  # Shaner et al. 2005, Table 1
+    lifetime_ns=1.5,  # mCherry ~1.5 ns (literature)
 )
 
 # Hoechst 33342: cell-permeant DNA stain for live cells (DAPI needs fixed or
@@ -358,12 +363,14 @@ ALEXA488 = Fluorophore(
     excitation_sigma_blue_nm=35.0, excitation_sigma_red_nm=12.0,
     emission_sigma_blue_nm=10.0, emission_sigma_red_nm=28.0,
     photostability_half_life_s=300.0,  # estimate
+    lifetime_ns=4.1,  # Thermo Fisher
 )
 ALEXA647 = Fluorophore(
     "Alexa 647", 650.0, 665.0, extinction_coefficient_per_m_cm=239_000.0, quantum_yield=0.33,
     excitation_sigma_blue_nm=30.0, excitation_sigma_red_nm=14.0,
     emission_sigma_blue_nm=10.0, emission_sigma_red_nm=30.0,
     photostability_half_life_s=200.0,  # estimate
+    lifetime_ns=1.0,  # Thermo Fisher
 )
 
 # Autofluorescence of C. elegans gut granules (lysosome-related organelles): a mix of
@@ -472,6 +479,8 @@ class Channel:
     (one window of the quad dichroic) into the beam for this channel's frame.
     LED widefield microscope: its one multiband cube stays in place and
     only this channel's LED (`led_nm`) is on during its frame.
+    Point-scanning confocal: the main beam splitter reflects all four laser lines, and the
+    channel's detector records the emission window `scan_window_nm` (`scan_window_path`).
     """
 
     name: str
@@ -480,16 +489,21 @@ class Channel:
     wheel_emission_band_nm: tuple[float, float]  # (center, full width)
     color_rgb: tuple[float, float, float]  # false color in the overlay (0-1)
     led_nm: float = 0.0  # Colibri 7 LED for this channel behind set 90 HE
+    scan_window_nm: tuple[float, float] = (0.0, 0.0)  # confocal detection window (lower, upper edge)
 
 
 CHANNELS: dict[str, Channel] = {
     channel.name: channel
     for channel in (
         # Blue / green / magenta / red; grey is kept for the transmitted-light channel.
-        Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0), led_nm=385.0),
-        Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0), led_nm=470.0),
-        Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0), led_nm=567.0),
-        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.15, 0.15), led_nm=625.0),
+        Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0), led_nm=385.0,
+                scan_window_nm=(415.0, 480.0)),
+        Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0), led_nm=470.0,
+                scan_window_nm=(495.0, 550.0)),
+        Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0), led_nm=567.0,
+                scan_window_nm=(570.0, 630.0)),
+        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.15, 0.15), led_nm=625.0,
+                scan_window_nm=(650.0, 730.0)),
     )
 }
 
@@ -503,11 +517,28 @@ def emission_wheel_path(channel: Channel) -> FilterCube:
     )
 
 
+def scan_window_path(channel: Channel) -> FilterCube:
+    """Point-scanning confocal (C1a): the main beam splitter for all four laser lines (the quad
+    dichroic's bands) and this channel's detection window (set by the scan head's secondary
+    dichroics and the detector's spectral slit; ideal edges). The windows leave out every laser
+    line and do not overlap, so two detectors can record two channels at once."""
+    lower_nm, upper_nm = channel.scan_window_nm
+    return FilterCube(
+        f"Confocal {channel.name} window ({lower_nm:g}-{upper_nm:g} nm)",
+        FILTER_CUBES[QUAD_CUBE_NAME].excitation_bands_nm,
+        (((lower_nm + upper_nm) / 2.0, upper_nm - lower_nm),),
+    )
+
+
+SCAN_WINDOW_PATHS: dict[str, FilterCube] = {name: scan_window_path(c) for name, c in CHANNELS.items()}
+
 # Every light path an acquisition can use: the turret cubes, plus the
-# quad dichroic with each emission-wheel filter (simultaneous excitation).
+# quad dichroic with each emission-wheel filter (simultaneous excitation),
+# plus the point-scanning confocal's detection windows.
 LIGHT_PATHS: dict[str, FilterCube] = {
     **FILTER_CUBES,
     **{path.name: path for path in map(emission_wheel_path, CHANNELS.values())},
+    **{path.name: path for path in SCAN_WINDOW_PATHS.values()},
 }
 
 # --- LED light source and filter set of the LED widefield microscope (AUDIT H2, H3) ------
@@ -611,6 +642,77 @@ CSU_W1 = CsuDisk("CSU-W1 type", CSU_W1_DISK, field_mm=(17.0, 16.0), excitation_t
 
 
 @dataclass(frozen=True)
+class PointDetector:
+    """A photomultiplier of a point-scanning confocal (C1a, point_detector.py).
+
+    - qe_curve: (wavelength_nm, QE) points of its photocathode (linear between them, constant
+      beyond); quantum_efficiency is the peak.
+    - excess_noise_factor F: the dynode chain multiplies every photoelectron by a random gain, so
+      the signal's noise variance is F^2 x that of the photoelectrons (F = 1: a noise-free gain).
+    - dark_counts_per_s: photoelectrons the cathode emits without light (thermal).
+    `verified` False: placeholders until the lab gives figures (docs/CONFOCAL_PLAN.md §8).
+    """
+
+    name: str
+    qe_curve: tuple[tuple[float, float], ...]
+    excess_noise_factor: float
+    dark_counts_per_s: float
+    verified: bool = False
+
+    def __post_init__(self) -> None:
+        if not all(0.0 < qe <= 1.0 for _, qe in self.qe_curve):
+            raise ValueError("QE must be in (0, 1]")
+        if self.excess_noise_factor < 1.0:
+            raise ValueError("a multiplying detector adds noise: F >= 1")
+
+    @property
+    def quantum_efficiency(self) -> float:
+        return max(qe for _, qe in self.qe_curve)
+
+    def qe_at(self, wavelength_nm: float) -> float:
+        wavelengths_nm, qes = zip(*self.qe_curve)
+        return float(np.interp(wavelength_nm, wavelengths_nm, qes))
+
+
+# Placeholders (to verify; shapes of typical datasheet curves). GaAsP photocathode: up to ~45 % in
+# the green, falling steeply beyond 650 nm (Cy5 is dim on it). Multialkali (S20-type): ~25 % in
+# the blue, ~5 % at 700 nm. Gain noise F ~ 1.3 for both; cooled GaAsP darks ~200/s, multialkali ~50/s.
+GAASP_DETECTOR = PointDetector(
+    "GaAsP", ((400.0, 0.25), (450.0, 0.35), (500.0, 0.42), (550.0, 0.45), (600.0, 0.42),
+              (650.0, 0.33), (700.0, 0.15), (750.0, 0.03)), excess_noise_factor=1.3, dark_counts_per_s=200.0)
+MULTIALKALI_DETECTOR = PointDetector(
+    "Multialkali PMT", ((400.0, 0.25), (450.0, 0.24), (500.0, 0.20), (550.0, 0.15), (600.0, 0.10),
+                        (650.0, 0.07), (700.0, 0.04), (750.0, 0.02)), excess_noise_factor=1.3, dark_counts_per_s=50.0)
+
+
+@dataclass(frozen=True)
+class ScanHead:
+    """The scan head of a point-scanning confocal (C1a): its detectors, its pinhole steps (Airy
+    units at the channel's detection window; None = wide open) and the transmission of its
+    detection path outside the pinhole (scan mirrors, relay optics, dichroics; the pinhole's share
+    is in the PSF, confocal.py). The laser power is set as the power at the sample."""
+
+    name: str
+    detectors: tuple[PointDetector, ...]
+    pinhole_steps_au: tuple[float | None, ...]
+    emission_transmission: float
+    losses_verified: bool = False
+
+    def detector(self, name: str) -> PointDetector:
+        for detector in self.detectors:
+            if detector.name == name:
+                return detector
+        raise KeyError(f"no detector {name!r} on the {self.name}")
+
+
+# LSM 990-inspired (CONFOCAL_PLAN §1): GaAsP and multialkali detectors; fixed pinhole steps, so that
+# tables can be cached. Detection path transmission 60 % (placeholder, to verify).
+PINHOLE_STEPS_AU: tuple[float | None, ...] = (0.2, 0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 5.0, None)
+LSM_SCAN_HEAD = ScanHead("LSM type", (GAASP_DETECTOR, MULTIALKALI_DETECTOR), PINHOLE_STEPS_AU,
+                         emission_transmission=0.6, losses_verified=False)
+
+
+@dataclass(frozen=True)
 class MicroscopeModel:
     """One microscope the student can work at. Every microscope carries the same objectives
     (OBJECTIVES, in turret order) and the same camera, so cached optics are shared between them
@@ -618,8 +720,9 @@ class MicroscopeModel:
     teaching lasers, LASER_LINES_NM; or an LED source) and its filter cubes (keys of LIGHT_PATHS).
     `default_objective` is the lens in place when the student sits down; `lamp_default_percent`
     the transmitted-light lamp setting that fills about half the camera range with it (AUDIT B14).
-    `disk_unit`: a spinning-disk confocal (C2a) with the teaching lasers and cubes; it has no
-    transmitted-light path in the simulator."""
+    `disk_unit`: a spinning-disk confocal (C2a) with the teaching lasers and cubes; `scan_head`: a
+    point-scanning confocal (C1a) with the teaching lasers and its own detection windows. The
+    confocals have no transmitted-light path in the simulator."""
 
     name: str
     default_objective: str = "40x / 0.75 Dry"
@@ -629,21 +732,26 @@ class MicroscopeModel:
     lamp_default_percent: float = LAMP_DEFAULT_PERCENT
     disk_unit: CsuDisk | None = None
     laser_default_mw: float | None = None  # None: DEFAULT_LASER_POWER_MW
+    scan_head: ScanHead | None = None
 
     def __post_init__(self) -> None:
         if self.default_objective not in OBJECTIVES:
             raise ValueError(f"{self.default_objective!r} is not on the nosepiece")
-        if self.disk_unit is not None and self.led_source is not None:
-            raise ValueError("the spinning disk is lit by the lasers")
+        if (self.disk_unit is not None or self.scan_head is not None) and self.led_source is not None:
+            raise ValueError("the confocals are lit by the lasers")
+        if self.disk_unit is not None and self.scan_head is not None:
+            raise ValueError("a microscope is a spinning disk or a point scanner, not both")
 
     @property
     def modality(self) -> str:
-        """How the image is formed: "widefield" or "spinning_disk"."""
+        """How the image is formed: "widefield", "spinning_disk" or "point_scan"."""
+        if self.scan_head is not None:
+            return "point_scan"
         return "widefield" if self.disk_unit is None else "spinning_disk"
 
     @property
     def has_transmitted_light(self) -> bool:
-        return self.disk_unit is None
+        return self.modality == "widefield"
 
     @property
     def default_laser_power_mw(self) -> float:
@@ -671,6 +779,17 @@ MICROSCOPES: dict[str, MicroscopeModel] = {
         MicroscopeModel(SPINNING_DISK_MICROSCOPE, disk_unit=CSU_W1, laser_default_mw=DISK_DEFAULT_LASER_POWER_MW),
     )
 }
+# The point-scanning confocal (C1a, LSM 990-inspired): the teaching lasers (power at the sample) and its
+# scan head's detection windows. Its scan field is the camera field (same pixel grid). It joins the
+# app's microscope menu (MICROSCOPES) with its controls (C1a part 2); every settings lookup uses
+# MICROSCOPE_MODELS. Default 2 uW at the sample, typical of confocal work: at the default 1 us dwell
+# and 650 V the brightest fixed cells fill about half the 8-bit range, and the focused spot excites
+# < 1 % of the molecules (linear; LSCM saturation note above 10 %).
+LSCM_MICROSCOPE = "Point-scanning confocal (LSM type)"
+LSCM_DEFAULT_LASER_POWER_MW: float = 0.002
+LSCM_MODEL = MicroscopeModel(LSCM_MICROSCOPE, filter_cube_names=tuple(SCAN_WINDOW_PATHS[c].name for c in CHANNELS),
+                             scan_head=LSM_SCAN_HEAD, laser_default_mw=LSCM_DEFAULT_LASER_POWER_MW)
+MICROSCOPE_MODELS: dict[str, MicroscopeModel] = {**MICROSCOPES, LSCM_MICROSCOPE: LSCM_MODEL}
 
 
 # Time to change the light path between two channels: a motorized cube turret
