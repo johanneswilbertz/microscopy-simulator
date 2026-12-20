@@ -169,3 +169,13 @@ def test_axial_nyquist_step_shrinks_with_na():
         for o in sorted(OBJECTIVES.values(), key=lambda o: o.numerical_aperture)
     ]
     assert steps == sorted(steps, reverse=True)
+
+
+def test_lateral_nyquist_pixel():
+    """p = lambda / (4 NA): 93 nm for green light at NA 1.40, so 63x on 6.5 um pixels (103 nm) is slightly
+    undersampled and zoom 1.5 is enough; 433 nm at NA 0.30."""
+    assert optics.lateral_nyquist_pixel_nm(520.0, 1.40) == pytest.approx(92.86, abs=0.01)
+    assert optics.lateral_nyquist_pixel_nm(520.0, 1.40) < optics.pixel_size_at_sample_nm(6.5, 63.0)
+    assert optics.lateral_nyquist_pixel_nm(520.0, 1.40) > optics.pixel_size_at_sample_nm(6.5, 63.0) / 1.5
+    assert optics.lateral_nyquist_pixel_nm(520.0, 0.30) == pytest.approx(433.3, abs=0.1)
+    assert optics.lateral_nyquist_pixel_nm(520.0, 1.40) < optics.lateral_resolution_nm(520.0, 1.40) / 2.0

@@ -241,6 +241,11 @@ details; C2b and C1c optional/later.
   2^bits − 1; gain and offset do not apply. Whole counts hide the dead time at a few counts per pixel.
 - **Line integration** (`imaging.to_camera_pixels`): a scan pixel sums its sub-pixels along x on the
   central row(s) in y, × sub; a camera pixel sums its whole area. Even fields give the same value.
+- **Sampling readout** (`microscope.scan_sampling`): the pixel at the sample against the Nyquist pixel
+  λ / (4 NA) at the detection window (`optics.lateral_nyquist_pixel_nm`; the incoherent cutoff 2 NA / λ,
+  which a ~1 AU confocal barely exceeds): "too coarse" above it, "finer than needed" below half of it.
+  GFP window: 63x/1.40 103 nm vs 93 nm at zoom 1 (zoom 1.5 is enough), 10x/0.30 650 vs 435 nm, 100x/1.45
+  65 vs 90 nm (fine at zoom 1).
 
 ### 3.9 Technical checks (user, 2026-12-16; all tested)
 
