@@ -115,29 +115,12 @@ real imaging consequence**, visible in the image. (This replaces the original SP
 
 ### 3.6 Paper readiness
 
-The Journal of Microscopy draft is in a separate **private** repository (never put draft text here).
-
-- [ ] **R3** Tagged release (v1.0.0 at submission) with the built `site/` as an offline copy; no Zenodo.
-- [ ] **R6** One-page teacher guide (`docs/TEACHERS.md`, linked from the README).
-- [ ] **R7** Load and update times on student laptops (four browsers): timing readout plus protocol.
-- [ ] **H5** (what is left of H4) Lab comparison on a real widefield stand: measured camera gain, read noise, offset, full
-  well into `SCMOS_CAMERA` (`scripts/photon_transfer.py`). Ask when measurements exist.
-- Paper wording, still open:
-  - [ ] **Q4** One start-up time everywhere (README "a few seconds" vs ~30 s); measure with R7.
-  - [ ] **Q5** 40x/1.20 W working distance 0.28 mm is "to verify".
-  - [ ] **Q7** Name as assumptions: bleaching half-lives of DAPI, Alexa 488, Alexa 647; Colibri 7
-    irradiance; LED switch time.
-  - [ ] **Q8** Transmitted light exists only for cell cultures, bead slide and microspheres.
-  - [ ] **Q9** Phototoxicity only in the live-cell specimen.
-  - [ ] **Q10** Scattering *is* modelled (emission loss plus glow); excitation scattering, absorption,
-    index differences and the leaf's air spaces are not.
-  - [ ] **Q11** Guided challenges: "planned" until built.
-  - [ ] Scattering lengths are assumptions (K2); say so.
+This is a separate repository now which I use for paper drafting, do not put related text/findings here.
 
 ### 3.7 Checks by hand
 
 - [ ] Layout on a 1366 x 768 laptop, a full-HD screen and a tablet.
-- [ ] `metadata.csv` in the lab's French Excel ("." decimals may open as text).
+- [ ] `metadata.csv` in French Excel ("." decimals may open as text).
 
 ## 4. Known problems and open issues
 
