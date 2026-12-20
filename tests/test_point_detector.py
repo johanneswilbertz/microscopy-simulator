@@ -11,13 +11,13 @@ import pytest
 from microscope_sim.camera import is_saturated
 from microscope_sim.illumination import ScanField
 from microscope_sim.point_detector import (
-    AMPLIFIER_NOISE_GREY_LEVELS, GAIN_EXPONENT, acquire_point_frame, adu_per_photoelectron, equivalent_camera,
-    offset_adu,
+    AMPLIFIER_NOISE_GREY_LEVELS, GAIN_EXPONENT, acquire_counting_frame, acquire_point_frame, adu_per_photoelectron,
+    counting_camera, dead_time_counts, equivalent_camera, offset_adu,
 )
 from microscope_sim.presets import GAASP_DETECTOR, MULTIALKALI_DETECTOR, PointDetector
 from microscope_sim.scan import (
     BIDIRECTIONAL_FRAMES_PER_S, FLYBACK_US, MIN_PIXEL_DWELL_US, TURNAROUND_US, frame_time_ms, frames_per_s,
-    lit_time_ms, scan_duty,
+    ZOOM_STEPS, lit_time_ms, scan_duty,
 )
 
 FLAT = PointDetector("flat", ((400.0, 0.5), (700.0, 0.5)), excess_noise_factor=1.3, dark_counts_per_s=0.0)
@@ -124,3 +124,53 @@ def test_the_scanned_square_lights_exactly_its_area():
     assert weights[10, 10] == 1.0 and weights[0, 0] == 0.0
     assert field.relative_xy(np.array([16.0, 17.0]), np.array([0.0, 0.0])).tolist() == [1.0, 0.0]
     assert field.radius_um == pytest.approx(33.0 / math.sqrt(2.0))
+
+
+def test_bidirectional_scanning_doubles_the_frame_rate_with_the_same_light():
+    """C1b: no flyback, only the turn-round: ~2x the frames at short dwell, the same lit time per frame."""
+    assert frame_time_ms(0.2, 1, bidirectional=True) == pytest.approx(512 * (512 * 0.2 + TURNAROUND_US) / 1000.0)
+    assert frames_per_s(0.2, bidirectional=True) == pytest.approx(2.0 * frames_per_s(0.2), rel=0.01)
+    assert frames_per_s(32.0, bidirectional=True) < 1.1 * frames_per_s(32.0)  # long dwell: little gain
+    assert scan_duty(2.0, bidirectional=True) > scan_duty(2.0)
+    assert ZOOM_STEPS[0] == 1.0 and list(ZOOM_STEPS) == sorted(ZOOM_STEPS)
+
+
+def _counts(photons, averaging=1, dwell_us=1.0, bits=16, seed=2):
+    rng = np.random.default_rng(seed)
+    mean = np.full((256, 256), photons, dtype=np.float32)
+    return acquire_counting_frame(mean, FLAT, bits, dwell_us, averaging, rng).astype(float)
+
+
+def test_photon_counting_has_pure_shot_noise_in_dim_light():
+    """Counting: one grey level per photoelectron, variance = mean (no excess noise, no offset)."""
+    frame = _counts(4.0)  # QE 0.5: 2 photoelectrons per pixel
+    assert frame.mean() == pytest.approx(2.0, rel=0.03)  # whole counts: the dead time hides at ~2 per pixel
+    assert frame.var() == pytest.approx(frame.mean(), rel=0.08)
+    assert _counts(0.0).max() == 0.0  # no offset, no dark counts on FLAT
+
+
+def test_the_dead_time_saturates_bright_pixels():
+    """Non-paralyzable counter: m = n / (1 + n tau_d / T), at most T / tau_d per scan; summed over scans."""
+    tau_ns = FLAT.dead_time_ns
+    n = np.array([1.0, 10.0, 100.0, 1e5])
+    m = dead_time_counts(n, tau_ns, 1.0)
+    assert m == pytest.approx(n / (1.0 + n * tau_ns * 1e-3), rel=1e-5)
+    assert m[-1] < 1000.0 / tau_ns and np.all(np.diff(m / n) < 0)
+    assert dead_time_counts(np.array([40.0]), tau_ns, 1.0, scans=4)[0] == pytest.approx(
+        4 * dead_time_counts(np.array([10.0]), tau_ns, 1.0)[0])
+    assert dead_time_counts(np.array([100.0]), tau_ns, 4.0)[0] > dead_time_counts(np.array([100.0]), tau_ns, 1.0)[0]
+
+
+def test_counts_add_up_over_averaging_and_clip_at_the_bit_depth():
+    """Sum mode: N scans give N x the counts, relative noise / sqrt(N); 8 bits clip at 255."""
+    one, four = _counts(4.0), _counts(16.0, averaging=4)
+    assert four.mean() == pytest.approx(4 * one.mean(), rel=0.02)
+    assert four.std() / four.mean() == pytest.approx(one.std() / one.mean() / 2.0, rel=0.1)
+    assert _counts(2000.0, averaging=8, dwell_us=32.0, bits=8).max() == 255.0
+
+
+def test_the_counting_camera_describes_the_counter():
+    camera = counting_camera(FLAT, 16, 1.0, averaging=2)
+    assert camera.read_noise_e == 0.0 and camera.offset_adu == 0 and camera.gain_e_per_adu == 0.5
+    assert camera.full_well_e == pytest.approx(1000.0 / FLAT.dead_time_ns)
+    assert counting_camera(FLAT, 8, 32.0, averaging=4).full_well_e == pytest.approx(255 / 4)

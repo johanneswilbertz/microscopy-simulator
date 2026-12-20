@@ -1953,8 +1953,8 @@ def _(
     _depth_note = microscope.depth_detail_note(list(acquisitions.values()))
     if _depth_note:  # always shown: the simulation simplified what the image shows (AUDIT B22d)
         _warning += mo.callout(mo.md(_depth_note), kind="info").text
-    # Point scan: a spot so intense that a real dye would saturate (always shown: the simulation stays
-    # linear, so it overstates the image; CONFOCAL_PLAN technical check 5).
+    # Point scan: a spot so intense that the dye saturates (always shown: it explains the sub-linear signal
+    # and the wider spot; CONFOCAL_PLAN technical check 5, modelled since C1b).
     _excited = {}
     for _s in acquisitions.values():
         for _dye, _fraction in microscope.peak_excited_fraction(_s).items():
@@ -1962,7 +1962,8 @@ def _(
                 _excited[_dye] = max(_fraction, _excited.get(_dye, 0.0))
     _dye, _fraction = max(_excited.items(), key=lambda item: item[1], default=(None, 0.0))
     if shutter_open and _fraction > SATURATION_NOTE_FRACTION:
-        _warning += mo.callout(mo.md(SATURATION_NOTE.format(dye=_dye, percent=100 * _fraction)), kind="warn").text
+        _percent = 100 * _fraction / (1 + _fraction)  # excited fraction k tau / (1 + k tau)
+        _warning += mo.callout(mo.md(SATURATION_NOTE.format(dye=_dye, percent=_percent)), kind="warn").text
     if not shutter_open:  # always shown: it explains the black image
         _warning += mo.callout(mo.md(SHUTTER_CLOSED_NOTE), kind="info").text
     elif not multi_channel and not microscope.excitation_reaches_sample(settings):  # always shown: explains the grain

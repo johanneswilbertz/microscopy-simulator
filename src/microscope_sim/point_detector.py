@@ -19,6 +19,15 @@ A photomultiplier (PMT) replaces the camera. For every pixel, in this order:
 5. Digitization: rounded and clipped to 0 .. 2^bits - 1 (8 or 16 bit). Pixels at the top are
    saturated: their information is lost.
 
+**Photon counting** (C1b): instead of amplifying the charge, a discriminator counts each
+photoelectron's pulse as one. The gain's excess noise is gone (variance = mean: the pure shot
+noise), and gain and offset no longer apply: a grey level is a count. But after each pulse the
+counter is blind for its dead time tau_d, so the recorded count saturates (non-paralyzable
+counter): m = n / (1 + n tau_d / T) for n photoelectrons in the dwell T, at most T / tau_d
+(1 us dwell, 10 ns: at most 100 counts). Counting wins in dim samples (a few photons per pixel)
+and loses linearity in bright ones. With line averaging the counts of the N scans are summed
+("sum" mode): the image gets brighter with N, its relative noise falls by sqrt(N).
+
 Line averaging (N scans of each line, scan.py) averages N independent readings: the mean is that
 of one scan and the noise falls by sqrt(N). The N scans are drawn as their sum (Poisson and gamma
 sums are exact) divided by N; clipping and rounding act on the average, not on each scan (a pixel
@@ -81,6 +90,41 @@ def acquire_point_frame(
     adu = charge_e * np.float32(adu_per_photoelectron(gain_v, bits) / averaging)
     adu += np.float32(offset_adu(offset_percent, bits)) + np.float32(noise) * rng.standard_normal(adu.shape, dtype=np.float32)
     return np.clip(np.rint(adu), 0, 2**bits - 1).astype(np.uint16)
+
+
+def dead_time_counts(photoelectrons: np.ndarray, dead_time_ns: float, pixel_dwell_us: float,
+                     scans: int = 1) -> np.ndarray:
+    """Recorded counts of a non-paralyzable counter: per scan m = n / (1 + n tau_d / T), summed over
+    `scans` scans (n: photoelectrons summed over them)."""
+    per_scan = np.asarray(photoelectrons, dtype=np.float32) / scans
+    return scans * per_scan / (1.0 + per_scan * np.float32(dead_time_ns * 1e-3 / pixel_dwell_us))
+
+
+def acquire_counting_frame(
+    mean_photons: np.ndarray, detector: PointDetector, bits: int, pixel_dwell_us: float, averaging: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Record one scanned frame in photon counting (see the module docstring): Poisson photoelectrons
+    and dark counts, the counter's dead time, summed over the `averaging` scans, clipped at 2^bits - 1.
+    `mean_photons`: photons per pixel summed over the scans (QE-weighted). Returns uint16 counts."""
+    _scale(bits)
+    dark_e = detector.dark_counts_per_s * pixel_dwell_us * 1e-6 * averaging
+    counts = rng.poisson(np.clip(mean_photons, 0.0, None) * detector.quantum_efficiency + dark_e)
+    recorded = dead_time_counts(counts, detector.dead_time_ns, pixel_dwell_us, averaging)
+    return np.clip(np.rint(recorded), 0, 2**bits - 1).astype(np.uint16)
+
+
+def counting_camera(detector: PointDetector, bits: int, pixel_dwell_us: float, averaging: int = 1) -> Camera:
+    """Photon counting described as a camera (see `equivalent_camera`): one grey level per count, the
+    counts of `averaging` scans summed (the camera's electrons are per scan, as for the analog chain), no
+    offset or read noise; the counter saturates at T / tau_d counts per scan."""
+    max_counts = pixel_dwell_us * 1e3 / detector.dead_time_ns
+    return Camera(
+        name=f"{detector.name} (photon counting)", pixel_size_um=CAMERA_PIXEL_SIZE_UM,
+        quantum_efficiency=detector.quantum_efficiency, read_noise_e=0.0,
+        full_well_e=min(max_counts, (2**bits - 1) / averaging), gain_e_per_adu=1.0 / averaging, offset_adu=0,
+        bit_depth=bits, qe_curve=detector.qe_curve,
+    )
 
 
 def equivalent_camera(detector: PointDetector, gain_v: float, offset_percent: float, bits: int,

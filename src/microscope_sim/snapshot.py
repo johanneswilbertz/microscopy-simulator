@@ -135,6 +135,8 @@ def light_source_info(microscope: VirtualMicroscope, settings: AcquisitionSettin
         info["power_at_sample"] = True
         info["peak_excited_fraction"] = {dye: float(f"{f:.3g}")
                                          for dye, f in microscope.peak_excited_fraction(settings).items()}
+        info["saturated_signal_fraction"] = {dye: round(microscope.saturation_fraction(settings, dye), 3)
+                                             for dye in info["peak_excited_fraction"]}
     return info
 
 
@@ -176,15 +178,20 @@ def _phototoxicity_info(status: PhototoxicityStatus | None) -> dict | None:
 
 
 def _scan_info(settings: AcquisitionSettings) -> dict:
-    """The point scan's settings shared by every channel (placeholders flagged; C1a)."""
+    """The point scan's settings shared by every channel (placeholders flagged; C1a, C1b). In photon
+    counting the gain and offset do not apply (None) and the counter's dead time is given."""
     scan, head = settings.scan, settings.model.scan_head
     detector = head.detector(scan.detector_name)
+    counting = scan.photon_counting
     return {
-        "type": "point scan", "scan_head": head.name, "scan_direction": "unidirectional", "zoom": 1.0,
+        "type": "point scan", "scan_head": head.name,
+        "scan_direction": "bidirectional" if scan.bidirectional else "unidirectional", "zoom": scan.zoom,
         "pixel_dwell_us": scan.pixel_dwell_us, "line_averaging": scan.averaging,
         "frame_time_ms": round(scan.frame_time_ms, 2), "pinhole_au_setting": scan.pinhole_au,
-        "detector": detector.name, "detector_gain_v": scan.gain_v, "detector_offset_percent": scan.offset_percent,
-        "bit_depth": scan.bits, "detector_peak_qe": detector.quantum_efficiency,
+        "detection_mode": "photon counting (counts summed over averaging)" if counting else "analog (mean)",
+        "detector": detector.name, "detector_gain_v": None if counting else scan.gain_v,
+        "detector_offset_percent": None if counting else scan.offset_percent,
+        "dead_time_ns": detector.dead_time_ns if counting else None, "bit_depth": scan.bits, "detector_peak_qe": detector.quantum_efficiency,
         "excess_noise_factor": detector.excess_noise_factor, "detector_values_verified": detector.verified,
         "emission_transmission": head.emission_transmission, "throughputs_verified": head.losses_verified,
     }
