@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from microscope_sim.confocal import (
-    airy_unit_nm, confocal_profiles, confocal_rows, pinhole_au_from_um, pinhole_radius_nm, ring_overlap_matrix,
+    SATURATION_STEPS, airy_unit_nm, confocal_profiles, confocal_rows, pinhole_au_from_um, pinhole_radius_nm,
+    pinhole_signal_fraction, ring_overlap_matrix, saturated_signal_fraction, saturation_step,
 )
 from microscope_sim.presets import OBJECTIVES
 from microscope_sim.psf import (
@@ -120,3 +121,45 @@ def test_tables_and_pixel_integration_keep_the_light():
     totals = [4 * q.sum() - 2 * q[0, :].sum() - 2 * q[:, 0].sum() + q[0, 0] for q in quadrants]
     direct = _plane_integrals(_rows(z_um, 1.0))
     assert totals == pytest.approx(direct, rel=0.03)
+
+
+def _saturated_tables(saturations, z_um=(0.0, 3.0)):
+    """In-focus and defocused confocal rows (1 AU) at the given saturation steps, on a common radial grid."""
+    objective = OBJECTIVES["63x / 1.40 Oil"]
+    z_um = np.array(z_um)
+    requests = [ProfileRequest(EXC_NM, 50.0, 256, tuple(z_um)), ProfileRequest(DET_NM, 50.0, 256, tuple(z_um))]
+    table = [p for p in scaled_profile_steps(objective, None, requests) if p is not None][0]
+    radius_nm = max_grid_radius_nm(256, 50.0, 2)
+    results = []
+    for s in saturations:
+        profiles = confocal_profiles(table, table, z_um, EXC_NM, DET_NM, NA, 1.0, radius_nm, saturation=s)
+        rows = profiles.values[profiles.rows(z_um, DET_NM)]
+        results.append((np.arange(rows.shape[-1]) * profiles.radial_step * DET_NM, rows))
+    return results
+
+
+def test_the_saturation_steps_and_the_spot_light_left():
+    """eta(s) of a two-level dye under an Airy spot: ~1 below s = 0.1, 0.72 at s = 1, 0.33 at s = 10;
+    a pinhole collects the flattened core, so its signal saturates a little more."""
+    assert saturated_signal_fraction(0.0) == 1.0
+    assert saturated_signal_fraction(0.1) == pytest.approx(0.957, abs=0.005)
+    assert saturated_signal_fraction(1.0) == pytest.approx(0.72, abs=0.01)
+    assert saturated_signal_fraction(10.0) == pytest.approx(0.33, abs=0.01)
+    assert pinhole_signal_fraction(1.0, 1.0, DET_NM, EXC_NM) < saturated_signal_fraction(1.0)
+    assert pinhole_signal_fraction(1.0, None, DET_NM, EXC_NM) == saturated_signal_fraction(1.0)
+    assert saturation_step(0.01) == 0.0 and saturation_step(1.0) == pytest.approx(1.049)
+    assert all(b / a == pytest.approx(1.6, rel=0.01) for a, b in zip(SATURATION_STEPS, SATURATION_STEPS[1:]))
+
+
+def test_saturation_dims_the_focus_more_than_the_haze_and_widens_the_spot():
+    """Technical check 5 (C1b): the in-focus light at 1 AU falls to the pinhole fraction, a plane 3 um
+    away (lit weakly) hardly saturates, and the flattened core widens the in-focus spot."""
+    (r_nm, linear), (_, saturated) = _saturated_tables((0.0, 10.0))
+    def plane(rows):
+        return np.trapezoid(rows * r_nm, r_nm, axis=-1)
+    ratio = plane(saturated) / plane(linear)
+    assert ratio[0] == pytest.approx(pinhole_signal_fraction(10.0, 1.0, DET_NM, EXC_NM), rel=0.03)
+    assert ratio[1] > 0.9 > 0.5 > ratio[0]
+    def half_width_nm(row):
+        return r_nm[np.argmax(row < row[0] / 2.0)]
+    assert half_width_nm(saturated[0]) > 1.1 * half_width_nm(linear[0])

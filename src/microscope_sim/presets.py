@@ -650,6 +650,8 @@ class PointDetector:
     - excess_noise_factor F: the dynode chain multiplies every photoelectron by a random gain, so
       the signal's noise variance is F^2 x that of the photoelectrons (F = 1: a noise-free gain).
     - dark_counts_per_s: photoelectrons the cathode emits without light (thermal).
+    - dead_time_ns: in photon counting (C1b), the time after a counted pulse during which the
+      counter misses the next one (pulse width and electronics; to verify).
     `verified` False: placeholders until the lab gives figures (docs/CONFOCAL_PLAN.md §8).
     """
 
@@ -657,6 +659,7 @@ class PointDetector:
     qe_curve: tuple[tuple[float, float], ...]
     excess_noise_factor: float
     dark_counts_per_s: float
+    dead_time_ns: float = 10.0
     verified: bool = False
 
     def __post_init__(self) -> None:

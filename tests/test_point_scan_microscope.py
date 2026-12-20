@@ -15,7 +15,8 @@ from microscope_sim.channels import (
     SCAN_SEQUENTIAL, SCAN_SIMULTANEOUS, SCAN_SWITCH_S, SEQUENTIAL, ChannelSetting, acquisition_time_s,
     channel_acquisitions, illumination_schedule,
 )
-from microscope_sim.confocal import pinhole_radius_nm
+from microscope_sim.confocal import ConfocalOptics, pinhole_radius_nm, saturated_signal_fraction
+from microscope_sim.imaging import to_camera_pixels
 from microscope_sim.microscope import AcquisitionSettings, ScanSettings, VirtualMicroscope
 from microscope_sim.point_detector import offset_adu
 from microscope_sim.presets import (
@@ -218,3 +219,93 @@ def test_the_problem_report_names_the_scan_settings():
     lines = settings_lines(LSCM_MICROSCOPE, {"Camera": _settings(scan=ScanSettings(pinhole_au=None, averaging=2))})
     scan_line = next(line for line in lines if line.startswith("scan:"))
     assert "pinhole open" in scan_line and "2x averaging" in scan_line and "GaAsP" in scan_line
+
+
+# --- C1b: zoom, bidirectional scan, photon counting, dye saturation, line integration ---------------------
+
+
+def test_zoom_shrinks_the_pixels_and_concentrates_the_light(microscope):
+    """The same 512 x 512 pixels over field / zoom: zoom 2 halves the pixel, quadruples the irradiance and
+    the light per pixel area, and keeps the frame time. Its frame holds what the centre quarter held."""
+    one, two = _settings(objective=DRY_10X), _settings(objective=DRY_10X, scan=ScanSettings(zoom=2.0))
+    assert microscope.sensor_pixel_um(two) == pytest.approx(microscope.sensor_pixel_um(one) / 2.0)
+    assert microscope.camera_for(two).pixel_size_um == pytest.approx(microscope.sensor_pixel_um(two))
+    assert two.scan.frame_time_ms == one.scan.frame_time_ms
+    assert microscope.irradiance_w_per_cm2(two)[488.0] == pytest.approx(4.0 * microscope.irradiance_w_per_cm2(one)[488.0])
+    centre = microscope.mean_photon_image(one)[128:384, 128:384].sum()
+    assert microscope.mean_photon_image(two).sum() == pytest.approx(4.0 * centre, rel=0.05)
+    with pytest.raises(ValueError):
+        ScanSettings(zoom=0.5)
+
+
+def test_bidirectional_scanning_gives_the_same_frame_sooner(microscope):
+    one, both = _settings(), _settings(scan=ScanSettings(bidirectional=True))
+    assert both.scan.frame_time_ms < 0.85 * one.scan.frame_time_ms
+    assert microscope.dye_photons(both)["EGFP"] == pytest.approx(microscope.dye_photons(one)["EGFP"])
+    np.testing.assert_allclose(microscope.mean_photon_image(both), microscope.mean_photon_image(one), rtol=1e-6)
+
+
+def test_photon_counting_records_counts_without_offset(microscope):
+    settings = _settings(scan=ScanSettings(photon_counting=True))
+    camera = microscope.camera_for(settings)
+    assert "photon counting" in camera.name and camera.offset_adu == 0 and camera.read_noise_e == 0.0
+    frame = microscope.acquire(settings)
+    assert frame.dtype == np.uint16 and frame.max() > 3
+    assert np.median(microscope.dark_frame(settings)) == 0
+
+
+def test_saturation_makes_the_signal_sub_linear_in_power(microscope):
+    """Technical check 5 (C1b): at 63x the dye saturates from ~0.03 mW (k tau ~ 0.1); the in-focus peak
+    per mW falls, smoothly across the table steps (0.1 and 0.11 mW straddle one)."""
+    def peak_per_mw(power_mw):
+        return microscope.mean_photon_image(_settings(power_mw=power_mw)).max() / power_mw
+    low, mid, edge, high = peak_per_mw(0.002), peak_per_mw(0.1), peak_per_mw(0.11), peak_per_mw(1.0)
+    assert low > mid > edge > high and high < 0.7 * low
+    assert edge == pytest.approx(mid, rel=0.03)  # no jump at the step
+
+
+def test_a_saturated_dye_bleaches_less_per_milliwatt(microscope):
+    low, high = _settings(), _settings(power_mw=0.2)
+    s = microscope.peak_excited_fraction(high)["EGFP"]
+    ratio = microscope.bleach_rates_per_s(high)["EGFP"] / microscope.bleach_rates_per_s(low)["EGFP"]
+    assert ratio == pytest.approx(100.0 * saturated_signal_fraction(s) / microscope.saturation_fraction(low, "EGFP"))
+    assert ratio < 90.0
+    with pytest.raises(ValueError):
+        ConfocalOptics(488.0, 1.0, disk_pitch_ratio=5.0, saturation=1.0)
+
+
+def test_the_scan_line_integrates_along_x_only():
+    """A camera pixel sums its whole area; the scanned spot sweeps along x on one line height. An even field
+    gives the same value; stripes along x (finer than a pixel in y) do not."""
+    flat = np.ones((8, 8))
+    np.testing.assert_allclose(to_camera_pixels(flat, 2, 4, line_scan=True), to_camera_pixels(flat, 2, 4))
+    stripes = np.zeros((8, 8))
+    stripes[[1, 2, 5, 6], :] = 1.0  # bright on the central sub-rows of each pixel
+    np.testing.assert_allclose(to_camera_pixels(stripes, 2, 4), 8.0)
+    np.testing.assert_allclose(to_camera_pixels(stripes, 2, 4, line_scan=True), 16.0)
+    np.testing.assert_allclose(to_camera_pixels(stripes, 8, 1, line_scan=True), stripes)
+
+
+def test_the_metadata_and_problem_report_name_the_c1b_settings(microscope):
+    from microscope_sim.problem_report import settings_lines
+    scan = ScanSettings(zoom=2.0, bidirectional=True, photon_counting=True)
+    settings = _settings(power_mw=0.2, scan=scan)
+    frame = np.zeros((8, 8), dtype=np.uint16)
+    context = SnapshotContext("2026-12-20T00:00:00", False, SCAN_SEQUENTIAL, 0.1, True, False)
+    metadata = snapshot_metadata(microscope, {"GFP": settings}, {"GFP": frame}, {"GFP": (0.0, 1.0)}, context)
+    modality = metadata["modality"]
+    assert modality["zoom"] == 2.0 and modality["scan_direction"] == "bidirectional"
+    assert modality["detection_mode"].startswith("photon counting") and modality["detector_gain_v"] is None
+    assert modality["dead_time_ns"] == 10.0
+    assert 0.0 < light_source_info(microscope, settings)["saturated_signal_fraction"]["EGFP"] < 0.9
+    scan_line = next(line for line in settings_lines(LSCM_MICROSCOPE, {"GFP": settings}) if line.startswith("scan:"))
+    assert "zoom 2" in scan_line and "bidirectional" in scan_line and "photon counting" in scan_line
+
+
+def test_zoom_bleaches_only_the_smaller_square():
+    """The classic zoom lesson: after a zoomed scan, zooming out shows a darker square."""
+    microscope = VirtualMicroscope(seed=5)
+    settings = _settings(objective=DRY_10X, scan=ScanSettings(zoom=2.0))  # field 333 um, zoomed 166 um
+    microscope.illuminate([(settings, 1.0)], 10.0)
+    bleach = microscope._bleach_map(CELLS, "EGFP").values_at(np.array([[0.0, 0.0], [70.0, 70.0], [120.0, 0.0]]))
+    assert bleach[0] > 0.0 and bleach[1] == pytest.approx(bleach[0], rel=1e-5) and bleach[2] == 0.0

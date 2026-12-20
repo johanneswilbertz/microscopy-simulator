@@ -124,6 +124,12 @@ class ImagingSetup:
         return self.depth_travel_waves * self.emission_wavelength_nm / 1000.0
 
     @property
+    def line_scan(self) -> bool:
+        """True for a point-scanning confocal: its pixels integrate along the scan line only
+        (`to_camera_pixels`)."""
+        return self.confocal is not None and self.confocal.disk_pitch_ratio is None
+
+    @property
     def pixel_size_nm(self) -> float:
         """Camera pixel size projected onto the specimen."""
         return optics.pixel_size_at_sample_nm(self.camera_pixel_size_um, self.objective.magnification)
@@ -421,7 +427,7 @@ class OtfBuilder:
                 self.profiles.table(s, exc_nm), self.profiles.table(s, s.emission_wavelength_nm), self.table_defocus_um,
                 exc_nm, s.emission_wavelength_nm, s.usable_numerical_aperture, s.confocal.pinhole_au,
                 max_grid_radius_nm(s.internal_padded_size_px, s.internal_pixel_size_nm, PIXEL_QUADRATURE_NODES),
-                s.confocal.disk_pitch_ratio)
+                s.confocal.disk_pitch_ratio, s.confocal.saturation)
         return next(self._confocal_steps)
 
     def _compute(self, planes: np.ndarray) -> None:
@@ -505,6 +511,19 @@ def _sampled_gaussian_transfer(size_px: int, pixel_um: float, variance_um2: floa
     x_um = pixel_um * ((np.arange(size_px) + size_px // 2) % size_px - size_px // 2)
     kernel = np.exp(-0.5 * x_um**2 / variance_um2)
     return sfft.fft(kernel / kernel.sum()).real
+
+
+def to_camera_pixels(crop: np.ndarray, n: int, sub: int, line_scan: bool = False) -> np.ndarray:
+    """Sum each block of sub x sub sub-pixels (centered on its pixel) into one of n x n pixels: a camera
+    pixel collects the light of its whole area. A point scanner (C1b, `line_scan`) integrates while the
+    spot sweeps one pixel along the line (x) but records each line at one height (y): it sums its pixel's
+    sub-pixels along x on the central row (the mean of the two central rows when sub is even), times sub
+    so that an even field gives the same value. With sub = 1 (fine pixels) both are the same."""
+    blocks = crop.reshape(n, sub, n, sub)
+    if not line_scan or sub == 1:
+        return blocks.sum(axis=(1, 3))
+    central = blocks[:, (sub - 1) // 2: sub // 2 + 1]
+    return central.mean(axis=1).sum(axis=-1) * sub
 
 
 def _subpixel_alignment_ramp(size_px: int, subpixels: int) -> np.ndarray:
@@ -769,12 +788,12 @@ class WidefieldImager:
         spectra *= ballistic.astype(np.float32)[:, None, None]
 
     def _to_camera_pixels(self, padded_internal: np.ndarray) -> np.ndarray:
-        """Crop away the padding and sum each block of sub-pixels into one camera pixel."""
+        """Crop away the padding and sum each block of sub-pixels into one camera pixel (`to_camera_pixels`)."""
         s = self.setup
         sub, n = s.subpixels_per_axis, s.image_size_px
         start = s.padding_px * sub
         crop = padded_internal[start:start + n * sub, start:start + n * sub]
-        return crop.reshape(n, sub, n, sub).sum(axis=(1, 3))
+        return to_camera_pixels(crop, n, sub, s.line_scan)
 
     def _image_at_lattice(self, k: int) -> np.ndarray:
         """Image with focus exactly on lattice position k (memoized)."""

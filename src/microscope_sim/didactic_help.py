@@ -839,11 +839,13 @@ FRAME_TIME_READOUT = (
 DETECTOR_FACTS = (
     "**{name}** detector: up to {qe_percent:.0f} % of the photons at its best color, {bits}-bit (0 - {max_adu:,} "
     "grey levels), about {adu_per_e:.2g} grey levels per photoelectron at this gain.")
-# Light tab, point scan: shown when the focused spot excites more than ~10 % of a dye's molecules.
+# Light tab, point scan: shown when the focused spot's k tau exceeds 0.1 (~10 % of a dye's molecules excited);
+# `percent`: the excited fraction k tau / (1 + k tau) at the spot centre.
 SATURATION_NOTE = (
     "**The laser spot is very intense:** at its centre {dye} molecules are excited {percent:.0f} % of the "
-    "time. Above ~10 % a real dye saturates and bleaches faster; the simulator stays linear, so this image "
-    "is brighter than a real one. Lower the power and use a longer dwell or averaging instead.")
+    "time. The dye saturates: the spot's bright core flattens, so the signal grows less than the power and "
+    "the spot widens (resolution is lost), while the extra light still harms living cells. Lower the power "
+    "and use a longer dwell or averaging instead.")
 SATURATION_NOTE_FRACTION = 0.1
 # Light tab, spinning disk: the fixed pinhole in Airy units for this lens and each detected color
 # (`sizes`: "1.7 AU at 525 nm", joined), always shown: it is the lesson an adjustable pinhole hides.

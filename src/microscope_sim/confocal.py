@@ -35,8 +35,19 @@ Model
 Simplifications (each checked to be invisible or stated where it acts)
 ---------------------------------------------------------------------
 - As psf.py: scalar, uniform pupil (also a uniformly filled excitation pupil), one wavelength each
-  for excitation and detection, no axial colour error of the lens. Linear excitation (no
-  fluorophore saturation; CONFOCAL_PLAN technical check 5).
+  for excitation and detection, no axial colour error of the lens.
+- **Dye saturation (C1b, point scan only).** A molecule excited at the rate k emits in proportion to
+  its excited fraction k tau / (1 + k tau) (a two-level dye; triplet states are not modelled). With
+  s = k tau at the peak of the ideal in-focus spot (microscope.peak_excited_fraction), each point of
+  the spot excites as h / (1 + s h) instead of h (h = 1 at the peak): the bright core flattens, the
+  wings do not, so the effective spot widens (resolution is lost) and the signal grows sub-linearly
+  with power. In focus the spot's light falls to eta(s) of the linear value (`saturated_signal_fraction`:
+  0.96 at s = 0.1, 0.72 at s = 1, 0.33 at s = 10); planes out of focus, lit more weakly, saturate less.
+  The tables are built at fixed steps s_q (SATURATION_STEPS, cacheable like the pinhole steps); the
+  microscope scales a dye's signal by eta(s) / eta(s_q), so the brightness follows the laser power
+  smoothly between steps. Deep in the sample the aberrated spot's lower peak saturates less (its table
+  keeps the ideal spot's peak as h = 1). Widefield and the spinning disk spread the light: no saturation.
+- Linear excitation otherwise (CONFOCAL_PLAN technical check 5).
 - **Depth (AUDIT A2):** the excitation spot is computed for the laser's own travel into the sample
   (imaging.ProfileBuilder): at a depth step the laser has travelled the same distance as the
   emission, which is more of its shorter wavelengths, so its spot is more aberrated. Reading it from
@@ -62,7 +73,7 @@ from functools import lru_cache
 import numpy as np
 from scipy import sparse
 
-from scipy.special import j0
+from scipy.special import j0, j1
 
 from microscope_sim.psf import PSF_TAIL_RADII, ScaledProfiles, psf_plane_energy_nm2, radial_psf
 from microscope_sim.spinning_disk import SHELL_FREQUENCY_MARGIN, LatticeSum, disk_rows, fill_factor, support_radii
@@ -74,18 +85,82 @@ _DISK_PLANES_PER_STEP = 16  # a spinning disk's lattice sum per step (~0.15 s at
 LATTICE_RADII_BUCKET = 64  # a disk lattice's radii, rounded up: depth steps with nearly the same support share it
 
 
+# Saturation steps s_q of the confocal tables (geometric, x1.6: eta changes ~10 % per step); below
+# LINEAR_SATURATION the tables stay linear (eta > 0.97, the brightness is still corrected exactly).
+SATURATION_STEPS: tuple[float, ...] = tuple(round(0.1 * 1.6**i, 3) for i in range(16))  # 0.1 .. ~115
+LINEAR_SATURATION = 0.07
+_AIRY_V = np.linspace(1e-6, 200.0, 20001)  # optical radius v = 2 pi NA r / lambda
+_AIRY = (2.0 * j1(_AIRY_V) / _AIRY_V) ** 2
+
+
+@lru_cache(maxsize=256)
+def _saturated_fraction(s: float) -> float:
+    tail = 2.0 * (j0(_AIRY_V[-1]) ** 2 + j1(_AIRY_V[-1]) ** 2)  # light beyond v = 200 (linear there)
+    return float((np.trapezoid(_AIRY * _AIRY_V / (1.0 + s * _AIRY), _AIRY_V) + tail) / 2.0)
+
+
+def saturated_signal_fraction(peak_excited_fraction: float) -> float:
+    """eta(s): the light an in-focus Airy excitation spot excites, relative to linear excitation, at peak
+    k tau = s: the integral of h / (1 + s h) over the plane / that of h (the Airy energy, 2 in v units)."""
+    s = float(peak_excited_fraction)
+    return 1.0 if s <= 0.0 else _saturated_fraction(float(f"{s:.4g}"))
+
+
+_SPOT_STEP = 0.01  # radial step of the in-focus spots, in units of lambda_det / NA
+_SPOT_RADII = 600  # out to 6 lambda_det / NA: the pinhole's transmission T is negligible beyond
+
+
+@lru_cache(maxsize=64)
+def _in_focus_spots(pinhole_au: float, wavelength_ratio: float) -> tuple[np.ndarray, np.ndarray]:
+    """(h_exc, h_exc x T x r) of the in-focus Airy spots on radii in lambda_det / NA: the excitation
+    (`wavelength_ratio` = lambda_det / lambda_exc) and the pinhole's transmission T of the detection spot."""
+    r = np.arange(_SPOT_RADII) * _SPOT_STEP
+    v = 2.0 * np.pi * np.maximum(r, 1e-9)
+    h_det, h_exc = (2.0 * j1(v) / v) ** 2, (2.0 * j1(v * wavelength_ratio) / (v * wavelength_ratio)) ** 2
+    overlap = ring_overlap_matrix(_SPOT_STEP, _SPOT_RADII, pinhole_au * AIRY_UNIT_FACTOR / 2.0)
+    return h_exc, h_exc * np.asarray(overlap @ h_det) * r
+
+
+def pinhole_signal_fraction(peak_excited_fraction: float, pinhole_au: float | None,
+                            detection_wavelength_nm: float, excitation_wavelength_nm: float) -> float:
+    """The in-focus confocal signal at peak k tau = s relative to linear excitation, through this pinhole:
+    the integral of h_exc / (1 + s h_exc) x T over the plane / that of h_exc x T. A pinhole collects mostly
+    the flattened core, so its signal saturates more than the spot's light (`saturated_signal_fraction`,
+    the open pinhole): at 1 AU 0.67 instead of 0.72 at s = 1."""
+    s = float(peak_excited_fraction)
+    if s <= 0.0:
+        return 1.0
+    if pinhole_au is None:
+        return saturated_signal_fraction(s)
+    h_exc, weights = _in_focus_spots(round(pinhole_au, 4), round(detection_wavelength_nm / excitation_wavelength_nm, 4))
+    return float(np.sum(weights / (1.0 + s * h_exc)) / np.sum(weights))
+
+
+def saturation_step(peak_excited_fraction: float) -> float:
+    """The table step s_q for this peak k tau: 0 (linear) below LINEAR_SATURATION, else the nearest step
+    in log s."""
+    if peak_excited_fraction < LINEAR_SATURATION:
+        return 0.0
+    steps = np.array(SATURATION_STEPS)
+    return float(steps[np.argmin(np.abs(np.log(steps / peak_excited_fraction)))])
+
+
 @dataclass(frozen=True)
 class ConfocalOptics:
     """What makes an imaging.ImagingSetup a confocal (None there = widefield): a point scan, or with
-    `disk_pitch_ratio` a spinning disk with a camera (spinning_disk.py)."""
+    `disk_pitch_ratio` a spinning disk with a camera (spinning_disk.py). `saturation`: the point scan's
+    dye saturation step s_q (0 = linear; `saturation_step`)."""
 
     excitation_wavelength_nm: float
     pinhole_au: float | None = 1.0  # pinhole diameter in Airy units; None = wide open (no sectioning)
     disk_pitch_ratio: float | None = None  # spinning disk: pinhole pitch in pinhole diameters (None: point scan)
+    saturation: float = 0.0
 
     def __post_init__(self) -> None:
         if self.disk_pitch_ratio is not None and self.pinhole_au is None:
             raise ValueError("a spinning disk has pinholes (pinhole_au None is a point scan's open pinhole)")
+        if self.saturation and self.disk_pitch_ratio is not None:
+            raise ValueError("a spinning disk's spread light does not saturate the dye")
 
     @property
     def fill_factor(self) -> float | None:
@@ -245,11 +320,11 @@ def confocal_row_steps(excitation_rows: np.ndarray, detection_rows: np.ndarray, 
 def confocal_profiles(excitation: ScaledProfiles, detection: ScaledProfiles, z_um: np.ndarray,
                       excitation_wavelength_nm: float, detection_wavelength_nm: float, numerical_aperture: float,
                       pinhole_au: float | None, max_radius_nm: float,
-                      disk_pitch_ratio: float | None = None) -> ScaledProfiles:
+                      disk_pitch_ratio: float | None = None, saturation: float = 0.0) -> ScaledProfiles:
     """`confocal_profile_steps` at once."""
     *_, profiles = confocal_profile_steps(excitation, detection, z_um, excitation_wavelength_nm,
                                           detection_wavelength_nm, numerical_aperture, pinhole_au, max_radius_nm,
-                                          disk_pitch_ratio)
+                                          disk_pitch_ratio, saturation)
     return profiles
 
 
@@ -257,7 +332,8 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
                            excitation_wavelength_nm: float, detection_wavelength_nm: float,
                            numerical_aperture: float, pinhole_au: float | None,
                            max_radius_nm: float,
-                           disk_pitch_ratio: float | None = None) -> Iterator[ScaledProfiles | None]:
+                           disk_pitch_ratio: float | None = None,
+                           saturation: float = 0.0) -> Iterator[ScaledProfiles | None]:
     """The point-scan PSF (or with `disk_pitch_ratio` the spinning disk's) of one dye as a
     `ScaledProfiles` table in units of its detected wavelength, so
     `psf.PixelIntegrator(..., wavelength_nm=detection_wavelength_nm, ...)` integrates it over the
@@ -266,7 +342,8 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
     `excitation` / `detection`: widefield tables holding the defocus values z_um at the laser and the
     detected wavelength (the same table when both hold them). `numerical_aperture`: the usable NA
     (ImagingSetup.usable_numerical_aperture, lower with a wrong immersion medium; AUDIT A4).
-    `pinhole_au` None: wide open (T = 1). The integrator divides by the widefield plane energy E_det,
+    `pinhole_au` None: wide open (T = 1). `saturation`: the dye's step s_q (module docstring): the
+    excitation h becomes h / (1 + s_q h). The integrator divides by the widefield plane energy E_det,
     so the values are h_c * E_det: each pixel then holds the integral of h_c over its area.
 
     `max_radius_nm`: the largest radius the pixels reach. The excitation table must reach it
@@ -282,6 +359,8 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
         raise ValueError("the profile tables do not reach the pixels' largest radius")
     excitation_rows = np.stack([np.interp(r_nm, exc_grid_nm, row, right=0.0)
                                 for row in excitation.values[excitation.rows(z_um, excitation_wavelength_nm)]])
+    if saturation:
+        excitation_rows /= 1.0 + saturation * excitation_rows
     excitation_rows /= psf_plane_energy_nm2(excitation_wavelength_nm, numerical_aperture)
     if pinhole_au is not None:
         detection_rows = detection.values[detection.rows(z_um, detection_wavelength_nm)]

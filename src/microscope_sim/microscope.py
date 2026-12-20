@@ -30,7 +30,8 @@ from .depth import blend, rms_waves_per_travel_wave, step_travel_waves
 from .sampling import cubic_weights
 from .camera import acquire_frame
 from .point_detector import (
-    DEFAULT_BIT_DEPTH, DEFAULT_GAIN_V, DEFAULT_OFFSET_PERCENT, acquire_point_frame, equivalent_camera,
+    DEFAULT_BIT_DEPTH, DEFAULT_GAIN_V, DEFAULT_OFFSET_PERCENT, acquire_counting_frame, acquire_point_frame,
+    counting_camera, equivalent_camera,
 )
 from .scan import DEFAULT_PIXEL_DWELL_US, frame_time_ms, scan_duty
 from .focus import (
@@ -47,7 +48,10 @@ from .slab_imaging import (
     DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
     SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um,
 )
-from .confocal import AIRY_UNIT_FACTOR, ConfocalOptics, pinhole_au_from_um
+from .confocal import (
+    AIRY_UNIT_FACTOR, ConfocalOptics, pinhole_au_from_um, pinhole_signal_fraction, saturated_signal_fraction,
+    saturation_step,
+)
 from .didactic_help import DEPTH_DETAIL_NOTE
 from .optics import pixel_size_at_sample_nm
 from .photon_budget import (
@@ -188,7 +192,9 @@ class PhototoxicityStatus:
 class ScanSettings:
     """The point-scanning confocal's own settings (C1a; ignored on the other microscopes): pinhole in
     Airy units at the channel's detection window (None: wide open), pixel dwell, line averaging, and
-    the detector (a name on presets.ScanHead), its voltage, offset (% of the range) and bit depth."""
+    the detector (a name on presets.ScanHead), its voltage, offset (% of the range) and bit depth.
+    C1b (scan.py, point_detector.py): zoom (the scanned square is the camera field / zoom), scanning in
+    both directions, and photon counting (gain and offset then do not apply)."""
 
     pinhole_au: float | None = 1.0
     pixel_dwell_us: float = DEFAULT_PIXEL_DWELL_US
@@ -197,10 +203,17 @@ class ScanSettings:
     gain_v: float = DEFAULT_GAIN_V
     offset_percent: float = DEFAULT_OFFSET_PERCENT
     bits: int = DEFAULT_BIT_DEPTH
+    zoom: float = 1.0
+    bidirectional: bool = False
+    photon_counting: bool = False
+
+    def __post_init__(self) -> None:
+        if self.zoom < 1.0:
+            raise ValueError(f"the scan field cannot exceed the camera field: zoom >= 1, got {self.zoom}")
 
     @property
     def frame_time_ms(self) -> float:
-        return frame_time_ms(self.pixel_dwell_us, self.averaging)
+        return frame_time_ms(self.pixel_dwell_us, self.averaging, bidirectional=self.bidirectional)
 
 
 @dataclass(frozen=True)
@@ -287,6 +300,7 @@ class VirtualMicroscope:
         self._peak_densities: dict[tuple[str, str], float] = {}
         self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
         self._photons: OrderedDict[AcquisitionSettings, dict[str, float]] = OrderedDict()
+        self._excited: OrderedDict[AcquisitionSettings, dict[str, float]] = OrderedDict()  # peak k tau (C1b)
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
         self._textures_ready: set[str] = set()  # specimens whose stain textures are generated
@@ -393,13 +407,14 @@ class VirtualMicroscope:
     def _compute_dye_photons(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Photons per molecule reaching the camera (or the confocal's detector, summed over the scans of
         a frame: `exposure_ms` is its frame time); a confocal's unit or scan head passes its emission
-        transmission (the pinholes' share of the light is in the PSF, confocal.py, spinning_disk.py)."""
+        transmission (the pinholes' share of the light is in the PSF, confocal.py, spinning_disk.py). On the
+        point scan the dye's saturation beyond its optics' step (`_saturation_correction`) scales them too."""
         objective, cube = OBJECTIVES[settings.objective_name], LIGHT_PATHS[settings.filter_cube_name]
         specimen = self.specimen(settings.specimen_name)
         unit = settings.model.disk_unit or settings.model.scan_head
         unit_transmission = 1.0 if unit is None else unit.emission_transmission
         return {
-            label: unit_transmission * photons_from_excitation_rate(
+            label: unit_transmission * self._saturation_correction(settings, label) * photons_from_excitation_rate(
                 k_per_s, self.fluorophores[label], objective, cube, settings.exposure_ms, self.lens_medium(settings),
                 specimen.medium,
             )
@@ -416,7 +431,7 @@ class VirtualMicroscope:
         return {
             label: excitation_rate_through_cube_per_s(
                 self.fluorophores[label], objective, cube, settings.lasers_on_nm, self._laser_powers_mw(settings),
-                self.camera.pixel_size_um, IMAGE_SIZE_PX,
+                self.sensor_pixel_um(settings), IMAGE_SIZE_PX,
             )
             for label in labels
         }
@@ -431,7 +446,7 @@ class VirtualMicroscope:
         disk = settings.model.disk_unit
         share = 1.0
         if settings.point_scan:
-            share = scan_duty(settings.scan.pixel_dwell_us)
+            share = scan_duty(settings.scan.pixel_dwell_us, bidirectional=settings.scan.bidirectional)
         if disk is not None:
             camera_area_mm2 = (IMAGE_SIZE_PX * self.camera.pixel_size_um / 1000.0) ** 2
             share = disk.excitation_throughput * camera_area_mm2 / disk.lit_area_mm2
@@ -477,9 +492,35 @@ class VirtualMicroscope:
 
     def peak_excited_fraction(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Point scan: k_exc x lifetime of each dye at the centre of the focused spot, from every line that
-        is on and passes the beam splitter (CONFOCAL_PLAN §4.5; empty on the other microscopes). The
-        model is linear in the laser power; above ~0.1 a real dye starts to saturate (C1b), so the
-        simulated signal is then too high. Uses the NA the lens reaches in the sample."""
+        is on and passes the beam splitter (CONFOCAL_PLAN §4.5; empty on the other microscopes): s, the
+        dye saturation's measure (confocal.py, C1b; from ~0.1 on the signal grows sub-linearly). Uses the
+        NA the lens reaches in the sample. Cached per settings (it is asked for every imager key)."""
+        if settings not in self._excited:
+            self._excited[settings] = self._compute_peak_excited(settings)
+            while len(self._excited) > PHOTON_CACHE_SIZE:
+                self._excited.popitem(last=False)
+        self._excited.move_to_end(settings)
+        return dict(self._excited[settings])
+
+    def saturation_fraction(self, settings: AcquisitionSettings, label: str) -> float:
+        """eta(s): the dye's in-focus signal relative to linear excitation (confocal.saturated_signal_fraction;
+        1 off the point scan). It also slows bleaching: a dye bleaches per excitation."""
+        return saturated_signal_fraction(self.peak_excited_fraction(settings).get(label, 0.0))
+
+    def _saturation_correction(self, settings: AcquisitionSettings, label: str) -> float:
+        """What the dye's optics, built at the saturation step s_q, leave to the photons: the in-focus signal
+        through its pinhole at s over that at s_q (confocal.pinhole_signal_fraction), so the brightness follows
+        the laser power smoothly across the steps."""
+        s = self.peak_excited_fraction(settings).get(label, 0.0)
+        if s <= 0.0:
+            return 1.0
+        optics = self._imager_key(settings, label)[0]
+        c = optics.confocal
+        return (pinhole_signal_fraction(s, c.pinhole_au, optics.emission_wavelength_nm, c.excitation_wavelength_nm)
+                / pinhole_signal_fraction(c.saturation, c.pinhole_au, optics.emission_wavelength_nm,
+                                          c.excitation_wavelength_nm))
+
+    def _compute_peak_excited(self, settings: AcquisitionSettings) -> dict[str, float]:
         if not settings.point_scan or settings.transmitted:
             return {}
         na = self.usable_numerical_aperture(settings)
@@ -499,8 +540,10 @@ class VirtualMicroscope:
         if model.modality == "widefield" or settings.transmitted:
             return None
         pitch_ratio = None if model.disk_unit is None else model.disk_unit.disk.pitch_ratio
+        saturation = saturation_step(self.peak_excited_fraction(settings).get(label, 0.0))
         return ConfocalOptics(self.confocal_excitation_nm(settings, label),
-                              self.pinhole_au(settings, label, setup.usable_numerical_aperture), pitch_ratio)
+                              self.pinhole_au(settings, label, setup.usable_numerical_aperture), pitch_ratio,
+                              saturation)
 
     # --- LED light (AUDIT H2: presets.LedSource, spectra.py point 4) -------
 
@@ -581,7 +624,7 @@ class VirtualMicroscope:
     def peak_signal_e(self, settings: AcquisitionSettings, label: str, photons_per_molecule: float) -> float:
         """Expected electrons per (binned) pixel from one dye in the densest spot of the slide:
         photons per molecule x peak molecules per um^2 x pixel area at the sample x QE (at its color)."""
-        pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, OBJECTIVES[settings.objective_name].magnification)
+        pixel_um = pixel_size_at_sample_nm(self.sensor_pixel_um(settings), OBJECTIVES[settings.objective_name].magnification)
         area_um2 = (pixel_um / 1000.0 * settings.binning) ** 2
         density = self.dye_peak_density_per_um2(settings.specimen_name, label)
         camera = self.camera_for(settings)
@@ -594,9 +637,17 @@ class VirtualMicroscope:
             return self._camera_override
         if settings.point_scan:
             scan = settings.scan
-            return equivalent_camera(settings.model.scan_head.detector(scan.detector_name), scan.gain_v,
-                                     scan.offset_percent, scan.bits, scan.averaging)
+            detector = settings.model.scan_head.detector(scan.detector_name)
+            chain = (counting_camera(detector, scan.bits, scan.pixel_dwell_us, scan.averaging) if scan.photon_counting
+                     else equivalent_camera(detector, scan.gain_v, scan.offset_percent, scan.bits, scan.averaging))
+            return replace(chain, pixel_size_um=self.sensor_pixel_um(settings))
         return settings.model.camera
+
+    def sensor_pixel_um(self, settings: AcquisitionSettings) -> float:
+        """Pixel size in the image plane (at the sample x magnification): the camera's; on the point scan the
+        camera's / zoom (scan.py: the scanned square shrinks, the pixel count stays)."""
+        zoom = settings.scan.zoom if settings.point_scan else 1.0
+        return self.camera.pixel_size_um / zoom
 
     def qe_weight(self, settings: AcquisitionSettings, label: str) -> float:
         """QE at the dye's mean detected wavelength / the camera's peak QE (1 without a QE curve):
@@ -772,7 +823,7 @@ class VirtualMicroscope:
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
             self.imaging_wavelength_nm(settings, label),
-            camera_pixel_size_um=self.camera.pixel_size_um,
+            camera_pixel_size_um=self.sensor_pixel_um(settings),
             lens_medium=self.lens_medium(settings),
             sample_index=self.specimen(settings.specimen_name).medium.refractive_index,
         )
@@ -1099,7 +1150,7 @@ class VirtualMicroscope:
         if extra_um == 0.0:
             return image
         objective = OBJECTIVES[settings.objective_name]
-        pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, objective.magnification) / 1000.0
+        pixel_um = pixel_size_at_sample_nm(self.sensor_pixel_um(settings), objective.magnification) / 1000.0
         return blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / pixel_um)
 
     # --- Transmitted light (brightfield.py) ------------------------------
@@ -1199,7 +1250,7 @@ class VirtualMicroscope:
             return {nm: w * led_transmitted_fraction(source.led(nm), cube)
                     for nm, w in self.led_field_mean_w_per_cm2(settings).items()}
         magnification = OBJECTIVES[settings.objective_name].magnification
-        area_um2 = fov_area_um2(magnification, self.camera.pixel_size_um, IMAGE_SIZE_PX)
+        area_um2 = fov_area_um2(magnification, self.sensor_pixel_um(settings), IMAGE_SIZE_PX)
         return {
             nm: irradiance_w_per_cm2(irradiance_mw_per_um2(power_mw, area_um2))
             for nm, power_mw in zip(settings.lasers_on_nm, self._laser_powers_mw(settings))
@@ -1217,8 +1268,12 @@ class VirtualMicroscope:
         if not settings.point_scan or self._camera_override is not None:
             return acquire_frame(mean_photons, camera, self._rng, settings.binning)
         scan = settings.scan
-        return acquire_point_frame(mean_photons, settings.model.scan_head.detector(scan.detector_name), scan.gain_v,
-                                   scan.offset_percent, scan.bits, scan.pixel_dwell_us, scan.averaging, self._rng)
+        detector = settings.model.scan_head.detector(scan.detector_name)
+        if scan.photon_counting:
+            return acquire_counting_frame(mean_photons, detector, scan.bits, scan.pixel_dwell_us, scan.averaging,
+                                          self._rng)
+        return acquire_point_frame(mean_photons, detector, scan.gain_v, scan.offset_percent, scan.bits,
+                                   scan.pixel_dwell_us, scan.averaging, self._rng)
 
     def _finish_optics(self, settings: AcquisitionSettings) -> None:
         """Compute now the OTFs this frame still needs at its focus (its depth steps' too). Optics are
@@ -1343,7 +1398,7 @@ class VirtualMicroscope:
     def _field(self, settings: AcquisitionSettings) -> tuple[tuple[float, float], float, float]:
         """(center of pixel (N/2, N/2) in specimen coordinates, camera pixel at the sample, field width), in um."""
         magnification = OBJECTIVES[settings.objective_name].magnification
-        pixel_um = pixel_size_at_sample_nm(self.camera.pixel_size_um, magnification) / 1000.0
+        pixel_um = pixel_size_at_sample_nm(self.sensor_pixel_um(settings), magnification) / 1000.0
         stage_um = snap_stage_um(settings.stage_xy_um, pixel_um, stage_limit_um(settings.specimen_name))
         return stage_um, pixel_um, IMAGE_SIZE_PX * pixel_um
 
@@ -1359,7 +1414,8 @@ class VirtualMicroscope:
         return self._illumination[key]
 
     def bleach_rates_per_s(self, settings: AcquisitionSettings) -> dict[str, float]:
-        """Mean bleaching depth per second over the field for each dye: Phi_b * k_exc.
+        """Mean bleaching depth per second over the field for each dye: Phi_b * k_exc (on the point scan
+        times eta(s): a saturated dye is excited, and bleaches, less often than k_exc says).
 
         k_exc counts every laser line that reaches the sample through the
         cube's excitation filter, so one channel's laser also bleaches other
@@ -1367,7 +1423,7 @@ class VirtualMicroscope:
         """
         if settings.transmitted:  # green lamp light: treated as harmless to the dyes
             return {label: 0.0 for label in self.specimen(settings.specimen_name).labels}
-        return {label: bleach_quantum_yield(self.fluorophores[label]) * k_per_s
+        return {label: bleach_quantum_yield(self.fluorophores[label]) * k_per_s * self.saturation_fraction(settings, label)
                 for label, k_per_s in self.excitation_rates_per_s(settings).items()}
 
     def illuminate(self, schedule: list[tuple[AcquisitionSettings, float]], seconds: float, bleach: bool = True) -> None:

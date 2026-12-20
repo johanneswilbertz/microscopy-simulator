@@ -101,6 +101,7 @@ from scipy.special import j0
 
 from .imaging import (
     EXACT_BEAD_LIMIT, ImagingSetup, OtfBuilder, ProfileBuilder, _lattices, _subpixel_alignment_ramp, gaussian_otfs,
+    to_camera_pixels,
     glow_weights,
 )
 from .depth import add_scattered_glow, blend, detected_ballistic_fraction
@@ -890,7 +891,7 @@ class SlabImager:
         padded = sfft.irfft2(spectrum, s=(size, size))
         sub, n, start = s.subpixels_per_axis, s.image_size_px, s.padding_px * s.subpixels_per_axis
         crop = padded[start:start + n * sub, start:start + n * sub]
-        self._image_cache[k] = crop.reshape(n, sub, n, sub).sum(axis=(1, 3)).astype(np.float32)
+        self._image_cache[k] = to_camera_pixels(crop, n, sub, s.line_scan).astype(np.float32)
         while len(self._image_cache) > IMAGE_CACHE_SIZE:
             self._image_cache.popitem(last=False)
         return self._image_cache[k]

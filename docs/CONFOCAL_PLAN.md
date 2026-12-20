@@ -2,8 +2,8 @@
 
 *Agreed with the user on 2026-12-16. Status 2026-12-19: S1, B23 and B22 are merged and live; the
 confocal engines C0b and C0c are done, B22d fixed, and the spinning disk (C2a) is the first visible
-confocal. C1a (the point-scanning confocal, physics and app) is done; next C1b or the optional C2b
-(next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
+confocal. C1a (the point-scanning confocal, physics and app) is done; C1b part 1 (the scan
+details' physics, 2026-12-20) is in its PR, part 2 (their controls) next; C2b stays optional (next steps in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1). Work proceeds one phase at a time
 (one branch and pull request each), with the user's OK before every next phase (CLAUDE.md).
 Phase IDs are stable: use them in branch names and PRs. Values marked **to verify** are datasheet
 or literature estimates that stay placeholders until the user supplies figures.*
@@ -263,10 +263,32 @@ designed as inputs that the confocal profiles can also take.
   - the live view refreshes once per frame time.
 - The linear-regime note (technical check 5).
 
-**C1b `feat/c1-scan-details`** (behind *Show all*)
-- Zoom: pixel size, Nyquist hint, more dose per area.
-- Bidirectional scanning, photon counting, fluorophore saturation (technical check 5).
-- Pixel integration along the scan line.
+**C1b** (behind *Show all*), in two parts like C1a: part 1 `feat/c1b-scan-physics` (engine and tests,
+done 2026-12-20), part 2 the controls, help texts and readouts.
+- **Zoom** (`ScanSettings.zoom`, steps 1-1.5-2-3-4-6-8 in `scan.ZOOM_STEPS`): the same 512² pixels over
+  field / zoom. The pixel at the sample shrinks by the zoom (`sensor_pixel_um`), the same power falls
+  on zoom² less area (irradiance, k_exc and bleaching ×zoom²; only the scanned square bleaches), the
+  frame time stays. The peak spot (and so saturation) does not depend on the zoom. Part 2: the Nyquist
+  hint.
+- **Bidirectional scan** (`ScanSettings.bidirectional`): line = pixels × dwell + turn-round (no
+  flyback): 13 fps at 0.2 µs instead of 6.5. The same light per frame; the phase is assumed calibrated
+  (no zipper).
+- **Photon counting** (`ScanSettings.photon_counting`): Poisson photoelectrons and dark counts, no gain
+  noise; a non-paralyzable counter, m = n / (1 + n τd / T) per scan (dead time τd = 10 ns, to verify),
+  counts summed over the averaging scans, clipped at 2^bits − 1. Gain and offset do not apply.
+- **Dye saturation** (technical check 5): s = k τ at the peak of the ideal in-focus spot; the excitation
+  h becomes h / (1 + s h) in the confocal tables, built at steps s_q (×1.6 from 0.1; linear below
+  0.07). The photons are scaled by the in-focus pinhole signal at s over that at s_q
+  (`pinhole_signal_fraction`), bleaching by the spot's light η(s) (0.96 at s = 0.1, 0.72 at 1, 0.33 at
+  10). Results: the signal grows sub-linearly from s ~ 0.1 (63x: ~0.03 mW), the in-focus spot widens.
+  Assumptions: the in-focus peak follows the power smoothly; the total of thick samples (mostly
+  out-of-focus light, which saturates less) jumps by up to ~4 % where the power crosses a step
+  (invisible under shot noise and auto display); two-level dye (no triplet); the Gaussian preview and
+  the far haze stay linear; the bleaching uses the in-focus η (out-of-focus planes, less saturated,
+  bleach a little more than that).
+- **Line integration** (`imaging.to_camera_pixels`): a scan pixel sums its sub-pixels along x on the
+  central row in y (×sub), a camera pixel its whole area. An even field gives the same values; only
+  sub-pixel detail across the lines differs.
 
 **Later:** C1c line-time skew of moving samples (after T1/N1). C3 start-up chooser (ask at C2a). The
 Cy5 display color (D1 follow-up).
@@ -340,11 +362,11 @@ Cy5 display color (D1 follow-up).
   parfocal error; the CSU-W1 pitch, microlens efficiency and transmission; PMT and GaAsP QE curves
   (peaks 25 % / 45 %), excess noise factor (1.3), dark counts (50 / 200 per s); the shortest dwell
   (0.2 µs) at 13 fps; the PMT gain scale (1 grey level per photoelectron at 700 V, 8 bit, ~V^7);
-  the scan head's detection-path transmission (60 %).
+  the scan head's detection-path transmission (60 %); the photon counter's dead time (10 ns, C1b).
 - C1a choices [yes unless the user objects]: the LSCM laser power is the power at the sample
   (default 5 µW); its detection windows are fixed per channel (DAPI 415-480, GFP 495-550, mCherry
   570-630, Cy5 650-730 nm; one detector of the chosen type per channel, also in simultaneous mode);
   sequential frame switching costs 10 ms; line averaging (not frame averaging); 8-bit default;
   the point scan reuses the camera grid's pixel-area integration (a real scan samples points; the
-  difference is invisible at the app's pixel sizes); the PMT frame averages the N scans before
+  difference is invisible at the app's pixel sizes; C1b integrates along the line only); the PMT frame averages the N scans before
   clipping (a pixel saturated in some scans only reads a little low).
