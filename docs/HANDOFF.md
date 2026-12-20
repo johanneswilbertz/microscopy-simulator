@@ -6,9 +6,9 @@ The step-by-step sync routine is in [TWO_MACHINE_WORKFLOW.md](TWO_MACHINE_WORKFL
 queue in [AUDIT_2026-12.md](AUDIT_2026-12.md), the product spec in [SPEC.md](SPEC.md), the rules in
 [CLAUDE.md](../CLAUDE.md).
 
-*Last updated: 2026-12-20 on computer B: everything up to PR #131 merged (C1a part 2, the
-point-scanning confocal in the app). G4 (issue #119, figure settings) on `fix/g4-figure-settings`.
-Next: **C1b** (user, 2026-12-20), in two parts like C1a: physics, then the app (§3). Claude's memory notes are
+*Last updated: 2026-12-19 on computer A: everything up to PR #130 merged (G1-G3, K1-K3, C0b, C0c,
+B22d, the spinning disk C2a, C1a part 1). Open: the PR for **C1a part 2** (`feat/c1-lscm-ui`, the
+point-scanning confocal in the app); then **ask** before C1b or C2b (§3). Claude's memory notes are
 copied to the private paper repo (`claude-memory/`, with restore steps).*
 
 ---
@@ -17,9 +17,9 @@ copied to the private paper repo (`claude-memory/`, with restore steps).*
 
 | Branch | State |
 |---|---|
-| `main` (82b460b) | Everything up to PR #131 merged (C1a part 2, the point scan in the app): the confocal engines (C0b #124-#125, C0c #126), B22d (#127), the spinning disk (C2a #128-#129), the point scan's physics (C1a part 1 #130); G1-G3 (#123); K1-K3 and audit docs (#118-#122). |
-| `fix/g4-figure-settings` | G4 (#119): how to reproduce the README figures. |
-| Remote branches | Only `main` (merged leftovers deleted 2026-12-20). |
+| `main` (a83155d) | Everything up to PR #130 merged: the confocal engines (C0b #124-#125, C0c #126), B22d (#127), the spinning disk (C2a #128-#129), the point scan's physics (C1a part 1 #130); G1-G3 (#123); K1-K3 and audit docs (#118-#122). |
+| `feat/c1-lscm-ui` | C1a part 2 (the point-scanning confocal in the app), pushed; PR to open. |
+| Remote leftovers | `docs/k2-scattering-assumptions`, `docs/k3-figure8-layout` (both merged; can be deleted on GitHub). |
 
 Tests on computer A (2026-12-19, `feat/c1-lscm-ui`): see the PR description for the latest counts
 (C1a part 1 on `main`: native **859 passed, 38 skipped**; browser **33 passed** in 8.7 min).
@@ -176,10 +176,9 @@ Details of every item are in [AUDIT_2026-12.md](AUDIT_2026-12.md) §1; this list
 
 **Agreed order** (user, 2026-12-16; details in [CONFOCAL_PLAN.md](CONFOCAL_PLAN.md)):
 S1 -> B23 -> B22 -> C0b -> C0c -> C2a -> C2b -> C1a -> C1b. Done through C1a (part 2 in its PR).
-- **Next: C1b** (user, 2026-12-20): scan details behind *Show all* (zoom, bidirectional scan, photon
-  counting, dye saturation, pixel integration along the line), in two parts like C1a: physics
-  (`feat/c1b-scan-physics`), then the app. The optional **C2b** (disk stripes at very short exposures;
-  the disk bypass is the user's call) stays unscheduled.
+- **Next:** after the C1a part 2 merge, ask: **C1b** (scan details behind *Show all*: zoom, bidirectional
+  scan, photon counting, dye saturation, pixel integration along the line) or the optional **C2b**
+  (disk stripes at very short exposures; the disk bypass is the user's call).
 - **Values to verify** (placeholders, AUDIT §1.2): CSU-W1 pitch and throughputs; PMT / GaAsP QE curves,
   excess noise factor, dark counts, gain scale; shortest dwell at 13 fps; scan-head transmission;
   40x / 1.20 W working distance. Ask the user for the lab's figures when convenient.
