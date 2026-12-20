@@ -541,7 +541,7 @@ LIGHT_PATHS: dict[str, FilterCube] = {
     **{path.name: path for path in SCAN_WINDOW_PATHS.values()},
 }
 
-# --- LED light source and filter set of the LED widefield microscope (AUDIT H2, H3) ------
+# --- LED light source and filter set of the LED widefield microscope (PROJECT.md H2, H3) ------
 # An LED has a fixed radiance (brightness per area and angle), not a fixed power: the
 # objective, which also condenses the excitation light, delivers an irradiance ~ L pi NA^2,
 # the same for every magnification (a laser's fixed power gets concentrated ~ M^2 instead).
@@ -652,7 +652,7 @@ class PointDetector:
     - dark_counts_per_s: photoelectrons the cathode emits without light (thermal).
     - dead_time_ns: in photon counting (C1b), the time after a counted pulse during which the
       counter misses the next one (pulse width and electronics; to verify).
-    `verified` False: placeholders until the lab gives figures (docs/CONFOCAL_PLAN.md §8).
+    `verified` False: placeholders until the lab gives figures (docs/PROJECT.md §5).
     """
 
     name: str
@@ -708,7 +708,7 @@ class ScanHead:
         raise KeyError(f"no detector {name!r} on the {self.name}")
 
 
-# LSM 990-inspired (CONFOCAL_PLAN §1): GaAsP and multialkali detectors; fixed pinhole steps, so that
+# LSM 990-inspired (PROJECT.md §6): GaAsP and multialkali detectors; fixed pinhole steps, so that
 # tables can be cached. Detection path transmission 60 % (placeholder, to verify).
 PINHOLE_STEPS_AU: tuple[float | None, ...] = (0.2, 0.5, 0.8, 1.0, 1.5, 2.0, 3.0, 5.0, None)
 LSM_SCAN_HEAD = ScanHead("LSM type", (GAASP_DETECTOR, MULTIALKALI_DETECTOR), PINHOLE_STEPS_AU,
@@ -719,10 +719,10 @@ LSM_SCAN_HEAD = ScanHead("LSM type", (GAASP_DETECTOR, MULTIALKALI_DETECTOR), PIN
 class MicroscopeModel:
     """One microscope the student can work at. Every microscope carries the same objectives
     (OBJECTIVES, in turret order) and the same camera, so cached optics are shared between them
-    (docs/CONFOCAL_PLAN.md, S1); they differ in their fluorescence light source (None: the
+    (docs/PROJECT.md §6, S1); they differ in their fluorescence light source (None: the
     teaching lasers, LASER_LINES_NM; or an LED source) and its filter cubes (keys of LIGHT_PATHS).
     `default_objective` is the lens in place when the student sits down; `lamp_default_percent`
-    the transmitted-light lamp setting that fills about half the camera range with it (AUDIT B14).
+    the transmitted-light lamp setting that fills about half the camera range with it (PROJECT.md B14).
     `disk_unit`: a spinning-disk confocal (C2a) with the teaching lasers and cubes; `scan_head`: a
     point-scanning confocal (C1a) with the teaching lasers and its own detection windows. The
     confocals have no transmitted-light path in the simulator."""
@@ -767,7 +767,7 @@ class MicroscopeModel:
 
 TEACHING_MICROSCOPE = "Teaching microscope"
 # Identical to the teaching microscope except its fluorescence light: Colibri-7-type LEDs through
-# the multiband set 90 HE, channels switched by switching LEDs (AUDIT H2, H3; S1).
+# the multiband set 90 HE, channels switched by switching LEDs (PROJECT.md H2, H3; S1).
 LED_MICROSCOPE = "LED widefield microscope"
 # The teaching lasers and cubes through a CSU-W1-type disk onto the same camera (C2a). Its unit spreads
 # the laser over its whole lit field (CsuDisk), so 1 mW gives the camera field about the irradiance of
@@ -847,7 +847,7 @@ FOCUS_MARGIN_ABOVE_UM: float = 3.5
 
 # Light lost in thick samples (depth.py, B22c). Scattering length of the emitted light at 520 nm:
 # the depth over which the light that still forms a sharp image falls to 1/e. ASSUMPTIONS (decided
-# with the user, 2026-12-18, AUDIT K2): no direct measurement at 520 nm exists for these specimens,
+# with the user, 2026-12-18, PROJECT.md K2): no direct measurement at 520 nm exists for these specimens,
 # so the values are order-of-magnitude choices: clear agarose ~mm; transparent embryos and worms
 # ~100-200 um; leaves tens of um, because the air spaces between mesophyll cells dominate (filling
 # them with perfluorodecalin roughly doubles the confocal imaging depth, Littlejohn et al. 2010,
@@ -860,10 +860,10 @@ SCATTERING_LENGTH_520NM_UM: dict[str, float] = {
     "zebrafish embryo": 150.0,
     "Arabidopsis cotyledon": 50.0,
 }
-# Scattering length ~ wavelength^b: red light reaches deeper (tissue b ~ 0.5-1.5; assumption, AUDIT K2).
+# Scattering length ~ wavelength^b: red light reaches deeper (tissue b ~ 0.5-1.5; assumption, PROJECT.md K2).
 SCATTERING_WAVELENGTH_EXPONENT: float = 1.0
 # Scattered light still reaches the camera, as a glow spread over about its depth
-# (Gaussian sigma = GLOW_SPREAD x depth; assumption, AUDIT K2).
+# (Gaussian sigma = GLOW_SPREAD x depth; assumption, PROJECT.md K2).
 GLOW_SPREAD: float = 1.0
 
 # Focus drive: like on a real stand, the coarse and fine knobs turn the same

@@ -1770,7 +1770,7 @@ def _(
                        if controls["transmitted_channel"].value["on"] and _lamp_possible else [])
                     if _multi else ["Camera"])
 
-    # Layout (GUI research, docs/SPEC.md): an always-visible strip (focus, shutter, light path) above
+    # Layout (GUI research, docs/PROJECT.md §2): an always-visible strip (focus, shutter, light path) above
     # workflow tabs (Settings / Objective / Light / Camera / Z-stack), like the Locate / Acquisition tabs of ZEN.
     # The panel structure never changes: every control is always rendered and controls of the other
     # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
@@ -1951,10 +1951,10 @@ def _(
     if microscope.memory_heavy(list(acquisitions.values())):  # always shown: the browser tab may crash
         _warning += mo.callout(mo.md(MEMORY_HEAVY_NOTE), kind="warn").text
     _depth_note = microscope.depth_detail_note(list(acquisitions.values()))
-    if _depth_note:  # always shown: the simulation simplified what the image shows (AUDIT B22d)
+    if _depth_note:  # always shown: the simulation simplified what the image shows (DESIGN §2.2 B22d)
         _warning += mo.callout(mo.md(_depth_note), kind="info").text
     # Point scan: a spot so intense that the dye saturates (always shown: it explains the sub-linear signal
-    # and the wider spot; CONFOCAL_PLAN technical check 5, modelled since C1b).
+    # and the wider spot; DESIGN §3.9 check 5, modelled since C1b).
     _excited = {}
     for _s in acquisitions.values():
         for _dye, _fraction in microscope.peak_excited_fraction(_s).items():
@@ -2315,7 +2315,7 @@ def _(
     live_acquire, live_setup, live_zstack, microscope, mo, presets, shutter_open, stack_cost, zstack_mode,
     zstack_step_um,
 ):
-    # The cost of the planned stack, shown before recording (SPEC: time and light dose).
+    # The cost of the planned stack, shown before recording (PROJECT.md §2: time and light dose).
     _bottom_um, _top_um = get_z_bottom(), get_z_top()
     zstack_plan, zstack_cost, _rows, _warnings = None, None, "", []
     if _bottom_um is None or _top_um is None:

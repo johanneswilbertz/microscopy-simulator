@@ -1,4 +1,4 @@
-"""Timing of a point-scanning confocal (C1a, docs/CONFOCAL_PLAN.md §3.5): dwell, flyback, frame time.
+"""Timing of a point-scanning confocal (C1a, docs/DESIGN.md §3.5): dwell, flyback, frame time.
 
 A galvo scanner moves the focused laser spot along each line of the field, pixel by pixel, and
 the detector integrates for the pixel dwell time at each. In C1a the scan field is the camera field

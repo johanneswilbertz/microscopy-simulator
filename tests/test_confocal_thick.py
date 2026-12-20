@@ -1,6 +1,6 @@
 """C0c: the point-scan confocal in the thick-specimen engine (near slab + far haze with its light g(dz)).
 
-CONFOCAL_PLAN technical check 2: g <= 1, the exact and haze plane light agree across the hand-over,
+DESIGN §3.9 check 2: g <= 1, the exact and haze plane light agree across the hand-over,
 and a uniform thick slab's brightness changes smoothly with focus.
 """
 
@@ -167,7 +167,7 @@ def test_a_deep_bead_in_scattering_tissue_keeps_only_its_ballistic_confocal_ligh
     assert images[1].max() / images[0].max() == pytest.approx(expected, rel=0.02)
 
 
-# --- Depth steps (AUDIT B22d): aberrated planes left to the haze ---------------------------------------
+# --- Depth steps (DESIGN §2.2 B22d): aberrated planes left to the haze ---------------------------------------
 
 @pytest.mark.parametrize("pinhole", [False, True], ids=["widefield", "confocal"])
 def test_deep_aberrated_planes_beyond_the_near_slab_have_no_fine_detail(pinhole):

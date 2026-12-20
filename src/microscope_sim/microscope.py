@@ -113,7 +113,7 @@ SPECIMEN_FACTORIES = {
 STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM, ZEBRAFISH: ZEBRAFISH_STAGE_LIMIT_UM}
 
 
-# Multi-channel cards switched on when a specimen is chosen (AUDIT G1): the channels its labels need.
+# Multi-channel cards switched on when a specimen is chosen (PROJECT.md G1): the channels its labels need.
 # Most specimens use DAPI, GFP and mCherry (in the worm, fish and leaf the DAPI channel shows their
 # autofluorescence, part of the lesson); the cytoskeleton's microtubules carry Alexa 647 (Cy5 cube).
 DEFAULT_CHANNELS: tuple[str, ...] = ("DAPI", "GFP", "mCherry")
@@ -492,7 +492,7 @@ class VirtualMicroscope:
 
     def peak_excited_fraction(self, settings: AcquisitionSettings) -> dict[str, float]:
         """Point scan: k_exc x lifetime of each dye at the centre of the focused spot, from every line that
-        is on and passes the beam splitter (CONFOCAL_PLAN §4.5; empty on the other microscopes): s, the
+        is on and passes the beam splitter (DESIGN §3.9 check 5; empty on the other microscopes): s, the
         dye saturation's measure (confocal.py, C1b; from ~0.1 on the signal grows sub-linearly). Uses the
         NA the lens reaches in the sample. Cached per settings (it is asked for every imager key)."""
         if settings not in self._excited:
@@ -545,7 +545,7 @@ class VirtualMicroscope:
                               self.pinhole_au(settings, label, setup.usable_numerical_aperture), pitch_ratio,
                               saturation)
 
-    # --- LED light (AUDIT H2: presets.LedSource, spectra.py point 4) -------
+    # --- LED light (PROJECT.md H2: presets.LedSource, spectra.py point 4) -------
 
     def _led_source(self, settings: AcquisitionSettings) -> LedSource | None:
         """The LED light source of the chosen microscope (None: lasers)."""
@@ -631,7 +631,7 @@ class VirtualMicroscope:
         return photons_per_molecule * density * area_um2 * camera.quantum_efficiency * self.qe_weight(settings, label)
 
     def camera_for(self, settings: AcquisitionSettings) -> Camera:
-        """The camera of the chosen microscope (AUDIT H4); on the point scan its detector chain described
+        """The camera of the chosen microscope (PROJECT.md H4); on the point scan its detector chain described
         as a camera (point_detector.equivalent_camera: scale, saturation, QE curve)."""
         if self._camera_override is not None:
             return self._camera_override
@@ -751,7 +751,7 @@ class VirtualMicroscope:
     def _step_builder(self, settings: AcquisitionSettings, label: str, step: int):
         """The optics builder of one dye's depth step. The dyes of a thin specimen share one diffraction
         integral; a thick specimen's step optics (depth_slab.SlabStepOptics: its own near window that
-        follows the aberrated focus, AUDIT B22d) are computed per dye, as at depth 0."""
+        follows the aberrated focus, DESIGN §2.2 B22d) are computed per dye, as at depth 0."""
         key = self._step_key(settings, label, step)
         optics_key = self._optics_key(settings, label)
         plan = slab_plan(*optics_key)

@@ -1,4 +1,4 @@
-"""Point spread function of a spinning-disk (Nipkow) confocal with a camera (CONFOCAL_PLAN C2a).
+"""Point spread function of a spinning-disk (Nipkow) confocal with a camera (DESIGN §3.4).
 
 Scope: a semi-quantitative, didactic model (scalar Debye spots, as psf.py), built to show students the
 disk's sectioning, its crosstalk haze in thick samples and why its fixed pinhole suits some lenses

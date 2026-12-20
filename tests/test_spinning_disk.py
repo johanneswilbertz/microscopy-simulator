@@ -1,6 +1,6 @@
 """C2a: the spinning-disk PSF (spinning_disk.py, the disk branches of confocal.py).
 
-Technical checks 1 and 4 of CONFOCAL_PLAN for the disk: in focus it is a confocal, far from focus its
+DESIGN §3.9 checks 1 and 4 for the disk: in focus it is a confocal, far from focus its
 plane light levels off at the fill factor (pinhole crosstalk), and a denser lattice loses the sectioning.
 """
 

@@ -21,7 +21,7 @@ Normalization: the laser power and irradiance quoted elsewhere
 is scaled to a mean of 1 over the field. The beam's tails outside the field
 carry extra light on top of that.
 
-LED light (AUDIT H2, `FlatField`): Koehler illumination images the open field
+LED light (PROJECT.md H2, `FlatField`): Koehler illumination images the open field
 diaphragm onto the sample, an even disc of diameter field number / M, much
 larger than the camera field (it bleaches far beyond what the camera shows).
 Vignetting dims it gently toward the edge, I = 1 / (1 + a r^2), with a set so

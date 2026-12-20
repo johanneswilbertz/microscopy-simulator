@@ -20,7 +20,7 @@ light weakly exciting mCherry. Nothing extra has to be simulated.
    through a red filter is detected at ~596 nm (peak 507 nm), so its
    bleed-through image is ~18 % blurrier than its green image.
 
-4. LED excitation (AUDIT H2): an LED is a band, not a line. Its spectral irradiance is
+4. LED excitation (PROJECT.md H2): an LED is a band, not a line. Its spectral irradiance is
    E(lambda) = E_led g(lambda) T_ex(lambda), with g the LED's normalized band shape
    (integral 1) and T_ex the cube's excitation filter (1 inside a band, 0 outside, like
    the laser lines); E_led is calibrated before the filter, so it is attenuated once.

@@ -102,7 +102,7 @@ def detected_ballistic_fraction(z_um: np.ndarray, scattering_length_um: float | 
                                 confocal_excitation_nm: float | None = None) -> np.ndarray:
     """Share of a plane's light that reaches the image sharp: the unscattered emission, and in a
     confocal (`confocal_excitation_nm` given) also only the unscattered part of the focused laser
-    excites at the focus (confocal.py, AUDIT A5)."""
+    excites at the focus (confocal.py, DESIGN §3.2 A5)."""
     ballistic = ballistic_fraction(z_um, scattering_length_um, emission_nm)
     if confocal_excitation_nm is not None:
         ballistic = ballistic * ballistic_fraction(z_um, scattering_length_um, confocal_excitation_nm)

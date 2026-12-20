@@ -1,6 +1,6 @@
 # Project Rules & Coding Standards (`CLAUDE.md`)
 
-The full product specification lives in [docs/SPEC.md](docs/SPEC.md). Read it before planning any feature; these rules describe *how* to build it.
+Project status, goals, roadmap and the user's decisions live in [docs/PROJECT.md](docs/PROJECT.md); physics models, architecture notes and measurements in [docs/DESIGN.md](docs/DESIGN.md). Read PROJECT.md at the start of a session and before planning any feature; these rules describe *how* to build it. Keep PROJECT.md short and current (status in §1, one line per finished item); there are no other planning files.
 
 ## Mission
 Students often treat a microscope like a simple digital camera. Every feature must teach a **physical trade-off, hardware limit, or real-world imaging consequence**. Prefer physically grounded models over cosmetic effects, and make the consequences of student choices clearly visible in the image.

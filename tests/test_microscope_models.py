@@ -1,4 +1,4 @@
-"""Microscope choice (AUDIT H1, S1): the teaching microscope and the LED widefield microscope share
+"""Microscope choice (PROJECT.md H1, S1): the teaching microscope and the LED widefield microscope share
 one nosepiece and one camera and differ only in their fluorescence light (lasers vs LEDs)."""
 
 from dataclasses import fields, replace
@@ -101,7 +101,7 @@ def test_the_10x_and_the_water_lens_are_undersampled_by_the_camera():
 
 @pytest.mark.parametrize("microscope_name", list(MICROSCOPES))
 def test_water_and_oil_lenses_on_the_same_spot(microscope_name):
-    """Technical check 4 (CONFOCAL_PLAN.md): switch 40x W <-> 63x oil <-> 100x oil at one stage position.
+    """Technical check 4 (DESIGN.md §3): switch 40x W <-> 63x oil <-> 100x oil at one stage position.
     The drop stays on the coverslip when the lens changes (B13): each lens reports its own medium as
     right and the other liquid as a mismatch; in watery samples the water lens moves the focus one to
     one, the oil lenses ~0.74 um per um (best focus at high NA, B22); a dry gap is wrong for all three."""

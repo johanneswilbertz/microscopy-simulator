@@ -46,7 +46,7 @@ pinhole passes pi a^2 of the emission spot, so h_c = pi a^2 I^2 and g falls as 1
 (`confocal.far_confocal_transfer`, within 2 % of the exact one where it takes over); nearer, the
 exact point-scan PSF is Hankel-transformed, several nodes at once. The slab plan searches the
 confocal OTF itself, so its near slab is never wider than widefield's (measured: narrower). The
-exact and haze plane light agree to <= 0.1 % across the hand-over (CONFOCAL_PLAN technical check 2).
+exact and haze plane light agree to <= 0.1 % across the hand-over (DESIGN §3.9 check 2).
 An open pinhole keeps the widefield haze (g = 1). Depth losses: confocal.py (A5), no glow.
 
 The haze OTFs are evaluated at defocus nodes spaced
@@ -561,7 +561,7 @@ class SlabImager:
 
     def set_depth(self, steps_waves: np.ndarray, um_per_wave: float) -> None:
         """Depth steps (depth.py): the two steps around each focus are blended, each with its own near
-        window, near OTFs and haze (depth_slab.py, AUDIT B22d); step 0 is this imager's own optics."""
+        window, near OTFs and haze (depth_slab.py, DESIGN §2.2 B22d); step 0 is this imager's own optics."""
         depth = (np.asarray(steps_waves, dtype=float), float(um_per_wave))
         if self._depth is None or not (np.array_equal(depth[0], self._depth[0]) and depth[1] == self._depth[1]):
             self._depth, self._steps = depth, {}

@@ -1,0 +1,353 @@
+# Design notes: physics models, architecture and measurements
+
+The reference behind the code: **how** things are modelled and **why**, the assumptions, and the
+numbers measured when each part was built. Status, plans and decisions are in
+[PROJECT.md](PROJECT.md); what the app does, for users, in the [README](../README.md).
+
+Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
+
+1. Architecture and working notes
+2. Widefield image formation and the depth engine
+3. Confocal microscopes (spinning disk and point scan)
+4. Measured memory and time
+5. Design notes for features not yet built
+6. Verified behaviour (regression list)
+
+---
+
+## 1. Architecture and working notes
+
+### 1.1 Layers and rules
+
+- **Three layers** (CLAUDE.md): physics in `src/microscope_sim/` (no UI imports); all help text in
+  `didactic_help.py` (plain data; tooltips and notes < 700 characters, tested); UI in `app/` (marimo,
+  no physics). Unit suffixes, dataclasses, functions < 40 lines, `np.random.default_rng(seed)`.
+- **Runs in the browser** (Pyodide, `marimo export html-wasm`, GitHub Pages). Runtime packages: numpy,
+  scipy, pillow, marimo, anywidget; ask before adding anything. The browser is **32-bit**: index
+  arrays must be `np.intp` (e.g. `np.repeat` counts), or numpy fails silently on the page.
+- **Memory:** imagers are cached within a 400 MB budget (other views are evicted); the "Large setup"
+  warning uses the predicted browser peak (`microscope.predicted_browser_peak_mb`, above 3 GB of
+  Pyodide's 4 GiB; the heap never shrinks: read it as `pyodide._module.HEAPU8.buffer.byteLength`).
+  Measured peaks (headless Edge): start-up 406 MB, heaviest views 1.2-1.6 GB.
+- **Specimen primitives** (`specimens.py`): `SphereSet`, `LensSet` (oblate spheroids), `TubeLayer`,
+  dense `TissueLayer`s with exact Z intervals per pixel column. Dataclasses holding arrays need
+  `eq=False`. Patterns conserve dye totals and fade below the drawing grid (no moiré).
+- **Spectra** are smooth approximations (two-sided Gaussian plus a red shoulder); autofluorescence is
+  modelled as broad effective "dyes" (gut, yolk, chlorophyll, cell wall). Bleaching half-lives are
+  approximations. Refractive indices (Schürmann 2016): cytoplasm 1.360, nucleus 1.355, nucleoli
+  1.385, mitochondria/vesicles 1.40; PBS 1.334, medium 1.337, water 1.333, mountant 1.46.
+
+### 1.2 marimo patterns and pitfalls
+
+- **State pattern (B8, B9, B13):** a control's value cannot be set from code, only rebuilt with a new
+  value. Such a control lives in its own cell, built from a `mo.state`; its `on_change` stores the
+  student's choice. A handler never rebuilds its own cell. A state-driven rebuild reaches the page
+  just *after* the new image: browser tests must `app.wait(...)` for it.
+- **Naming a control makes a cell re-run (B20):** a cell that rebuilds student controls must never
+  name a control that changes often (stage, focus); reach such widgets through a plain container
+  (`stage_box`, `thumbnails_box`). `tests/test_app_wiring.py` checks nothing a student sets is
+  downstream of `stage_view`.
+- **Widgets that get clicked must not be rebuilt (PR #97):** a click on its way to a replaced widget is
+  lost. The control tab bar is rebuilt only when the microscope changes (to call the camera tab
+  "Detector" on the point scan); the open page survives in `open_control_page`. The Acquire button is
+  made once; its status is a LiveHtml line updated in place.
+- **Live image size (B6):** Python renders on the 512 px grid; the StageView widget scales in the
+  browser. Never read the shown size back into Python (it would re-run the frame cell).
+- **Quirks:** changing `disabled` recreates a control (use CSS grey-out); `inert` is stripped (use
+  opacity + `pointer-events: none`); a control that moves up after a hidden one can render blank (keep
+  controls in place, hide content); `run_button` can re-fire after state changes.
+
+### 1.3 Testing and environment
+
+- **Browser tests** (`tests/browser/`): build `site/` and drive headless Edge or Chrome over the
+  DevTools protocol with `websockets` (`cdp.py`, `app_driver.py`); every test fails on any Python
+  error in the page. Extend `app_driver.py` for new checks. Tests share one page: each test that
+  changes the lens, slide or tab must leave the app in a state the next can start from (PR #115:
+  a 63x oil lens left in air made the next tests time out). Bypass the proxy for localhost.
+- **Commands:** native `.venv\Scripts\python -m pytest -q` (~10-25 min); browser
+  `... -m pytest tests\browser --browser [--site site]`. Run full suites before commits, targeted
+  tests while coding.
+- **Environment:** `uv sync --locked --extra dev --extra validation` (without `validation` it removes
+  matplotlib). Files mix CRLF and LF: scripted edits keep each file's endings. Never commit `site/`,
+  screenshots or scratch files.
+- **Benchmarks (browser, computer A):** thick specimens one colour 215-330 MB, heap peak ~1.0 GB;
+  three colours at 10x ~530 MB (warning shown); fine focus steps 25-130 ms; preparation steps ≤ ~1 s.
+
+## 2. Widefield image formation and the depth engine
+
+### 2.1 Image formation
+
+- Incoherent fluorescence is linear and shift-invariant in 3D: `I(z_f) = Σ_j F_j ⊛ h(z_j − z_f)`
+  (`imaging.py`). Scalar Debye PSF; one table `H(r/λ, z/λ)` per lens and medium serves every dye
+  (`psf.ScaledProfiles`), except with a wrong immersion medium, whose gap aberration scales as 1/λ: such
+  tables hold one wavelength (audit fix A1).
+- Each dye is imaged at its detected wavelength; faint bleed-through borrows its best cube's optics
+  (P3). OTFs are stored once per |dz| (M1). A dye is imaged when its expected peak signal reaches the
+  read noise (P4; the dye-density scan costs ~1.2 s per new specimen).
+- Light collection uses the specimen's index (P1a); focal shift n_sample/n_lens × travel (P1b),
+  refined by B22 to best focus.
+
+### 2.2 Depth engine for thick specimens
+
+- Thick specimens (> 20 µm) use an exact **near slab** plus a coarse, light-conserving **far haze**
+  (`slab_imaging.py`, `imager_cache.py`); the exact engine is kept while it needs ≤ 150 MB per dye
+  (`EXACT_CHEAP_MB`). Haze spectra are built in 32-plane float32 blocks cropped to the optical band.
+  A thin dye in a thick specimen is sized by the whole focus range (`engine_depth_um`).
+- **B22 depth aberration:** Gibson-Lanni pupil phase minus best focus when the lens medium differs
+  from the sample; usable NA ≤ 0.98 n_sample; exact PSFs at depth steps of equal aberration growth
+  (~17 steps for 63x oil in water), blended between steps, attached to one imager per dye; best-focus
+  focal shift (63x oil into water 0.74).
+- **Scattering:** emission loss exp(−z/ℓ(λ)) plus a wide glow (σ = depth), a phenomenological rule
+  (`imaging.glow_weights`), not radiative transfer. Scattering lengths at 520 nm are assumptions
+  (PROJECT §5): no direct measurement exists for the four samples (K2 literature search: the leaf's air
+  spaces dominate; one *C. elegans* fit gives ~12 µm mean free path with g ≈ 0.83, not the image-loss
+  length).
+- **B22d near windows:** each depth step gets its own signed near window that holds the shifted focus
+  and the caustic (63x oil widefield at 20/60/100 µm: [−10.5, +5.7], [−30.3, +11.6], [−38.4, +17.3]
+  µm); near planes are stored only out to the band their OTFs reach (`BAND_CONTRAST` 1e-3); the dyes on
+  screen share `DEPTH_DETAIL_TOTAL_MB` (600 MB). A window that does not fit is shortened at its weaker
+  end and **the app says so** (`depth_detail_note`). Halos are bounded (`HALO_MAX_BINS` 65 536):
+  a 40x water lens in air once asked for 7.8 GB.
+- **Lesson:** anything that takes frames without `build_optics` (Z-stacks, figure scripts) relies on
+  `_finish_optics` releasing the depth steps it passed (`ImagerCache.drop_step_builders`); before that
+  fix a deep 63x stack thrashed for 7.5 h.
+- **Memory measurement (M1):** build `frames` for the DAPI, GFP and mCherry cubes, `set_view(frames)`,
+  loop `build_optics(frames, time_budget_ms=400)` until True, then `view_memory_mb(frames)`.
+
+## 3. Confocal microscopes
+
+Agreed 2026-12-16 (PROJECT §6). Phases: C0b/C0c engine, C2a spinning disk, C1a point scan, C1b scan
+details; C2b and C1c optional/later.
+
+### 3.1 Key fact and why it is cheap
+
+- A confocal or spinning-disk image is still linear and shift-invariant in 3D; only the PSF `h`
+  changes. Rasterization, per-|dz| OTF tables, focus-image cache, slab engine and previews stay.
+  Confocal = **new PSF tables plus new photon and detector bookkeeping**, not a new renderer.
+- One Debye integral per lens and medium serves widefield, disk and point scan; the plane spectra of
+  the specimen are keyed by the grid and shared across modalities (and across pinhole steps). Every
+  pinhole step still needs its own OTF tables (20-125 MB each, evicted by the 400 MB budget).
+- The fluorescence tables of the two widefield microscopes are *not* shared (set 90 HE's bands give
+  other detected wavelengths).
+
+### 3.2 Point-scan PSF (C0b, `confocal.py`)
+
+- `h_c = h_exc(λ_laser) · [h_em ⊗ P](λ_det)`; P = pinhole disk projected into the sample. The disk
+  convolution is one fixed ring-overlap matrix K(r, r'; a), the same for every z (one BLAS product per
+  block of planes; float32, not kept).
+- **Normalization:** `h_exc` has plane integral 1; `[h_em ⊗ P]` is the fraction of the emission spot
+  through the pinhole. The in-focus plane sums to the pinhole transmission, defocused planes to less:
+  **that shortfall is the optical sectioning**.
+- **Airy units:** 1 AU = 1.22 λ_det / NA at the sample, with the NA the lens can use in the sample
+  (`usable_numerical_aperture`); readouts show the lens's own NA, as microscope software does.
+- Results (63x/1.40, 488 → 520 nm, converged < 0.2 %): in-focus light 0.07 / 0.34 / 0.68 / 0.84 / 0.94
+  at 0.2 / 0.5 / 1 / 2 / 5 AU; axial narrowing 1.29x at 1 AU, 1.44x closed; lateral FWHM clearly
+  narrower only near 0.2 AU (191 → 134 nm, barely visible on 103 nm pixels).
+- **Audit fixes:** A1 mismatched-medium tables at one wavelength (also a widefield bug: 2.7x too much
+  light within 3 µm); A2 the laser spot gets its own table at its own travel at depth steps (else 7 %
+  peak error at 60 µm); A3 the laser is its own `ProfileRequest`, tables must reach the largest pixel
+  radius; A4 pinhole and PSF use the usable NA; A5 depth losses ballistic exp(−z/ℓ_exc − z/ℓ_em), the
+  scattered glow rejected by the pinhole, scattered excitation not modelled.
+- **Quick preview** (`gaussian_confocal`): plane light within 7 % beyond 1 µm, up to 30 % high in focus
+  (previews only); defocus spread from the geometric spot's ∫I² (0.74 z at NA 1.40).
+
+### 3.3 Confocal in thick specimens (C0c)
+
+- Far haze with the plane light g(dz) (`far_confocal_transfer`): far from focus the pinhole passes π a²
+  of the emission spot, g ∝ 1/dz², g ≤ 1; nearer, the exact point-scan PSF, Hankel-transformed. Open
+  pinhole: widefield haze, g = 1. A pinhole below `SMALL_PINHOLE` of the spot holds the share π a² I
+  (error ~(a/spot)²; 63x bead block 48 → 12.6 s).
+- The slab plan searches the confocal OTF: the near slab is never wider than widefield (63x: 2.3 →
+  1.5 µm).
+
+### 3.4 Spinning disk (C2a, `spinning_disk.py`)
+
+- Microlens focus at each pinhole centre, averaged over the disk's motion:
+  `h_sd = h_em / E_em · S`, `S = Σ_M [P ⊗ h_exc / E_exc](q − M)` over the pinhole lattice. M = 0 is the
+  point scan (excitation and detection swapped); M ≠ 0 is **pinhole crosstalk**, tending to the fill
+  factor F (π·25²/500² = 0.79 %) × widefield far from focus (from ~6 µm at 63x). S by Poisson
+  summation over reciprocal shells, angle-averaged (assumption), with a piecewise-linear Hankel
+  transform integrated exactly against each Bessel function (the midpoint rule put S 1.5 % high).
+- The M = 0 plane light equals the point scan's at every defocus and pinhole size (≤ 0.2 %); the disk
+  FWHM equals widefield (191 nm) against 178 nm for the point scan at 1.75 AU.
+- **Point focus vs filled pinhole** (the microlens spot's extremes): same section depth (≤ 3 %) and
+  haze; the filled pinhole gives 21-26 % less in-focus light. The model's point focus is the optimistic
+  bound of in-focus-to-haze contrast.
+- **Fixed 50 µm pinhole:** 1.1 AU at 100x/1.45, 1.7 at 63x/1.40, 2.3 at 10x and 40x/1.20 W (525 nm):
+  the disk sections well only with high-magnification lenses (the lesson an adjustable pinhole hides).
+- **Light budget:** the unit spreads the laser over its lit field (17 x 16 mm on the disk, an even
+  disc), of which the camera field gets 4.1 %; excitation throughput 50 %, emission 75 % (to verify).
+  At the same power the disk lights the camera field 49x less than widefield, so its default is 1 mW
+  (the widefield default's dose). Glow: F·(1 − b_exc b_em); scattered excitation = F × glow.
+- `NipkowDisk` holds disk-plane sizes; pinhole and pitch scale together into the sample. Scope:
+  semi-quantitative, scalar Debye, not vectorial, not Monte Carlo.
+
+### 3.5 Photon budget and light dose
+
+- Mean irradiance over the lit field = P_sample / A_field; dose time = frame time (point scan) or
+  exposure (disk).
+- **Point scan** (`scan.py`): line = pixels × dwell + flyback (laser blanked), or + turn-round when
+  bidirectional; frame = lines × line × averaging; calibrated so 512² at 0.2 µs runs at 13 fps
+  bidirectionally (6.5 one way). Light per frame = power × dwell × pixels × averaging over the scanned
+  square (`illumination.ScanField`, exact cell overlap in the bleach map).
+- **Bleaching and phototoxicity:** the 2D dose maps stay valid. In one-photon scanning every plane gets
+  the same integrated light, so a confocal bleaches above and below focus as widefield does (a
+  misconception to teach). Per *detected* photon the pinhole and QE need more dose, hence more
+  bleaching.
+
+### 3.6 Point-scan instrument (C1a)
+
+- `point_detector.py`: Poisson photoelectrons and dark counts, gamma-distributed gain (variance × ENF:
+  more gain = brighter, not better SNR), gain ~V⁷ over 400-1000 V, amplifier noise, offset (% of range),
+  8/16-bit clipping, line averaging (mean of N scans before clipping; a pixel saturated in some scans
+  reads a little low). `equivalent_camera` describes the chain for display, histogram and metadata.
+- `ScanSettings` on `AcquisitionSettings`: the frame time becomes `exposure_ms`, binning 1, so
+  channels, Z-stacks, live view and dose time it unchanged. The student's AU become a physical pinhole
+  at the channel window; each dye's PSF gets it with the NA it reaches in the sample.
+- **Detection windows** behind a quad main beam splitter: DAPI 415-480, GFP 495-550, mCherry 570-630,
+  Cy5 650-730 nm; one detector of the chosen type per channel. Sequential (one laser per frame, 10 ms)
+  or simultaneous (all lasers, cross-excitation and bleed-through as on the real instrument, no
+  unmixing).
+- With several lasers on, a dye's excitation PSF uses the line that excites it most (P λ ε).
+- Piezo Z steps settle in 10 ms. The point scan reuses the camera grid (same field and pixels at
+  zoom 1, so it compares directly with widefield).
+
+### 3.7 Dye saturation and the linear regime (technical check 5)
+
+- C0, C2 and C1a were linear (k_exc ≪ 1/τ). `peak_excited_fraction` gives s = k τ at the centre of the
+  ideal in-focus spot (lifetimes in `presets.py`).
+- **C1b model** (point scan only; the disk and widefield spread the light): a two-level dye emits as
+  k τ / (1 + k τ), so each point of the spot excites as h / (1 + s h) (h = 1 at the peak). The core
+  flattens, the wings do not: the spot widens and the signal grows sub-linearly from s ~ 0.1 (63x:
+  ~0.03 mW). The spot's light falls to η(s) (0.96 at 0.1, 0.72 at 1, 0.33 at 10).
+- Tables are built at steps s_q (`SATURATION_STEPS`, ×1.6 from 0.1; linear below 0.07); the photons
+  are scaled by the in-focus pinhole signal at s over that at s_q (`pinhole_signal_fraction`: 0.67
+  at 1 AU, s = 1, against η = 0.72), bleaching by η(s).
+- **Assumptions:** the in-focus peak follows the power smoothly; the total of thick samples (mostly
+  out-of-focus light, which saturates less) jumps by up to ~4 % where the power crosses a step
+  (invisible under shot noise and auto display); no triplet state; the Gaussian preview and far haze
+  stay linear; bleaching uses the in-focus η; phototoxicity follows the light, not the excitation.
+- The app's note above s = 0.1 shows the excited fraction s / (1 + s).
+
+### 3.8 Scan details (C1b)
+
+- **Zoom** (`ScanSettings.zoom`, steps 1-1.5-2-3-4-6-8): the same 512² pixels over field / zoom
+  (`sensor_pixel_um`); irradiance, k_exc and bleaching × zoom², only the scanned square bleaches; frame
+  time unchanged; the peak spot (so saturation) does not depend on zoom.
+- **Bidirectional:** no flyback (13 instead of 6.5 fps at 0.2 µs), same light per frame; the phase is
+  assumed calibrated (no zipper).
+- **Photon counting:** Poisson photoelectrons and dark counts, no gain noise; non-paralyzable counter
+  m = n / (1 + n τd / T) per scan (τd = 10 ns, to verify); counts summed over averaging; clipped at
+  2^bits − 1; gain and offset do not apply. Whole counts hide the dead time at a few counts per pixel.
+- **Line integration** (`imaging.to_camera_pixels`): a scan pixel sums its sub-pixels along x on the
+  central row(s) in y, × sub; a camera pixel sums its whole area. Even fields give the same value.
+
+### 3.9 Technical checks (user, 2026-12-16; all tested)
+
+1. **Open-pinhole limit:** as the pinhole opens, h_c → h_exc (not h_exc · h_em): plane light
+   independent of z, in-focus signal monotonic in pinhole size, every plane ≤ 1, axial width grows; a
+   disk with F → 1 loses sectioning.
+2. **g(z) bounded and continuous:** g ≤ 1; exact and haze plane light agree across the hand-over
+   (criterion 2 %, measured ≤ 0.1 %); a uniform slab shows no step > 0.5 % in Z-stacks and XZ views.
+3. **Simultaneous two-channel detection:** bleed-through > 0 when simultaneous, close to widefield
+   sequential values when sequential; windows do not overlap.
+4. **Water and oil, working distance, focal shift:** switching 40x W ↔ 63x oil ↔ 100x oil keeps the
+   drop (B13) and reports mismatches; air gaps where a drop cannot bridge; working-distance clamp;
+   focal-shift scale (water into water ≈ 1.00, oil into water ≈ 0.88); `focal_plane_um` consistent.
+5. **Linear regime and saturation:** onset at k τ ≈ 0.1-1, signal sub-linear above it, resolution
+   loss at high power (§3.7); detector clipping at 0 and 2^bits − 1, the offset keeps the noise floor
+   above 0.
+
+### 3.10 UI, help and metadata
+
+- Controls stay in place (always rendered, shown or hidden per microscope). Help keys for every
+  control (physics / image / trade-offs). Greyed reasons for exposure, binning and transmitted light
+  on the confocals.
+- **Misconceptions the hints address:** "confocal = higher resolution" (mainly axial and contrast);
+  "the smallest pinhole is best"; "confocal spares the planes above and below from bleaching"; "more
+  PMT gain = more signal"; "one pinhole setting means the same for every lens"; "a spinning disk is a
+  weaker LSCM".
+- **Metadata** (`snapshot.py`): a `modality` block per microscope (disk: pinhole µm/AU, pitch, fill
+  factor, throughputs; point scan: pinhole, dwell, frame time, averaging, direction, zoom, detection
+  mode, detector, gain, offset, dead time, bits; placeholders flagged), per-frame pinhole AU, peak
+  excited fraction and saturated signal fraction. `metadata.csv` follows.
+
+## 4. Measured memory and time
+
+**Confocal in thick specimens** (C0c; EGFP, 1 AU vs widefield, native):
+
+| Specimen, lens | Widefield | Confocal |
+|---|---|---|
+| bead block 10x | 135 MB, 2.0 s | 100 MB, 2.9 s |
+| bead block 63x | 86 MB, 4.6 s | 56 MB, 3.9 s |
+| worm 10x / 63x | 99 MB, 2.1 s / 68 MB, 4.5 s | 63 MB, 3.6 s / 52 MB, 3.9 s |
+| zebrafish 10x / 63x | 109 MB, 2.0 s / 27 MB, 4.5 s | 54 MB, 3.3 s / 16 MB, 3.7 s |
+
+**B22d budget** (native; peak = predicted browser peak, warning 3000 MB; main → B22d):
+
+| View | Memory, one dye | Setup, one dye | Memory, all channels | Peak | Detail lost |
+|---|---|---|---|---|---|
+| zebrafish 10x, z 100 | 290 → 272 MB | 6.1 → 8.0 s | 612 → 557 MB | 2217 MB | 0 |
+| zebrafish 40x/0.75, z 100 | 432 → 234 MB | 6.4 → 8.8 s | 754 → 358 MB | 2018 MB | 0 |
+| zebrafish 63x oil, z 10 | 181 → 126 MB | 11 → 15 s | 379 → 255 MB | 1915 MB | 0 |
+| zebrafish 63x oil, z 100 | 239 → 482 MB | 13 → 37 s | 463 → 815 MB | 2475 MB | 0.016 |
+| worm 63x oil, z 50 | 253 → 418 MB | 13 → 46 s | 341 → 542 MB | 2202 MB | 0 |
+| bead block 63x oil, z 60 | 121 → 224 MB | 5.1 → 14 s | 326 → 625 MB | 2285 MB | 0.006 |
+
+**Spinning disk vs widefield** (C2a; first exact frame, native; widefield 0.02 mW, disk 1 mW):
+
+| Specimen, lens | Widefield | Spinning disk |
+|---|---|---|
+| fixed cells 63x / 10x | 2.5 s, 361 MB / 1.8 s, 218 MB | 5.5 s, 396 MB / 3.3 s, 235 MB |
+| bead block 63x / 10x | 6.7 s, 309 MB / 3.8 s, 368 MB | 12.6 s, 271 MB / 8.2 s, 309 MB |
+| zebrafish 63x / 10x | 13.8 s, 506 MB / 9.2 s, 465 MB | 27.0 s, 438 MB / 16.3 s, 302 MB |
+
+Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk shows the widefield haze
+× ~0.9 % (crosstalk).
+
+## 5. Design notes for features not yet built
+
+### 5.1 N1: live cell with single mRNAs (MS2 / MCP-GFP)
+
+- **Teaches:** motion blur vs exposure (D = 0.1 µm²/s moves 0.14 µm in 50 ms, 0.45 µm in 500 ms); few
+  photons per spot (~33 MCP-GFP per mRNA, 24 MS2 sites); signal vs background (free nuclear MCP-GFP);
+  spots leaving the ~0.6 µm depth of field within ~1 s; step-wise bleaching of single spots.
+- **Numbers to verify in the full texts:** cytoplasm 0.10, nucleus 0.02 µm²/s (RNA 2020); β-actin
+  0.35 (Wu, Chao & Singer 2012; the abstract's "mm²/s" is likely µm²/s); an immobile fraction (ER
+  translation, Voigt 2017); bursting transcription sites (one or two per nucleus).
+- **Plan (option B):** 3D random walk confined to the cytoplasm, released from the transcription site;
+  a sparse layer of a few hundred point sources drawn as stored PSF stamps at their own defocus and
+  added to the cached static cell before camera noise; motion blur from a few positions per exposure;
+  time from the live clock. Later (option C): heterogeneity, decay, track export for TrackMate.
+- **Sources:** Horvathova et al., *Mol Cell* 2017 (pubmed 29056324); Voigt et al., *Cell Rep* 2017
+  (pubmed 29281824); Wilbertz et al., *Mol Cell* 2019 (bioRxiv 332502); Wu, Chao & Singer, *Biophys J*
+  2012 (PMC3379624); split-GFP MS2, *RNA* 26:101 (2020); MS2/MCP reviews (PMC8950302).
+
+### 5.2 T1: time-lapse
+
+Acquire records N frames every Δt into Results, with a frame slider, a time readout and a multi-page
+TIFF with the interval; cost shown first as for stacks; an "Acquire as time-lapse" switch next to
+"Acquire as Z-stack" (both = 4D, later). Reuses the stack recording, viewer and export.
+
+### 5.3 C3: microscope choice at start-up
+
+Measured 2026-12-15: the browser build is 25 MB, almost all marimo's own JavaScript; the simulator's
+package is 0.2 MB; Pyodide, numpy and scipy come from a CDN and are cached. Separate builds per
+microscope would barely shrink the download; memory and start-up work are already spent only on what
+is in view. Recommended: one app with a start-up chooser (lazy engines), optionally a teacher link
+`?microscope=...`; separate builds only if R7 measurements demand it.
+
+### 5.4 C2b and C1c
+
+- C2b: stripes when the exposure is shorter than ~2 disk sweeps; a disk bypass (widefield) switch.
+- C1c: each line is taken at another time, so moving samples (N1) come out skewed (after T1/N1).
+
+## 6. Verified behaviour (regression list, bug hunt 2026-12-14)
+
+Usable NA never above the design NA or the index under the lens; matched immersion gives no
+aberration; the lens stops at the coverslip; parfocal offsets −0.8 to +3 µm; bleach maps move with the
+stage and are kept when photobleaching is off; live-cell dose rises with bleaching off and stays
+constant in the dark; transmitted light neither bleaches nor doses; no jumps at the slab / far-haze
+hand-over (≤ 5 % between neighbouring focus steps); MIP equals the per-pixel maximum; raw TIFFs equal
+the camera ADU (offset kept), calibrated correctly with 2x2 binning and in Z; snapshot metadata
+matches the settings.

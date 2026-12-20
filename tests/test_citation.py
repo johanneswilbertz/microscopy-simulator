@@ -1,4 +1,4 @@
-"""CITATION.cff (AUDIT R2): GitHub's "Cite this repository" must cite the current version."""
+"""CITATION.cff (PROJECT.md R2): GitHub's "Cite this repository" must cite the current version."""
 
 import re
 from pathlib import Path
