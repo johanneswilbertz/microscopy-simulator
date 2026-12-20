@@ -1,4 +1,4 @@
-"""C0b: the point-scan confocal in the imaging pipeline, and the audit fixes A1-A5 (AUDIT_2026-12)."""
+"""C0b: the point-scan confocal in the imaging pipeline, and the audit fixes A1-A5 (DESIGN §3.2)."""
 
 from dataclasses import replace
 
@@ -119,7 +119,7 @@ def _builder_light(setup, dz_um):
 
 def test_confocal_otfs_hold_the_confocal_plane_light_with_the_usable_aperture():
     """63x oil focused into water at the coverslip: no aberration, but only NA ~1.3 is usable. The
-    pinhole is sized and the PSF computed with that NA (AUDIT A4): the OTFs' plane light equals the
+    pinhole is sized and the PSF computed with that NA (DESIGN §3.2 A4): the OTFs' plane light equals the
     direct confocal integral with the usable NA, not the nominal 1.40."""
     setup = replace(SMALL, sample_index=N_WATER, confocal=CONFOCAL_1AU)
     na = setup.usable_numerical_aperture

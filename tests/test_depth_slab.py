@@ -1,4 +1,4 @@
-"""AUDIT B22d: the near window of a thick specimen's depth step follows the shifted, aberrated focus
+"""DESIGN §2.2 B22d: the near window of a thick specimen's depth step follows the shifted, aberrated focus
 (depth_slab.py), and the focal shift and axial smear of an oil lens deep in water reach the images."""
 
 from dataclasses import replace

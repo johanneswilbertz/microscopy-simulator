@@ -1,6 +1,6 @@
 """The point-scanning confocal's detector (point_detector.py) and scan timing (scan.py), C1a.
 
-CONFOCAL_PLAN §4.5: clipping at 0 and at 2^bits - 1, the offset keeps the noise floor above 0, the
+DESIGN §3.9 check 5: clipping at 0 and at 2^bits - 1, the offset keeps the noise floor above 0, the
 saturated fraction is reported; plus the gain noise, the sqrt(N) of averaging and the 13 fps calibration."""
 
 import math
@@ -97,7 +97,7 @@ def test_the_equivalent_camera_describes_the_detector_chain():
 def test_gaasp_sees_more_green_and_both_fade_in_the_far_red():
     assert GAASP_DETECTOR.qe_at(525.0) > 2.0 * MULTIALKALI_DETECTOR.qe_at(525.0)
     assert GAASP_DETECTOR.qe_at(700.0) < 0.4 * GAASP_DETECTOR.qe_at(525.0)
-    assert not GAASP_DETECTOR.verified and not MULTIALKALI_DETECTOR.verified  # placeholders (AUDIT)
+    assert not GAASP_DETECTOR.verified and not MULTIALKALI_DETECTOR.verified  # placeholders (PROJECT.md §5)
 
 
 def test_512_pixels_at_the_shortest_dwell_scan_13_frames_per_second_both_ways():

@@ -1,4 +1,4 @@
-r"""Measure the camera's gain, read noise, offset and full well (lab experiment E3, AUDIT H4).
+r"""Measure the camera's gain, read noise, offset and full well (lab experiment E3, PROJECT.md H4).
 
 Record with the real camera (same readout mode as for imaging, e.g. standard scan, 16 bit,
 no binning; no objective-specific settings matter):
@@ -14,7 +14,7 @@ the repository root:
 
     .venv\Scripts\python scripts\photon_transfer.py dark.tif flat_*.tif [--roi 512]
 
-It prints the values and a line for the shared camera, presets.SCMOS_CAMERA (ask first: AUDIT H4). `--roi`
+It prints the values and a line for the shared camera, presets.SCMOS_CAMERA (ask first: PROJECT.md H4). `--roi`
 uses a central square (pixels) of each frame: the evenly lit middle of the field.
 """
 

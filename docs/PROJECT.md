@@ -1,0 +1,301 @@
+# Project: status, plan and decisions
+
+**This is the one place to look** for where the project stands, what comes next, what is open and
+what the user has decided. Physics and engineering background (models, assumptions, measurements)
+is in [DESIGN.md](DESIGN.md); the coding rules are in [CLAUDE.md](../CLAUDE.md); what the app does is
+in the [README](../README.md).
+
+- **Keep it short.** One line per finished item in §8; details go into the pull request.
+- **IDs are stable** (C1b, U14, Q5, ...): use them in branch names, commits and PRs.
+- **Update §1 before leaving a computer**, and tick items in §3 as their PRs are merged.
+- Older planning files (AUDIT, HANDOFF, CONFOCAL_PLAN, IDEAS, SPEC, TWO_MACHINE_WORKFLOW) were merged
+  into this file and DESIGN.md on 2026-12-20; their full text is in git history.
+
+---
+
+## 1. Status
+
+*Last updated: 2026-12-20 on computer B.*
+
+- **`main`:** everything up to PR #131 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a).
+- **Open pull requests / branches:** #132 C1b part 1 (scan physics, `feat/c1b-scan-physics`); this
+  documentation cleanup (`docs/project-design`, built on #132); `fix/g4-figure-settings` (G4, closes
+  #119; local, not yet pushed).
+- **Next:** **C1b part 2**, the scan controls in the app (§3).
+- **Tests:** native ~890 passed, ~39 skipped; browser ~34 passed. On computer B a few timing tests fail
+  also on `main` (§4).
+
+## 2. Goals (the product)
+
+An interactive, browser-based light microscopy simulator for beginners, who often treat a
+microscope like a digital camera. **Every feature teaches a physical trade-off, hardware limit or
+real imaging consequence**, visible in the image. (This replaces the original SPEC.md.)
+
+**What students control** (✓ built):
+- ✓ Focus with out-of-focus blur from a 3D PSF; depth of field with NA.
+- ✓ Objectives on one nosepiece (10x/0.30, 40x/0.75, 40x/1.20 W, 63x/1.40 oil, 100x/1.45 oil, phase
+  versions): field of view, resolution (0.61 λ/NA), brightness, scale bar; immersion media and the
+  aberration of a wrong or missing medium; parfocality and working distance.
+- ✓ Transmitted light: brightfield, phase contrast, DIC, condenser aperture.
+- ✓ Fluorescence: 405/488/561/640 nm lines or LEDs, dye spectra, cubes, single and multi-channel,
+  bleed-through, sequential vs simultaneous.
+- ✓ Light power, exposure, camera noise (shot, read), binning, 16 bit, display stretch, Hi/Lo LUT.
+- ✓ Photobleaching and phototoxicity (mitochondrial fragmentation, then blebbing; dose × wavelength).
+- ✓ Z-stacks with cost shown first, Nyquist guidance, plane browser, MIP, XZ side view.
+- ✓ Specimens: cultured cells (fixed, live, cytoskeleton), beads, bead block, *C. elegans*, zebrafish,
+  *Arabidopsis*, with autofluorescence.
+- ✓ Four microscopes: teaching widefield (lasers), LED widefield, spinning disk, point-scanning confocal.
+- ☐ Guided challenges ("image 3 colours without bleed-through or saturation"), slide mini-map.
+
+**How it must feel:**
+- Zero install: runs in the student's browser (marimo `html-wasm` on GitHub Pages).
+- A didactic tooltip on every control (physics, effect on the image, pitfalls), editable in
+  `didactic_help.py`, with a *Didactic hints* on/off switch for tests.
+- Workflow tabs (Settings, Objective, Light, Camera/Detector, Z-stack), an always-visible strip, *Show
+  all* for advanced settings, greyed-out controls with their physical reason.
+- Slider updates < 100 ms; one Acquire button; downloads (PNG, raw TIFF, JSON/CSV metadata) only from
+  Results.
+
+**Out of scope:** deconvolution and other post-processing (the simulator teaches acquisition).
+
+## 3. Roadmap
+
+### 3.1 Now
+
+- [ ] **C1b part 2** — the scan details in the app, behind *Show all* (physics in part 1, DESIGN §3.8):
+  - zoom (steps 1-8), bidirectional scan, photon counting on the Detector page;
+  - help entries `scan_zoom`, `scan_direction`, `photon_counting`; fix the `binning` reason text,
+    which says zoom is "not yet simulated";
+  - Nyquist hint for the zoomed pixel; a saturation readout next to the existing note;
+  - frame-time readout with the scan direction; a browser test.
+
+### 3.2 Next candidates (ask the user which)
+
+- [ ] **C2b** (optional) — spinning-disk stripes at exposures shorter than ~2 disk sweeps; a disk bypass
+  switch behind *Show all* (ask then).
+- [ ] **C1c** — line-time skew of moving samples (after T1/N1).
+- [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
+  2026-12-18). Design notes: DESIGN §5.3.
+- [ ] **T1** — time-lapse acquisition: N frames every Δt into Results, frame slider, TIFF with the
+  interval. Prerequisite for N1 and C1c. (S-M)
+- [ ] **N1** — live cell with single MS2-labelled mRNAs (MCP-GFP): 3D diffusion, transcription site,
+  nuclear background; teaches motion blur vs exposure. (M, after T1; DESIGN §5.1)
+- [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
+- [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
+  cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
+  "return to coverslip focus").
+
+### 3.3 Backlog: UI and accessibility
+
+- [ ] **U6** Didactic-hints toggle in the header (SPEC); revisit grouping with the confocal controls.
+- [ ] **U7** The objective's name next to the image (ask whether still wanted).
+- [ ] **U8** Readouts for resolution, in-focus depth and Nyquist status in *Details*.
+- [ ] **U10** Accessible tooltips (`:focus-within`, tap-to-pin), focus knobs with aria values,
+  colour-blind-safe Hi/Lo option.
+- [ ] **D3** The app shows Cy5 red next to green GFP (not colour-blind safe; the figures use magenta).
+  Ask the user.
+
+### 3.4 Backlog: speed (measure in the browser first)
+
+- [ ] **U11** Background work runs in 400 ms slices, so a click can wait ~0.4 s. Lower the slice or
+  pause it during input.
+- [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
+- [ ] **U14** Deep Z-stacks are slow (0-100 µm, 63x oil, 2 channels: ~3.5 min). Options: build all
+  depth steps before recording, share depth steps between dyes, coarser steps for stacks, keep built
+  steps, show remaining time with *Cancel*.
+- [ ] **U15** Focusing through a thick sample flips between preview and final image. Options: keep the
+  last exact image with an "updating" badge, debounce, prefetch depth steps, better preview.
+
+### 3.5 Backlog: physics and text cleanup (one branch, any time)
+
+- [ ] **P5** Far-defocus blur uses the design NA (2.7x too wide for an oil lens in air).
+- [ ] **P7** The Hi/Lo "Lo" colour is unreachable (offset 100 ADU); mark pixels at the offset.
+- [ ] **P8** The immersion-mismatch model removes the focus shift (documented simplification).
+- [ ] **P9** Text fixes: `liquid_on_dry_lens` says "oil" also for water; `FOCUS_RANGE_UM` comment;
+  misplaced immersion-warnings comment.
+- [ ] **P10** Retune default laser power and exposure after P1a (ask; dry lenses became ~2x dimmer).
+
+### 3.6 Paper readiness
+
+The Journal of Microscopy draft is in a separate **private** repository (never put draft text here).
+
+- [ ] **R3** Tagged release (v1.0.0 at submission) with the built `site/` as an offline copy; no Zenodo.
+- [ ] **R6** One-page teacher guide (`docs/TEACHERS.md`, linked from the README).
+- [ ] **R7** Load and update times on student laptops (four browsers): timing readout plus protocol.
+- [ ] **H5** (what is left of H4) Lab comparison on a real widefield stand: measured camera gain, read noise, offset, full
+  well into `SCMOS_CAMERA` (`scripts/photon_transfer.py`). Ask when measurements exist.
+- Paper wording, still open:
+  - [ ] **Q4** One start-up time everywhere (README "a few seconds" vs ~30 s); measure with R7.
+  - [ ] **Q5** 40x/1.20 W working distance 0.28 mm is "to verify".
+  - [ ] **Q7** Name as assumptions: bleaching half-lives of DAPI, Alexa 488, Alexa 647; Colibri 7
+    irradiance; LED switch time.
+  - [ ] **Q8** Transmitted light exists only for cell cultures, bead slide and microspheres.
+  - [ ] **Q9** Phototoxicity only in the live-cell specimen.
+  - [ ] **Q10** Scattering *is* modelled (emission loss plus glow); excitation scattering, absorption,
+    index differences and the leaf's air spaces are not.
+  - [ ] **Q11** Guided challenges: "planned" until built.
+  - [ ] Scattering lengths are assumptions (K2); say so.
+
+### 3.7 Checks by hand
+
+- [ ] Layout on a 1366 x 768 laptop, a full-HD screen and a tablet.
+- [ ] `metadata.csv` in the lab's French Excel ("." decimals may open as text).
+
+## 4. Known problems and open issues
+
+- **GitHub issues:** #119 (figure 7 not reproducible): not a bug, explained by G4 (branch
+  `fix/g4-figure-settings`, a "how to reproduce" table in the README). New reports arrive through *Report a problem* (F1);
+  put "Closes #nnn" in the PR.
+- **Timing tests on computer B** (slower; fail also on `main`, not regressions):
+  `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close` (deselect it
+  in full runs), `test_slab_imaging.py::test_thick_block_is_fast_and_small`,
+  `test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (borderline).
+- **Memory in the full native run** (computer A): the zebrafish conservation test can run out of
+  memory late in the suite (passes alone).
+- **Slow case:** 40x/1.20 W water lens in air on the spinning disk, ~70 s for the first exact frame.
+- Small, unscheduled: the leaf's first 10x view has one ~1.5 s step in the browser; a faint dark ring
+  (~1 %) around sharp beads in the thick-specimen quick preview; P4's dye-density scan delays the first
+  image of a new specimen by ~1.2 s (could scan ±400 µm for uniform slides).
+
+## 5. Values to verify (placeholders until the user gives figures)
+
+| Value | Placeholder | Where |
+|---|---|---|
+| 40x/1.20 W working distance, parfocal error | 0.28 mm | `presets.OBJECTIVES` (Q5) |
+| CSU-W1 pinhole pitch | 500 µm (fill factor 0.79 %) | `CSU_W1_DISK` |
+| Disk excitation throughput / emission transmission | 50 % / 75 % | `CsuDisk` |
+| PMT / GaAsP peak QE | 25 % / 45 % | `PointDetector` |
+| Excess noise factor; dark counts | 1.3; 50 / 200 per s | `PointDetector` |
+| PMT gain scale | 1 grey level per photoelectron at 700 V, 8 bit, ~V⁷ | `point_detector.py` |
+| Shortest dwell at 13 fps bidirectional | 0.2 µs | `scan.py` |
+| Scan-head detection-path transmission | 60 % | `LSM_SCAN_HEAD` |
+| Photon counter dead time | 10 ns | `PointDetector.dead_time_ns` |
+| Scattering lengths at 520 nm (agarose, worm, zebrafish, leaf) | 1.5 mm, 200, 150, 50 µm | `presets.py` (K2: kept as assumptions) |
+| Bleaching half-lives, Colibri 7 irradiance, LED switch time | see Q7 | `presets.py` |
+
+## 6. Decisions the user has made (do not re-ask)
+
+**Microscopes and hardware**
+- Four microscopes on one shared nosepiece and one sCMOS camera (2026-12-16): the teaching widefield
+  microscope (lasers, single-band cubes); the **LED widefield microscope** (was the AxioObserver: same
+  lenses and camera, Colibri 7 LEDs, set 90 HE, LED switching); the **spinning disk** (CSU-W1 type,
+  sCMOS, no EMCCD); the **point-scanning confocal** inspired by the lab's LSM 990 (no spectral array,
+  Airyscan, Lightfield 4D, AI Sample Finder, Definite Focus, incubation).
+- Confocal order S1 → B23 → B22 → C0b → C0c → C2a → C2b → C1a → C1b; C2b optional and unscheduled.
+- The microscope menu stays; the start-up chooser (C3) comes later (2026-12-18).
+- Disk: scattered excitation counts as fill factor × glow; CSU-W1 data are placeholders.
+- Point scan: the camera tab is called **Detector** there only (2026-12-19). Big phases are split into
+  part 1 (physics) and part 2 (app). LSCM power is the power at the sample (default 5 µW); fixed
+  detection windows; sequential frame switching 10 ms; line averaging; 8-bit default.
+- Datasheet values stay "to verify" until the user gives figures (§5).
+
+**Behaviour**
+- **Display:** Auto contrast by default; Manual (levels from the image) only while photobleaching is
+  on; photobleaching starts off for every specimen; Results keep Manual levels (B8).
+- **Microscope change** resets imaging settings to that microscope's defaults; specimen, stage, focus
+  and objective stay; the immersion drop and manual levels are cleared (B9).
+- **Specimen change** (new slide) clears the immersion drop; an objective change keeps it (B13).
+- **Closed shutter** records dark frames (no bleaching, no dose) in live view, frames and stacks; no
+  auto-shutter (B10).
+- Specimens without a transmitted-light model (worm, zebrafish, leaf, bead block) grey out transmitted
+  light with a physical reason (B7, B23).
+- Each microscope's lamp default fills ~50 % of the camera range with its default lens (B14).
+- "Large setup" warning only above a ~3 GB predicted browser peak (Pyodide limit 4 GiB), generic
+  wording without MB numbers (B15).
+- Focus readout is objective travel, not depth; no permanent depth readout next to the image (G3).
+- Photobleaching: toggle default off, live shutter doses in real time, no reset button.
+- Phototoxicity: live EGFP / mito-mCherry / Hoechst cells; dose × wavelength; mitochondrial
+  fragmentation, then blebbing; ~1 min onset.
+
+**Acquisition, layout, export**
+- One Acquire button above the tabs; "Acquire as Z-stack" decides frame or stack; live view goes on
+  after a frame and stops after a stack; downloads only in Results (20 acquisitions within 300 MB) (W1).
+- Z-stacks: range from Set top / Set bottom; warning at 200 frames, limit 600; stacks always dose live
+  cells.
+- Layout: image up to ~800 px; thumbnails two per row with a "Merged" tile; notes area of fixed height;
+  review column right of the image from 1280 px; a solo-view snapshot saves the solo picture.
+- `metadata.csv` (`sep=;`) next to `metadata.json`, not instead of it (B2).
+- *Report a problem* sits in the header; *Copy report* to the clipboard only, no e-mail stored (F1).
+- Transmitted light: separate phase objectives (Ph1-Ph3), condenser turret, positive phase contrast,
+  DIC with a bias slider, motorised analyzer swap (+0.5 s) in multi-channel.
+
+**Project and paper**
+- Licence: BSD-3-Clause for code, CC BY 4.0 for text, help copy and figures; copyright line "Copyright
+  (c) 2026 Johannes Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)".
+- Paper options (2026-12-11): the recommended option everywhere, but no GitHub-Zenodo connection.
+  matplotlib for development only (`validation` extra).
+- Roadmap order (Dec 2026): browser tests first (done), guided challenges when all else is fine,
+  mini-map paused. Z-stacks before deconvolution; deconvolution is out of scope.
+
+## 7. Open questions for the user
+
+- N1: which transcript and cell type (e.g. a reporter in U2OS or HeLa)? One colour, or also
+  translation/decay in a second colour?
+- C3: is one app with a chooser acceptable (DESIGN §5.3)?
+- Specimen refractive indices: cells in medium 1.36? bead slide in mountant 1.52 or water 1.33?
+- D3 (Cy5 colour), U7 (objective name next to the image), P10 (retune default power).
+
+## 8. Done (one line each, newest first)
+
+Details are in each pull request (`gh pr view NNN`) and in git history.
+
+- **C1b part 1** (#132, 2026-12-20): zoom, bidirectional scan, photon counting, dye saturation, line
+  integration in the engine; metadata and problem report.
+- **Docs cleanup** (2026-12-20): six planning files merged into PROJECT.md and DESIGN.md.
+- **C1a** (#130, #131, 2026-12-19): point-scanning confocal: PMT/GaAsP chain, scan timing, pinhole in
+  AU, two-detector channels, Detector tab, saturation note.
+- **C2a** (#128, #129, 2026-12-18/19): spinning disk with pinhole crosstalk, light budget, AU readout,
+  bounded depth-engine halo.
+- **C0b, C0c, B22d** (#124-#127, 2026-12-18): point-scan PSF engine, its thick-specimen version, depth
+  steps' near window following the aberrated focus; audit fixes A1-A5.
+- **G1-G3, K1-K3** (#118-#123, 2026-12-17/18): cytoskeleton default channels, short download labels,
+  focus tooltip (travel vs depth); scattering lengths labelled, figure 8 layout, B22 speed findings.
+- **B22** (#114, #115, 2026-12-17): depth-dependent aberration, best-focus focal shift, emission
+  scattering with glow; README example gallery (D2).
+- **S1, B23** (2026-12-16/17): one shared nosepiece and camera; LED widefield microscope; transmitted
+  light note wording.
+- **F1, D1, L1, B21** (2026-12-15): *Report a problem*; README figures to publication conventions;
+  review column; Merged thumbnail.
+- **W1, B20, B1/B4-B6** (#100-#103, 2026-12-15): Acquire/Results workflow; stage drag keeps the lens;
+  layout group.
+- **README figures** (#98), **lost tab clicks** (#97), **zebrafish crash** (#96) (2026-12-15).
+- **Browser-test findings** (#81-#90 and follow-ups, 2026-12-14): B2, B3, B7-B18.
+- **End-to-end browser tests** (#78, 2026-12-14).
+- **Specimen realism** (#74-#77); **snapshot and Z-stack export** (#71, #73); **R4 lock file** (#72);
+  code review batches (#68-#70); **R2** citation (#67); **H1-H3** LED microscope and lab presets
+  (#63-#66, later simplified by S1).
+- **P3, M1, P4, U3** (#56-#62): per-dye detected wavelength, OTFs per |dz|, read-noise visibility rule,
+  no-light note. **R1** licence (#54), **P1b** focal shift (#53), thick-specimen speed-ups (#52).
+- **Specimen library** (#45-#51), depth engine for thick specimens (#46, #48), validation scripts R5
+  (#47).
+- Earlier: transmitted light (T1-T5), Z-stacks with MIP/XZ, workflow tabs and *Show all*, arrow-key
+  focus, scale bar, photon budget, photobleaching, phototoxicity.
+
+## 9. Working on two computers
+
+GitHub is the only source of truth: push everything before leaving a computer, pull on arrival.
+
+- **Computer A** (i5-12500H, faster) has no `gh`: Claude pushes a branch and gives the compare link
+  `https://github.com/johanneswilbertz/microscopy-simulator/compare/main...<branch>?expand=1` with a
+  ready title and description. **Computer B** (slower, like student laptops) has `gh` logged in: Claude
+  opens the PR itself. Every commit, push, PR and merge needs the user's OK; merges are the user's.
+- **Leaving:** `git status` → tests → `git add <files>` → `git commit` → `git push` → `git status` (clean
+  and up to date). Mid-feature: a WIP commit and push, never a stash. Update §1 of this file.
+- **Arriving:**
+
+  ```powershell
+  git status; git switch main; git pull; git fetch --prune
+  git branch --merged main          # local branches listed here can be deleted
+  .venv\Scripts\uv sync --locked --extra dev --extra validation
+  .venv\Scripts\python -m pytest -q
+  ```
+
+  Then tell Claude: *"Read CLAUDE.md and docs/PROJECT.md, check git status and the tests, and propose
+  the next step."*
+- **New computer:** clone into a plain folder (not OneDrive), `py -3.13 -m venv .venv`,
+  `.venv\Scripts\python -m pip install -e ".[dev]"`, then the `uv sync` line above. `.venv`, `site/`,
+  outputs and Claude's memory are not synced; a copy of Claude's memory is in the private paper repo
+  (`claude-memory/`, restore steps in its README).
+- `.claude/settings.json` (committed) blocks pushes to `main` and force pushes for Claude on both
+  computers; GitHub branch protection is the real safety net.

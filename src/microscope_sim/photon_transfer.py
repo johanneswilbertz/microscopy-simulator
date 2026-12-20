@@ -1,4 +1,4 @@
-"""Camera calibration from a photon transfer curve (AUDIT H4, lab experiment E3).
+"""Camera calibration from a photon transfer curve (PROJECT.md H4, lab experiment E3).
 
 Physical model
 --------------

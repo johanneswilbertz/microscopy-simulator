@@ -50,7 +50,7 @@ def test_the_teaching_microscope_stays_widefield(microscope):
 
 
 def test_the_pinhole_in_airy_units_follows_lambda_over_na(microscope):
-    """CONFOCAL_PLAN §3: the fixed 50 um pinhole is ~1.1 AU at 100x, ~1.7 at 63x, ~2.3 at 10x and 40x W (with the
+    """DESIGN §3.4: the fixed 50 um pinhole is ~1.1 AU at 100x, ~1.7 at 63x, ~2.3 at 10x and 40x W (with the
     lens's own NA, as the microscope's software shows it); redder light makes it fewer AU."""
     sizes = {o: microscope.pinhole_au(_settings(o), "EGFP") for o in (OIL_100X, OIL_63X, DRY_10X, WATER_40X)}
     assert sizes[OIL_100X] == pytest.approx(1.13, abs=0.02)
@@ -66,7 +66,7 @@ def test_the_pinhole_in_airy_units_follows_lambda_over_na(microscope):
 
 
 def test_the_disk_psf_uses_the_line_that_excites_the_dye_most(microscope):
-    """CONFOCAL_PLAN §8: with several lines on, the excitation spot is the one exciting the dye most."""
+    """DESIGN §3.6: with several lines on, the excitation spot is the one exciting the dye most."""
     quad = next(name for name, cube in presets.LIGHT_PATHS.items() if len(cube.excitation_bands_nm) == 4)
     settings = _settings(filter_cube_name=quad, lasers_on_nm=(488.0, 561.0), laser_power_mw=(1.0, 1.0))
     assert microscope.confocal_excitation_nm(settings, "EGFP") == 488.0
@@ -153,7 +153,7 @@ def test_the_disk_reason_for_no_transmitted_light_names_the_stand():
 
 
 def test_the_placeholders_stay_marked():
-    """AUDIT C2a: the CSU-W1 pitch and the unit's throughputs are not datasheet values."""
+    """C2a (PROJECT.md §5): the CSU-W1 pitch and the unit's throughputs are not datasheet values."""
     assert not CSU_W1.disk.pitch_verified and not CSU_W1.losses_verified
     assert CSU_W1.field_mm == (17.0, 16.0)  # Yokogawa brochure
     assert pinhole_au_from_um(50.0, 63.0, 525.0, 1.40) == pytest.approx(1.73, abs=0.01)

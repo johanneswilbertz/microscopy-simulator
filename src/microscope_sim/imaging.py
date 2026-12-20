@@ -231,11 +231,11 @@ class ProfileBuilder:
 
     A table is keyed by (wavelength it is tied to, travel in its own wavelengths):
     - with the right immersion medium one table serves every wavelength; with a wrong one each
-      wavelength needs its own (psf.table_wavelength_nm; AUDIT A1);
+      wavelength needs its own (psf.table_wavelength_nm; DESIGN §3.2 A1);
     - a confocal dye also needs its laser's PSF (`ImagingSetup.confocal`), asked for on the same
-      grid so the excitation spot reaches the grid's corners (AUDIT A3). At a depth step the laser
+      grid so the excitation spot reaches the grid's corners (DESIGN §3.2 A3). At a depth step the laser
       has travelled the same distance, which is more of its (shorter) wavelengths: its own table
-      (AUDIT A2; read from the emission's table, the confocal peak would be 7 % off at 60 um and
+      (DESIGN §3.2 A2; read from the emission's table, the confocal peak would be 7 % off at 60 um and
       the section's light 16 % at 100 um for 63x oil into water)."""
 
     def __init__(self, jobs: list[tuple[ImagingSetup, np.ndarray]]) -> None:
@@ -292,7 +292,7 @@ class ProfileBuilder:
 
 def glow_fraction(setup: ImagingSetup) -> float:
     """Share of the scattered glow (depth.py) the detector sees: all of it in widefield, none behind a
-    point scan's pinhole (AUDIT A5), the fill factor F on a spinning disk (`glow_weights`)."""
+    point scan's pinhole (DESIGN §3.2 A5), the fill factor F on a spinning disk (`glow_weights`)."""
     if setup.confocal is None:
         return 1.0
     return setup.confocal.fill_factor or 0.0
@@ -770,7 +770,7 @@ class WidefieldImager:
     def _lose_scattered_light(self, spectra: np.ndarray, scattering_length_um: float | None) -> None:
         """Keep only the ballistic light in the plane spectra; add the scattered rest to the glow (depth.py).
         A confocal also loses the scattered part of its focused excitation, and its pinhole rejects
-        the glow (confocal.py, AUDIT A5); a spinning disk's pinholes pass its fill factor of it
+        the glow (confocal.py, DESIGN §3.2 A5); a spinning disk's pinholes pass its fill factor of it
         (`glow_weights`)."""
         s = self.setup
         ballistic = detected_ballistic_fraction(self.z_planes_um, scattering_length_um, s.emission_wavelength_nm,

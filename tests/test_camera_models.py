@@ -1,4 +1,4 @@
-"""Cameras (AUDIT H4, S1): every microscope records with the one shared camera; the camera model
+"""Cameras (PROJECT.md H4, S1): every microscope records with the one shared camera; the camera model
 also supports a measured QE curve, a full well below the digitizer top and photon-transfer values,
 checked here on an ORCA-Flash4.0-like camera (the preset left the app with S1, the physics stays)."""
 

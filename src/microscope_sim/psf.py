@@ -256,7 +256,7 @@ class ScaledProfiles:
     wavelengths). The aberration of a wrong immersion medium does not: its
     path difference comes from a fixed physical gap (the working distance), so
     its phase in waves grows as 1 / lambda. With a mismatched medium a table
-    therefore holds one wavelength only (`scaled_profile_steps`; AUDIT A1).
+    therefore holds one wavelength only (`scaled_profile_steps`; DESIGN §3.2 A1).
     """
 
     radial_step: float  # radius step in wavelengths

@@ -1,4 +1,4 @@
-"""LED light engine of the LED widefield microscope (AUDIT H2+H3): Colibri 7 LEDs through the set 90 HE cube."""
+"""LED light engine of the LED widefield microscope (PROJECT.md H2+H3): Colibri 7 LEDs through the set 90 HE cube."""
 
 import numpy as np
 import pytest

@@ -1,4 +1,4 @@
-"""Confocal point-scan PSF (C0b): CONFOCAL_PLAN technical check 1 and the section 7 invariants."""
+"""Confocal point-scan PSF (C0b): DESIGN §3.9 check 1 and the section 7 invariants."""
 
 import numpy as np
 import pytest
@@ -43,7 +43,7 @@ def test_airy_unit_and_pinhole_size():
     assert pinhole_radius_nm(1.0, 520.0, 1.4) == pytest.approx(0.61 * 520.0 / 1.4)
     assert airy_unit_nm(650.0, 1.4) / airy_unit_nm(520.0, 1.4) == pytest.approx(650.0 / 520.0)  # follows lambda
     assert airy_unit_nm(520.0, 0.7) == pytest.approx(2 * airy_unit_nm(520.0, 1.4))  # and 1 / NA
-    # A 50 um disk pinhole behind 100x is ~1.1 AU at NA 1.45 (CONFOCAL_PLAN section 3.3)
+    # A 50 um disk pinhole behind 100x is ~1.1 AU at NA 1.45 (DESIGN §3.4)
     assert pinhole_au_from_um(50.0, 100.0, 520.0, 1.45) == pytest.approx(1.14, abs=0.02)
 
 

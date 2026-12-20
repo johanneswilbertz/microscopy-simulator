@@ -1,4 +1,4 @@
-"""Confocal point spread function of a point-scanning microscope (CONFOCAL_PLAN C0b).
+"""Confocal point spread function of a point-scanning microscope (DESIGN §3.2).
 
 For incoherent fluorescence a confocal image is still linear and shift-invariant in 3D, so it is
 the same plane-by-plane sum as the widefield image (imaging.py); only the PSF changes. This module
@@ -47,15 +47,15 @@ Simplifications (each checked to be invisible or stated where it acts)
   microscope scales a dye's signal by eta(s) / eta(s_q), so the brightness follows the laser power
   smoothly between steps. Deep in the sample the aberrated spot's lower peak saturates less (its table
   keeps the ideal spot's peak as h = 1). Widefield and the spinning disk spread the light: no saturation.
-- Linear excitation otherwise (CONFOCAL_PLAN technical check 5).
-- **Depth (AUDIT A2):** the excitation spot is computed for the laser's own travel into the sample
+- Linear excitation otherwise (DESIGN §3.9 check 5).
+- **Depth (DESIGN §3.2 A2):** the excitation spot is computed for the laser's own travel into the sample
   (imaging.ProfileBuilder): at a depth step the laser has travelled the same distance as the
   emission, which is more of its shorter wavelengths, so its spot is more aberrated. Reading it from
   the emission's table instead would put the confocal peak 7 % off at 60 um and the section's light
   16 % at 100 um (63x oil into water). The confocal PSF is then blended between depth steps like the
   widefield one (depth.py, ~8 % in a peak between steps). A wrong immersion medium is exact too: each
   wavelength has its own table (psf.table_wavelength_nm).
-- **Scattering (AUDIT A5, imaging.py):** a confocal's excitation is a focused beam, so its ballistic
+- **Scattering (DESIGN §3.2 A5, imaging.py):** a confocal's excitation is a focused beam, so its ballistic
   part decays as exp(-z / l_exc) on top of the emission's exp(-z / l_em). The scattered emission (the
   widefield glow, Gaussian of sigma = depth) is dropped: a 1 AU pinhole passes ~1e-4 of it.
   Scattered excitation that lights molecules out of focus is not modelled (the pinhole rejects most
@@ -341,13 +341,13 @@ def confocal_profile_steps(excitation: ScaledProfiles, detection: ScaledProfiles
 
     `excitation` / `detection`: widefield tables holding the defocus values z_um at the laser and the
     detected wavelength (the same table when both hold them). `numerical_aperture`: the usable NA
-    (ImagingSetup.usable_numerical_aperture, lower with a wrong immersion medium; AUDIT A4).
+    (ImagingSetup.usable_numerical_aperture, lower with a wrong immersion medium; DESIGN §3.2 A4).
     `pinhole_au` None: wide open (T = 1). `saturation`: the dye's step s_q (module docstring): the
     excitation h becomes h / (1 + s_q h). The integrator divides by the widefield plane energy E_det,
     so the values are h_c * E_det: each pixel then holds the integral of h_c over its area.
 
     `max_radius_nm`: the largest radius the pixels reach. The excitation table must reach it
-    (ValueError otherwise: ask the profile table for the laser wavelength on the same grid; AUDIT A3);
+    (ValueError otherwise: ask the profile table for the laser wavelength on the same grid; DESIGN §3.2 A3);
     beyond it, outside every pixel, the table is zero.
     """
     z_um = np.unique(np.asarray(z_um, dtype=float))

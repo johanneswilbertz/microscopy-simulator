@@ -30,7 +30,7 @@ laser lines and each channel's detector records its own emission window.
   detector records at once: one frame time for all channels, but cross-excitation and bleed-through
   as in simultaneous widefield (488 nm excites mCherry a little; the EGFP tail reaches the red
   window). The simulator gives every channel its own detector of the chosen type (an LSM 990 has
-  several; its 32-channel array and unmixing are left out, CONFOCAL_PLAN §1).
+  several; its 32-channel array and unmixing are left out, PROJECT.md §6).
 The frame time of each channel (`ChannelSetting.exposure_ms` here) is the scan's frame time.
 
 A transmitted-light channel (presets.TRANSMITTED_CHANNEL: brightfield, phase

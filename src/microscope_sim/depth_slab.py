@@ -1,4 +1,4 @@
-"""Depth steps of a thick specimen (AUDIT B22d): a near window that follows the aberrated focus.
+"""Depth steps of a thick specimen (DESIGN §2.2 B22d): a near window that follows the aberrated focus.
 
 Physical model
 --------------
@@ -9,7 +9,7 @@ oil into water: +1.75, +6.5, +11.5 um after 20, 60, 100 um of travel), and it ke
 over a long axial stretch (the axial smear), mostly on one side. Depth step 0 is unaberrated, so
 its symmetric near slab (slab_imaging.plan_slab) is too short for deeper steps: an aberrated
 plane handed to the coarse haze could still have up to 18 % contrast beyond the haze grid's
-resolution (AUDIT B22d).
+resolution (DESIGN §2.2 B22d).
 
 So every depth step >= 1 has its own signed near window [lo, hi] (plane minus focus, um):
 - the defocus range in which the step's own OTF keeps >= OUT_OF_BAND_CONTRAST beyond the coarse

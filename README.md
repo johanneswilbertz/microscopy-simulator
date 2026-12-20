@@ -96,14 +96,17 @@ A *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a
 
 ## Project Roadmap
 
-**Confocal microscopes** (one phase at a time; physics, tests and UI in the [plan](docs/CONFOCAL_PLAN.md), order and status in the [work queue](docs/AUDIT_2026-12.md)):
+Status, the full roadmap and open issues are in [docs/PROJECT.md](docs/PROJECT.md); the physics models and their assumptions in [docs/DESIGN.md](docs/DESIGN.md).
+
+**Confocal microscopes:**
 
 - [x] Confocal engine: confocal PSF from the same diffraction integral (pinhole in Airy units, optical sectioning), then the thick-specimen version
 - [x] Spinning-disk confocal (CSU-W1 type, shared sCMOS camera): fixed pinholes whose size in Airy units changes with the lens, pinhole crosstalk in thick samples
 - [x] Point-scanning confocal inspired by the ZEISS LSM 990: adjustable pinhole, PMT / GaAsP detectors, pixel dwell and frame time
-- [ ] Next: scan details (zoom, bidirectional scan, photon counting, dye saturation); spinning-disk details (stripes at very short exposures)
+- [x] Scan physics: zoom, bidirectional scan, photon counting, dye saturation
+- [ ] Next: the scan details' controls in the app; later spinning-disk details (stripes at very short exposures)
 
-**Later** (not scheduled; [ideas](docs/IDEAS_2026-12.md)):
+**Later** (not scheduled):
 
 - [ ] Guided challenges (concrete goals with pass checks)
 - [ ] Time-lapse acquisition
@@ -129,7 +132,7 @@ A *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a
 
 ## For Microscopy Specialists & Educators (Technical Details)
 
-This section describes the physical models, so you can judge what the images do and do not represent. The full specification is in [docs/SPEC.md](docs/SPEC.md).
+This section describes the physical models, so you can judge what the images do and do not represent. The design notes behind them, with assumptions and measurements, are in [docs/DESIGN.md](docs/DESIGN.md).
 
 The guiding rule: model physics wherever the effect is **visible** to a student. I chose to simplify where a more exact model would change nothing a human can see, in order to make the computation lighter and allow the "in browser" experience. Every simplification is documented in the code.
 
@@ -361,7 +364,7 @@ The project is split into three layers. Lower layers never depend on higher ones
 
 ## Development Setup
 
-Requires Python 3.13 on Windows. On other systems, use the equivalent `python3` / `bin` paths.
+Requires Python 3.13 on Windows. On other systems, use the equivalent `python3` / `bin` paths. Working on two computers, and where the project stands: [docs/PROJECT.md](docs/PROJECT.md) §9 and §1.
 
 ```
 py -3.13 -m venv .venv
