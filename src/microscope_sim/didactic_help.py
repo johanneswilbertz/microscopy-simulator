@@ -338,11 +338,39 @@ HELP: dict[str, HelpEntry] = {
     "frame_time": HelpEntry(
         label="Frame time",
         physics="512 lines x (512 pixels x dwell + the mirror's return), times the averaging. The laser is "
-        "blanked while the mirror returns.",
+        "blanked while the mirror returns; scanning both ways replaces the return with a short turn.",
         image="The live image shows a new frame when a setting changes; each frame takes this long on a real "
         "scanner.",
         trade_offs="A camera records all pixels at once; a point scanner collects them one by one, so it is "
         "slower at the same light per pixel.",
+    ),
+    "scan_zoom": HelpEntry(
+        label="Scan zoom",
+        physics="The mirrors sweep a smaller square, field / zoom, with the same 512 x 512 pixels: each pixel "
+        "covers zoom x less of the sample. The objective and its resolution do not change.",
+        image="Finer pixels resolve detail that coarse ones miss, up to the Nyquist pixel (readout below); "
+        "beyond it the image only gets bigger, not sharper. The field shrinks.",
+        trade_offs="The same laser power falls on zoom² less area: zoom 2 bleaches 4x faster, and zooming "
+        "out afterwards shows a dark square. The frame time stays the same.",
+    ),
+    "scan_direction": HelpEntry(
+        label="Scan direction",
+        physics="One way: each line is recorded left to right, then the mirror flies back with the laser "
+        "blanked. Both ways: the next line is recorded on the way back, so only a short turn is lost.",
+        image="The same image (each pixel still gets one dwell) up to twice as fast at short dwell times; "
+        "little gain at long dwell, where the return is a small part of each line.",
+        trade_offs="A real scanner must match the two directions to a fraction of a pixel (the phase), or "
+        "lines zigzag; the simulator assumes it is calibrated. More frames per second, more light per second.",
+    ),
+    "photon_counting": HelpEntry(
+        label="Detection mode",
+        physics="Analog: the detector's amplified current is averaged into grey levels. Photon counting: each "
+        "photoelectron's pulse is counted once, so a grey level is one detected photon.",
+        image="Counting removes the gain's extra noise and the offset: the cleanest images of dim samples, "
+        "with exact photon numbers. Bright pixels fall short: after each pulse the counter is blind for a "
+        "few ns, so it saturates at a few hundred counts per µs of dwell.",
+        trade_offs="Use counting for dim samples, analog for bright ones. Gain and offset do not apply. With "
+        "averaging the counts add up instead of being averaged.",
     ),
     "shutter": HelpEntry(
         label="Shutter",
@@ -825,8 +853,11 @@ LSCM_GREYED_OUT_REASONS: dict[str, str] = {
     "the frame takes the frame time shown there.",
     "channel_exposure_ms": "Set by the scan: every channel takes one frame time (pixel dwell and averaging, "
     "Detector tab).",
-    "binning": "A point scanner records each pixel on its own: no camera, no binning. Fewer pixels would "
-    "need a zoom setting (not yet simulated).",
+    "binning": "A point scanner records each pixel on its own: no camera, no binning. The scan zoom (Show "
+    "all) sets how much of the sample each pixel covers.",
+    "detector_gain_v": "Photon counting counts each detected photon once: the gain only has to make the pulses "
+    "big enough to count, so it no longer changes the image.",
+    "detector_offset_percent": "Photon counting records whole counts from zero: no offset is needed.",
 }
 # Light tab, point scan: the student's pinhole as a physical size and in Airy units per detected color.
 # `sizes`: "28.7 µm (GFP window)", joined; each channel's pinhole is set in AU at its own window.
@@ -834,7 +865,23 @@ SCAN_PINHOLE_READOUT = "Pinhole **{pinhole}** = {sizes} with the {objective} (1 
 # Detector tab, point scan: the frame time of the scan (always shown).
 FRAME_TIME_READOUT = (
     "Frame time **{frame_s:.2f} s** ({fps:.1f} frames/s): 512 x 512 pixels at {dwell_us:g} µs, {averaging}x "
-    "averaged; the laser is on {duty_percent:.0f} % of the time.")
+    "averaged, scanned {direction}; the laser is on {duty_percent:.0f} % of the time.")
+SCAN_DIRECTIONS = {False: "one way", True: "both ways"}
+# Detector tab, point scan: the pixel at the sample against the Nyquist pixel lambda / (4 NA) at the channel's
+# detection window (optics.lateral_nyquist_pixel_nm); `verdict` from SCAN_SAMPLING.
+SCAN_PIXEL_READOUT = (
+    "Pixel at the sample **{pixel_nm:.0f} nm**, field {field_um:.0f} µm (zoom {zoom:g}x). The {objective} "
+    "needs pixels of at most {nyquist_nm:.0f} nm for {window_nm:.0f} nm light (Nyquist): {verdict}.")
+SCAN_SAMPLING = {
+    "under": "the pixels are too coarse for the finest detail; zoom in",
+    "good": "fine enough",
+    "over": "finer than needed: no extra detail, but zoom² more light per area and a smaller field",
+}
+# Detector tab, point scan in photon counting (instead of DETECTOR_FACTS): `max_counts` per pixel and scan.
+COUNTING_FACTS = (
+    "**{name}** detector, **photon counting**: up to {qe_percent:.0f} % of the photons at its best color; each "
+    "detected photon adds 1 count ({bits}-bit, 0 - {max_adu:,}). After each count the counter is blind for "
+    "{dead_ns:g} ns, so at {dwell_us:g} µs it saturates near {max_counts:.0f} counts per scan.")
 # Detector tab, point scan: what the chosen detector is (always shown).
 DETECTOR_FACTS = (
     "**{name}** detector: up to {qe_percent:.0f} % of the photons at its best color, {bits}-bit (0 - {max_adu:,} "

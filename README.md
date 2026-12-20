@@ -126,7 +126,8 @@ Status, the full roadmap and open issues are in [docs/PROJECT.md](docs/PROJECT.m
 - [x] Spinning-disk confocal (CSU-W1 type, shared sCMOS camera): fixed pinholes whose size in Airy units changes with the lens, pinhole crosstalk in thick samples
 - [x] Point-scanning confocal inspired by the ZEISS LSM 990: adjustable pinhole, PMT / GaAsP detectors, pixel dwell and frame time
 - [x] Scan physics: zoom, bidirectional scan, photon counting, dye saturation
-- [ ] Next: the scan details' controls in the app; later spinning-disk details (stripes at very short exposures)
+- [x] Scan details in the app (behind *Show all*): zoom with a Nyquist readout, scan direction, photon counting
+- [ ] Later: spinning-disk details (stripes at very short exposures)
 
 **Later** (not scheduled):
 
@@ -242,7 +243,7 @@ The fourth *Microscope* choice scans one focused laser spot across the field, pi
 - **Detectors:** GaAsP (QE up to ~45 %, weak beyond 650 nm) or a multialkali PMT (~25 % in the blue). Poisson photoelectrons and dark counts, a gamma-distributed gain with excess noise factor 1.3 (more gain makes the image brighter, not less noisy), gain ~ V⁷ over 400–1000 V, an offset (% of range) that keeps the dark floor above zero, 8- or 16-bit output with saturation. Detector values, the gain scale, the shortest dwell and the 60 % detection-path transmission are *placeholders*.
 - **Light:** the laser power is the power at the sample (default 5 µW). A note appears when the focused spot excites more than ~10 % of a dye's molecules.
 - **Dye saturation:** a molecule cannot be excited faster than it emits (lifetime τ ~ns), so above a peak k τ of ~0.1 (at 63x from ~30 µW) the bright core of the spot flattens. The signal grows less than the power and the in-focus spot widens. The excitation spot becomes h / (1 + s h) (two-level dye, no triplet); the optics tables are built at steps of k τ and the brightness is corrected between them. Bleaching follows the saturated excitation; phototoxicity follows the light.
-- **Scan details** *(physics implemented, controls coming; behind Show all)*: zoom (the same 512 x 512 pixels over a smaller square: finer pixels, zoom² more light per area, and only that square bleaches; the frame time stays), bidirectional scanning (no flyback: 13 instead of 6.5 frames/s at 0.2 µs, the same light per frame), photon counting (pure shot noise, no gain or offset; the counter's 10 ns dead time, a *placeholder*, saturates bright pixels; counts add up over averaging) and integration along the scan line (a pixel sums its light along x at one line height).
+- **Scan details** *(implemented; Detector tab, behind Show all)*: zoom (the same 512 x 512 pixels over a smaller square: finer pixels, zoom² more light per area, and only that square bleaches; the frame time stays), bidirectional scanning (no flyback: 13 instead of 6.5 frames/s at 0.2 µs, the same light per frame), photon counting (pure shot noise, no gain or offset; the counter's 10 ns dead time, a *placeholder*, saturates bright pixels; counts add up over averaging) and integration along the scan line (a pixel sums its light along x at one line height). A readout compares the zoomed pixel with the Nyquist pixel λ / (4 NA) for the lens and window (63x / 1.40: 103 nm at zoom 1 against 93 nm needed, so zoom 1.5 is enough). In photon counting, gain and offset are greyed out.
 - **Multi-channel:** sequential frame switching (one laser per frame, ~10 ms between frames) or simultaneous detection (all lasers in one scan, one detector per channel: faster, with cross-excitation and bleed-through). $Z$-stacks move a piezo (~10 ms per step).
 
 ### Multi-channel acquisition *(implemented)*

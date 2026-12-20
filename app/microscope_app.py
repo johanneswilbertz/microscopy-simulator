@@ -87,7 +87,7 @@ def _():
         GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES, FIXED_CUBE_NOTE,
         LED_SEQUENTIAL_NOTE, DISK_GREYED_OUT_REASONS, PINHOLE_READOUT,
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
-        SCAN_PINHOLE_READOUT,
+        SCAN_PINHOLE_READOUT, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING,
     )
     from microscope_sim import point_detector, scan
     from microscope_sim.spectra import excitation_band_edges_nm
@@ -99,7 +99,7 @@ def _():
     )
     from microscope_sim.microscope import (
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
-        disk_pinhole_au, scan_pinhole_um, snap_stage_um,
+        disk_pinhole_au, scan_pinhole_um, scan_sampling, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
@@ -133,6 +133,7 @@ def _():
         DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_MODES, SCAN_PINHOLE_READOUT, ScanSettings, point_detector, scan, scan_pinhole_um,
+        COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING, scan_sampling,
     )
 
 
@@ -1006,6 +1007,18 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, SCAN_MODES, microscope_menu, mo, po
             options={f"{b} bit": b for b in point_detector.BIT_DEPTHS}, value=f"{point_detector.DEFAULT_BIT_DEPTH} bit",
             inline=True, label=HELP["detector_bits"].label,
         ),
+        # C1b, behind Show all: scan zoom, scan direction, photon counting.
+        "scan_zoom": mo.ui.dropdown(
+            options={f"{z:g}x": z for z in scan.ZOOM_STEPS}, value="1x", label=HELP["scan_zoom"].label,
+        ),
+        "scan_direction": mo.ui.radio(
+            options={"One way": False, "Both ways": True}, value="One way", inline=True,
+            label=HELP["scan_direction"].label,
+        ),
+        "photon_counting": mo.ui.radio(
+            options={"Analog": False, "Photon counting": True}, value="Analog", inline=True,
+            label=HELP["photon_counting"].label,
+        ),
     })
     return (controls,)
 
@@ -1292,7 +1305,8 @@ def _(
         averaging=int(controls["scan_averaging"].value), detector_name=controls["detector"].value,
         gain_v=float(controls["detector_gain_v"].value),
         offset_percent=float(controls["detector_offset_percent"].value),
-        bits=int(controls["detector_bits"].value),
+        bits=int(controls["detector_bits"].value), zoom=float(controls["scan_zoom"].value),
+        bidirectional=bool(controls["scan_direction"].value), photon_counting=bool(controls["photon_counting"].value),
     )
     settings = AcquisitionSettings(
         specimen_name=specimen_menu.value,
@@ -1615,15 +1629,19 @@ def _(
             sizes = ", ".join(f"{dye} {microscope.pinhole_au(s, dye):.2f} AU" for dye in microscope.visible_dyes(s))
             return f"{microscope.pinhole_um(s):.1f} µm, {sizes}"
         _pinholes = " · ".join(f"{name}: {_pinhole_text(s)}" for name, s in acquisitions.items())
+        # Excited fraction k tau / (1 + k tau) at the spot centre and the signal saturation leaves (C1b).
         _excited = {}
         for _s in acquisitions.values():
-            _excited.update(microscope.peak_excited_fraction(_s))
+            for _dye, _k in microscope.peak_excited_fraction(_s).items():
+                _excited[_dye] = (100 * _k / (1 + _k), 100 * microscope.saturation_fraction(_s, _dye))
+        _excited_text = " · ".join(f"{dye} {e:.2g} % (signal {sig:.0f} % of linear)"
+                                   for dye, (e, sig) in _excited.items()) or "-"
         _scan_rows = (
             f"| Pinhole per frame (µm in the image plane, AU per dye) | {_pinholes} |\n"
             f"| Frame time | {_scan.frame_time_ms / 1000:.2f} s ({_scan.pixel_dwell_us:g} µs per pixel, "
-            f"{_scan.averaging}x averaging, unidirectional) |\n"
-            f"| Molecules excited at the spot centre | "
-            f"{' · '.join(f'{dye} {100 * f:.2g} %' for dye, f in _excited.items()) or '-'} (linear below ~10 %) |\n")
+            f"{_scan.averaging}x averaging, {'bidirectional' if _scan.bidirectional else 'unidirectional'}, "
+            f"zoom {_scan.zoom:g}x{', photon counting' if _scan.photon_counting else ''}) |\n"
+            f"| Molecules excited at the spot centre | {_excited_text} |\n")
     _offset_label = "Detector" if settings.point_scan else "Camera"
     readout = mo.md(
         _per_frame
@@ -1648,7 +1666,7 @@ def _(
     CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, EXCITATION_MODES, FIXED_CUBE_NOTE, GREYED_OUT_REASONS, HELP,
     DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
     DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SCAN_MODES, SCAN_PINHOLE_READOUT, point_detector, scan,
-    scan_pinhole_um,
+    scan_pinhole_um, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING, scan_sampling,
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, immersion, microscope_menu,
     objective_menu,
     specimen_menu,
@@ -1831,16 +1849,34 @@ def _(
     _detector = presets.LSM_SCAN_HEAD.detector(controls["detector"].value)
     _bits = int(controls["detector_bits"].value)
     _dwell_us, _averaging = float(controls["pixel_dwell_us"].value), int(controls["scan_averaging"].value)
-    _frame_ms = scan.frame_time_ms(_dwell_us, _averaging)
+    _zoom, _both_ways = float(controls["scan_zoom"].value), bool(controls["scan_direction"].value)
+    _counting = bool(controls["photon_counting"].value)
+    _frame_ms = scan.frame_time_ms(_dwell_us, _averaging, bidirectional=_both_ways)
+    _facts = (COUNTING_FACTS.format(
+        name=_detector.name, qe_percent=100 * _detector.quantum_efficiency, bits=_bits, max_adu=2**_bits - 1,
+        dead_ns=_detector.dead_time_ns, dwell_us=_dwell_us, max_counts=_dwell_us * 1000.0 / _detector.dead_time_ns)
+        if _counting else DETECTOR_FACTS.format(
+        name=_detector.name, qe_percent=100 * _detector.quantum_efficiency, bits=_bits, max_adu=2**_bits - 1,
+        adu_per_e=point_detector.adu_per_photoelectron(float(controls["detector_gain_v"].value), _bits)))
+    # Scan zoom against the Nyquist pixel at the first channel's detection window (microscope.scan_sampling).
+    _sampling = scan_sampling(objective_menu.value, controls["scan_window"].value, _zoom)
+    _pixel_readout = mo.md(SCAN_PIXEL_READOUT.format(
+        pixel_nm=_sampling.pixel_nm, field_um=_sampling.field_um, zoom=_zoom, objective=objective_menu.value,
+        nyquist_nm=_sampling.nyquist_nm, window_nm=_sampling.window_nm, verdict=SCAN_SAMPLING[_sampling.verdict]))
     _detector_page = mo.vstack([
-        mo.md(DETECTOR_FACTS.format(
-            name=_detector.name, qe_percent=100 * _detector.quantum_efficiency, bits=_bits, max_adu=2**_bits - 1,
-            adu_per_e=point_detector.adu_per_photoelectron(float(controls["detector_gain_v"].value), _bits))),
-        _item("detector"), _item("detector_gain_v"), _item("detector_offset_percent"), _item("detector_bits"),
-        _item("pixel_dwell_us"), _item("scan_averaging"),
+        mo.md(_facts),
+        _item("detector"),
+        _greyed(_item("detector_gain_v"), not _counting, LSCM_GREYED_OUT_REASONS["detector_gain_v"]),
+        _greyed(_item("detector_offset_percent"), not _counting, LSCM_GREYED_OUT_REASONS["detector_offset_percent"]),
+        _item("detector_bits"), _item("pixel_dwell_us"), _item("scan_averaging"),
+        _advanced("photon_counting", False, "Photon counting"),
+        _advanced("scan_direction", False, "Both ways"),
+        _advanced("scan_zoom", 1.0, f"{_zoom:g}x"),
+        with_help("scan_zoom", _pixel_readout, hints_on),
         with_help("frame_time", mo.md(FRAME_TIME_READOUT.format(
             frame_s=_frame_ms / 1000.0, fps=1000.0 / _frame_ms, dwell_us=_dwell_us, averaging=_averaging,
-            duty_percent=100 * scan.scan_duty(_dwell_us))), hints_on),
+            direction=SCAN_DIRECTIONS[_both_ways],
+            duty_percent=100 * scan.scan_duty(_dwell_us, bidirectional=_both_ways))), hints_on),
         _greyed(_item("binning"), False, LSCM_GREYED_OUT_REASONS["binning"]),
     ], gap=1.1)
     # A specimen's own explanation (live worm, autofluorescence), shown with the hints.

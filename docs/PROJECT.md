@@ -17,14 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-20 on computer B.*
 
-- **`main`:** everything up to PR #131 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a).
-- **Open pull requests / branches:** #132 C1b part 1 (scan physics, `feat/c1b-scan-physics`); this
-  documentation cleanup (`docs/project-design`, built on #132); `fix/g4-figure-settings` (G4, closes
-  #119; local, not yet pushed).
-- **Next:** **C1b part 2**, the scan controls in the app (§3).
-- **Tests:** native ~890 passed, ~39 skipped; browser ~34 passed. On computer B a few timing tests fail
-  also on `main` (§4).
+- **`main`:** everything up to PR #134 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b part 1, the docs cleanup, G4).
+- **Open branch:** `feat/c1b-scan-ui`, C1b part 2 (the scan controls in the app).
+- **Next:** ask the user which candidate from §3.2.
+- **Tests:** native ~890 passed, ~39 skipped; browser ~35. On computer B a few timing tests fail also on
+  `main` (§4), and the spinning disk's 40x water lens in air takes ~400 s in the browser there (over the
+  test's 300 s limit; it passes in CI).
 
 ## 2. Goals (the product)
 
@@ -63,12 +62,10 @@ real imaging consequence**, visible in the image. (This replaces the original SP
 
 ### 3.1 Now
 
-- [ ] **C1b part 2** — the scan details in the app, behind *Show all* (physics in part 1, DESIGN §3.8):
-  - zoom (steps 1-8), bidirectional scan, photon counting on the Detector page;
-  - help entries `scan_zoom`, `scan_direction`, `photon_counting`; fix the `binning` reason text,
-    which says zoom is "not yet simulated";
-  - Nyquist hint for the zoomed pixel; a saturation readout next to the existing note;
-  - frame-time readout with the scan direction; a browser test.
+- [x] **C1b part 2** (`feat/c1b-scan-ui`) — the scan details in the app, behind *Show all*: detection
+  mode, scan direction and zoom on the Detector page (gain and offset greyed while counting); help entries;
+  the pixel at the sample against the Nyquist pixel; frame time with the direction; *Details* with zoom,
+  direction, counting and the saturated signal; a browser test.
 
 ### 3.2 Next candidates (ask the user which)
 
@@ -144,8 +141,7 @@ The Journal of Microscopy draft is in a separate **private** repository (never p
 
 ## 4. Known problems and open issues
 
-- **GitHub issues:** #119 (figure 7 not reproducible): not a bug, explained by G4 (branch
-  `fix/g4-figure-settings`, a "how to reproduce" table in the README). New reports arrive through *Report a problem* (F1);
+- **GitHub issues:** none open (#119 closed by G4, #134). New reports arrive through *Report a problem* (F1);
   put "Closes #nnn" in the PR.
 - **Timing tests on computer B** (slower; fail also on `main`, not regressions):
   `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close` (deselect it
@@ -240,9 +236,11 @@ The Journal of Microscopy draft is in a separate **private** repository (never p
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
+- **C1b part 2** (2026-12-20): scan zoom, direction and photon counting in the app, Nyquist readout.
 - **C1b part 1** (#132, 2026-12-20): zoom, bidirectional scan, photon counting, dye saturation, line
   integration in the engine; metadata and problem report.
-- **Docs cleanup** (2026-12-20): six planning files merged into PROJECT.md and DESIGN.md.
+- **Docs cleanup** (#133, 2026-12-20): six planning files merged into PROJECT.md and DESIGN.md.
+- **G4** (#134, 2026-12-20): how to reproduce the README figures (closes #119; not a bug).
 - **C1a** (#130, #131, 2026-12-19): point-scanning confocal: PMT/GaAsP chain, scan timing, pinhole in
   AU, two-detector channels, Detector tab, saturation note.
 - **C2a** (#128, #129, 2026-12-18/19): spinning disk with pinhole crosstalk, light budget, AU readout,

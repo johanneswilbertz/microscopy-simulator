@@ -87,6 +87,20 @@ def pixel_size_at_sample_nm(camera_pixel_size_um: float, magnification: float) -
     return camera_pixel_size_um * 1000.0 / magnification
 
 
+def lateral_nyquist_pixel_nm(wavelength_nm: float, numerical_aperture: float) -> float:
+    """Largest pixel at the sample that records the finest lateral detail the lens transfers.
+
+    The incoherent optical transfer function ends at f_max = 2 NA / lambda, so Nyquist sampling
+    needs pixels of at most
+
+        p_max = lambda / (4 NA)
+
+    (~0.41 x the Rayleigh resolution). A confocal at ~1 AU transfers little beyond f_max, so the same
+    pixel serves it (closed pinholes reach further, with almost no light).
+    """
+    return wavelength_nm / (4.0 * numerical_aperture)
+
+
 def field_of_view_um(
     image_size_px: int, camera_pixel_size_um: float, magnification: float
 ) -> float:

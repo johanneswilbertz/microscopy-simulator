@@ -53,14 +53,14 @@ from .confocal import (
     saturation_step,
 )
 from .didactic_help import DEPTH_DETAIL_NOTE
-from .optics import pixel_size_at_sample_nm
+from .optics import lateral_nyquist_pixel_nm, pixel_size_at_sample_nm
 from .photon_budget import (
     excitation_rate_per_s, excitation_rate_through_cube_per_s, focused_peak_irradiance_mw_per_um2, fov_area_um2,
     irradiance_mw_per_um2, irradiance_w_per_cm2,
     led_excitation_rate_per_s, led_irradiance_w_per_cm2, line_powers_mw, per_line, photons_from_excitation_rate,
 )
 from .presets import (
-    CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
+    CAMERA_PIXEL_SIZE_UM, CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
     THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource,
     MICROSCOPE_MODELS,
     TEACHING_MICROSCOPE, MicroscopeModel, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
@@ -140,6 +140,28 @@ def scan_pinhole_um(objective_name: str, window_name: str, pinhole_au: float | N
     objective = OBJECTIVES[objective_name]
     window_nm = LIGHT_PATHS[window_name].emission_bands_nm[0][0]
     return pinhole_au * AIRY_UNIT_FACTOR * window_nm / 1000.0 / objective.numerical_aperture * objective.magnification
+
+
+@dataclass(frozen=True)
+class ScanSampling:
+    """The point scan's pixel at the sample against the Nyquist pixel (optics.lateral_nyquist_pixel_nm)."""
+
+    pixel_nm: float
+    field_um: float
+    nyquist_nm: float
+    window_nm: float
+    verdict: str  # "under" (pixels too coarse), "good", "over" (finer than half the Nyquist pixel)
+
+
+def scan_sampling(objective_name: str, window_name: str, zoom: float) -> ScanSampling:
+    """How finely a zoomed scan samples: pixel = camera pixel / (M zoom), the same 512 pixels across
+    field / zoom; Nyquist lambda / (4 NA) at the detection window's centre, with the objective's NA."""
+    objective = OBJECTIVES[objective_name]
+    window_nm = LIGHT_PATHS[window_name].emission_bands_nm[0][0]
+    pixel_nm = pixel_size_at_sample_nm(CAMERA_PIXEL_SIZE_UM / zoom, objective.magnification)
+    nyquist_nm = lateral_nyquist_pixel_nm(window_nm, objective.numerical_aperture)
+    verdict = "under" if pixel_nm > nyquist_nm else ("over" if pixel_nm < nyquist_nm / 2.0 else "good")
+    return ScanSampling(pixel_nm, IMAGE_SIZE_PX * pixel_nm / 1000.0, nyquist_nm, window_nm, verdict)
 
 
 def default_channels(specimen_name: str) -> tuple[str, ...]:

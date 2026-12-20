@@ -317,6 +317,45 @@ def test_the_point_scanning_confocal_has_a_detector_tab_and_its_pinhole(app):
     app.tab("Camera")  # the tab is called Camera again
 
 
+def test_the_scan_zoom_direction_and_photon_counting_behind_show_all(app):
+    """C1b: with Show all, the Detector page offers detection mode, scan direction and zoom. Zoom changes the
+    pixel readout and the image; both ways shortens the frame time; photon counting greys out gain and offset.
+    Without Show all a changed setting is named in a note. Everything is set back at the end."""
+    show_all = HELP["show_all"].label
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    _choose(app, "Microscope", presets.LSCM_MICROSCOPE, PREPARE_S)
+    app.checkbox(show_all, True)
+    app.tab("Detector")
+    app.wait(lambda: "zoom 1x" in app.text() and "scanned one way" in app.text(), CHANGE_S,
+             "the pixel readout at zoom 1 and the one-way frame time")
+    app.radio(HELP["scan_direction"].label, "Both ways")
+    app.wait(lambda: "scanned both ways" in app.text(), CHANGE_S, "the frame time scanned both ways")
+    _choose(app, HELP["scan_zoom"].label, "2x", PREPARE_S)
+    app.wait(lambda: "zoom 2x" in app.text(), CHANGE_S, "the pixel readout at zoom 2")
+    assert _shows_a_picture(app)
+    before = app.image_signature()
+    app.radio(HELP["photon_counting"].label, "Photon counting")
+    app.settle(before, PREPARE_S, "photon counting")
+    app.wait(lambda: LSCM_GREYED_OUT_REASONS["detector_gain_v"][:30] in app.text(), CHANGE_S,
+             "the greyed gain in photon counting")
+    assert _shows_a_picture(app)
+    app.tab("Settings")
+    app.checkbox(show_all, False)
+    app.tab("Detector")
+    app.wait(lambda: f"{HELP['scan_zoom'].label}: 2x" in app.text(), CHANGE_S, "the note on the hidden zoom")
+    app.tab("Settings")
+    app.checkbox(show_all, True)
+    app.tab("Detector")
+    app.radio(HELP["photon_counting"].label, "Analog")
+    app.radio(HELP["scan_direction"].label, "One way")
+    _choose(app, HELP["scan_zoom"].label, "1x", PREPARE_S)
+    app.tab("Settings")
+    app.checkbox(show_all, False)
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    app.tab("Camera")
+
+
 def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
     """A tab clicked while Python is still busy (here rebuilding the controls for another
     microscope) stays open. Before, the redraw already under way showed the old tab, and a

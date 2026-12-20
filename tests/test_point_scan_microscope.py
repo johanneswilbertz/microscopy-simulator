@@ -309,3 +309,15 @@ def test_zoom_bleaches_only_the_smaller_square():
     microscope.illuminate([(settings, 1.0)], 10.0)
     bleach = microscope._bleach_map(CELLS, "EGFP").values_at(np.array([[0.0, 0.0], [70.0, 70.0], [120.0, 0.0]]))
     assert bleach[0] > 0.0 and bleach[1] == pytest.approx(bleach[0], rel=1e-5) and bleach[2] == 0.0
+
+
+def test_the_scan_sampling_readout_judges_the_zoomed_pixel():
+    """C1b part 2: the pixel at the sample against lambda / (4 NA) at the window: 63x is slightly too coarse at
+    zoom 1 (103 vs 93 nm) and fine at 1.5; 100x is fine at zoom 1 and oversampled at 2."""
+    from microscope_sim.microscope import scan_sampling
+    one, more = scan_sampling(OIL_63X, GFP_WINDOW, 1.0), scan_sampling(OIL_63X, GFP_WINDOW, 1.5)
+    assert one.verdict == "under" and more.verdict == "good"
+    assert one.pixel_nm == pytest.approx(6500.0 / 63.0) and more.pixel_nm == pytest.approx(one.pixel_nm / 1.5)
+    assert one.field_um == pytest.approx(512 * one.pixel_nm / 1000.0)
+    assert scan_sampling("100x / 1.45 Oil", GFP_WINDOW, 1.0).verdict == "good"
+    assert scan_sampling("100x / 1.45 Oil", GFP_WINDOW, 2.0).verdict == "over"
