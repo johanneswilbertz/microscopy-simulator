@@ -92,6 +92,28 @@ A *C. elegans* worm (muscle green, nuclei magenta, gut granules glowing blue), a
 
 (A) The zebrafish trunk 62 µm deep at 10x and 63x, and 99 µm deep, where the blood vessel on the far side of the fish lies, with the 63x oil lens and the 40x water lens. (B) Side views built from focus series through the same spot. The 10x smears each vessel over about 100 µm of depth, while the 40x and 63x lenses separate the near and far vessels. The fish is mostly water, so the oil lens blurs and dims with depth (spherical aberration) and reaches only about 104 µm before its front lens touches the coverslip (hatched). The water lens stays sharp all the way through. Light from above and below the focus adds haze, and the tissue scatters part of the light into a diffuse glow.
 
+
+<details>
+<summary><b>How to reproduce these pictures in the app</b></summary>
+
+Each figure is one frame per channel, not a Z-stack projection, recorded on the **Teaching microscope** with sequential channels (unless stated) and 100 ms per channel. The specimens are generated from fixed seeds, so the app shows exactly the same cells and organisms; only the photon noise differs. *Focus* is the focus readout (focus-drive travel), *stage* the stage position (x, y). The figures set each channel's black level at its 20th percentile and its white level at its 99.9th; the app's *Auto* contrast sets black at the 0.1st percentile, so its backgrounds look a little lighter (use *Manual* to match). The script `scripts/make_readme_figures.py` makes all of them.
+
+| Figure | Specimen | Objective | Channels and light | Focus, stage |
+|---|---|---|---|---|
+| Finer detail | Fixed cells, cytoskeleton | 10x, 40x, 63x, 100x | DAPI, GFP, Cy5; 0.05 mW each | on the actin fibres at the coverslip (the focal plane 0.35 µm deep); stage −4.3, −4.1 µm |
+| Immersion | Live cells | 63x oil, 40x dry | mCherry; 0.1 mW | 1.5 µm; stage 24.0, −18.7 µm; immersion as titled |
+| Photons | Live cells | 40x dry | GFP; 0.02 mW, 20 ms and 0.05 mW, 200 ms | 1.5 µm; stage 24.0, −18.7 µm |
+| Mixed channels | Fixed cells | 63x oil | DAPI, GFP, mCherry; 0.05 mW each; sequential and simultaneous | 1.5 µm; stage 14.3, 25.1 µm |
+| Bleaching | Fixed cells | 10x, 100x, 40x | GFP; 1 mW, photobleaching on, shutter open for the times shown | 1.5 µm; stage 14.3, 25.1 µm |
+| Transparent cells | Live cells | 40x dry (Ph2 lens for phase contrast) | transmitted light, 20 ms; condenser Brightfield, Ph2, DIC | 1.5 µm; stage 24.0, −18.7 µm |
+| Whole organisms | *C. elegans* | 10x, 63x oil | DAPI, GFP, mCherry; 0.5 mW each | 10x: 30 µm, stage 0, 0; 63x: 25 µm, stage 0, −17 µm |
+| | Zebrafish embryo | 10x, 63x oil | GFP, mCherry; 0.5 mW each | 10x: 80 µm, stage 0, 0; 63x: 72 µm, stage −75, 0 µm |
+| | *Arabidopsis* leaf | 10x, 63x oil | DAPI, GFP, mCherry, Cy5; 0.5 mW each (the stomata glow in the DAPI channel: cell-wall autofluorescence) | 6 µm (the epidermis), stage 0, 0; 63x: 6 µm, stage 35.5, −11.6 µm |
+| Deep in a thick sample | Zebrafish embryo | 10x, 40x dry, 40x water, 63x oil | GFP, mCherry; 0.5 mW each | focal plane 62 or 99 µm deep (*Details* shows it); stage −75, 0 µm; side views: Z-stacks from the coverslip up, 1-2 µm steps |
+
+The app starts with 0.02 mW per laser, which is 25 times less light than the thick-sample figures use: its frames are grainier until the power or the exposure is raised.
+
+</details>
 ---
 
 ## Project Roadmap
