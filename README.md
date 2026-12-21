@@ -12,7 +12,7 @@ Example images using different samples and microscopy parameters (i.e. objective
 
 ---
 
-## Why This Simulator? (The Gap It Fills)
+## Why This Simulator?
 
 In microscopic imaging every setting is a trade-off. More light gives a cleaner image but bleaches the sample. A stronger objective shows finer detail but a smaller area. Forgetting the immersion oil ruins the picture. It requires time, practice, and a solid theoretical understanding to design optimal microscopy experiments.
 
@@ -36,7 +36,7 @@ Doing this on a real microscope takes booked instrument time, expensive samples 
 - **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
 - **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
 
-Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*.
+Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*. The goal is to offer this in three complexity categories for novice, intermediate, and advanced users.
 
 ---
 
