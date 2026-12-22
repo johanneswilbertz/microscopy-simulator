@@ -24,7 +24,7 @@ from PIL import Image
 from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
 from microscope_sim.didactic_help import (
-    DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS,
+    DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS, PREVIEW_BADGE,
 )
 from microscope_sim.microscope import CYTOSKELETON, SPECIMEN_FACTORIES
 
@@ -396,6 +396,25 @@ def test_dragging_the_stage_keeps_the_objective_and_the_specimen(app):
     # next tests (with B22's depth optics that is the slowest case and timed out in CI).
     app.tab("Objective")
     _choose(app, "Objective", presets.MICROSCOPES[presets.TEACHING_MICROSCOPE].default_objective, PREPARE_S)
+
+
+def _preview_badge_shown(app) -> bool:
+    return bool(app.js(f"deepAll('div').filter(visible).some(d => d.textContent === {json.dumps(PREVIEW_BADGE[0])})"))
+
+
+def test_a_preview_carries_a_badge_on_the_image_until_the_exact_image_arrives(app):
+    """U15: while the exact optics are computed the image is a preview; a badge on the image says so
+    (with the note below it) and goes away with the exact image."""
+    app.tab("Objective")
+    first = app.selected("Objective")
+    app.select("Objective", "40x / 1.20 Water")
+    app.select("Immersion medium", "Immersion oil")  # a wrong medium: optics not computed before
+    app.wait(lambda: PREVIEW_TEXT in app.text(), CHANGE_S, "the preview")
+    assert _preview_badge_shown(app)
+    app.wait(lambda: PREVIEW_TEXT not in app.text(), PREPARE_S, "the exact image")
+    assert not _preview_badge_shown(app)
+    app.select("Immersion medium", "None (air)")
+    _choose(app, "Objective", first, PREPARE_S)
 
 
 def test_the_image_fills_its_column_and_notes_do_not_move_what_is_below(app):

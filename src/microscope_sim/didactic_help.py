@@ -635,6 +635,14 @@ HELP: dict[str, HelpEntry] = {
 # filled in by the app. (title, explanation)
 # Shown while a quick preview is on screen and the exact optics are computed
 # in the background ({title} and {explanation} come from WAIT_MESSAGES).
+# Badge on the live image while it is a preview (U15): (text, tooltip). Always shown, like PREVIEW_NOTE,
+# so a student focusing through a thick sample expects the sharper exact image instead of being surprised.
+PREVIEW_BADGE: tuple[str, str] = (
+    "Preview \u2013 exact image coming\u2026",
+    "Simplified optics at half resolution while the exact image at this focus is computed. "
+    "It replaces this one automatically; keep focusing if you like.",
+)
+
 PREVIEW_NOTE = (
     "**Preview:** {title} {explanation} Until then you see simplified optics at half resolution; "
     "the exact image appears automatically. All controls keep working."

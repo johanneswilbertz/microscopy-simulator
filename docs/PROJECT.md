@@ -19,8 +19,8 @@ in the [README](../README.md).
 
 - **`main`:** everything up to PR #135 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4).
-- **Open branch:** `perf/u14-plane-cache`, Phase 1 measurements and the first speed fix (§3.1).
-- **Next:** Phase 1 step 2 (memory prediction) or the U15 "updating" badge; ask the user.
+- **Open branch:** `feat/u15-updating-badge`, the preview badge and single-precision drawing (§3.1).
+- **Next:** the engine choice counting depth steps, then the reworked step 2 (§3.1).
 - **Tests:** native ~890 passed, ~39 skipped; browser ~35. On computer B a few timing tests fail also on
   `main` (§4), and the spinning disk's 40x water lens in air takes ~400 s in the browser there (over the
   test's 300 s limit; it passes in CI).
@@ -69,12 +69,20 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 - [x] **Step 1: measure** (DESIGN §4, Phase 1): browser heap vs prediction, deep stacks, focusing, zoom
   and saturation steps. Time at depth is the problem, not memory.
 - [x] **Plane chunks drawn wider when widened** (`perf/u14-plane-cache`): deep exact images ~2x faster.
-- [ ] **Step 2: memory** — `memory_report()`; correct the predicted peak (it is ~1 GB too high, and it
-  misses the ~2x zip size of a stack download); keep the 3 GB warning, block only near the real limit.
+- [x] **Single-precision drawing** (`feat/u15-updating-badge`): `rasterize` draws in float32 without a
+  copy; a long browser session no longer fails with "Unable to allocate 500 MiB" (browser suite on B:
+  10 failed → 2 timeouts).
+- [ ] **Engine choice counts depth steps** — the 40x/1.20 W lens in air keeps the exact engine plus 2-4
+  depth steps of full tables (718 MB, 78 s native; in water 151 MB); also the 300 s browser timeouts on B.
+- [ ] **Step 2: memory (reworked)** — the app reads its real heap and, near the 4 GiB limit, asks the student
+  to download results and reload; replaces the predicted peak (~1 GB too high on a fresh page, too low
+  in a long session, blind to the ~2x zip size of a stack download).
 - [ ] **Step 3: sliced, cancellable acquisitions** — stacks recorded in slices with time remaining and
   *Cancel* (a cancelled stack is discarded).
-- [ ] **Step 4: U11 / U14 / U15** — proposals with numbers (U15 badge first: depth-step builds of
-  5-22 s native still make focusing flip to the preview).
+- [x] **U15 badge** (`feat/u15-updating-badge`): "Preview – exact image coming…" on the image while it is
+  a preview; the preview keeps following the focus (user, 2026-12-22).
+- [ ] **Step 4: U11 / U14 / U15** — proposals with numbers (depth-step builds of 5-22 s native still make
+  focusing flip to the preview).
 - [ ] **Step 5: test budgets** — per-computer slow factor for timing tests; a stalled-frame check.
 - Out of scope: generation keys (single-threaded Pyodide), package restructure, physics changes.
 
@@ -220,6 +228,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
   README and metadata; Phase 2's "replace placeholders" item is closed.
 - U14/U15 options are chosen after measuring: Claude proposes one each, with numbers.
 - Speed work changes code only where students would notice it; small speed-ups that add up count.
+- U15: while the exact image is computed, the preview stays (it follows the focus knob at once) with a
+  badge on the image; the last exact image is not kept (2026-12-22).
 
 **Project and paper**
 - Licence: BSD-3-Clause for code, CC BY 4.0 for text, help copy and figures; copyright line "Copyright
@@ -241,7 +251,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
-- **Phase 1 step 1 + chunk widening** (2026-12-22): measurements (DESIGN §4); deep exact images ~2x faster.
+- **U15 preview badge + single-precision drawing** (2026-12-22): the live image says when it is a
+  preview; a long browser session no longer runs out of memory at 500 MB requests.
+- **Phase 1 step 1 + chunk widening** (#136, 2026-12-22): measurements (DESIGN §4); deep exact images ~2x faster.
 - **C1b part 2** (#135, 2026-12-20): scan zoom, direction and photon counting in the app, Nyquist readout.
 - **C1b part 1** (#132, 2026-12-20): zoom, bidirectional scan, photon counting, dye saturation, line
   integration in the engine; metadata and problem report.

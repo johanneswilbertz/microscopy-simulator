@@ -80,7 +80,7 @@ def _():
         illumination_schedule, illumination_time_s,
     )
     from microscope_sim.didactic_help import (
-        FOCUS_WARNINGS, HELP, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE,
+        FOCUS_WARNINGS, HELP, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_BADGE, PREVIEW_NOTE,
         DISPLAY_BLEACHING_NOTE, DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, RESULTS_EMPTY_NOTE, RESULTS_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
         RESULTS_MEMORY_NOTE, RESULTS_FRAME_NOTE, ACQUIRE_PLAN,
         TRANSMITTED_PROJECTION_NOTE, WAIT_MESSAGES, ZSTACK_WARNINGS, CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE,
@@ -116,8 +116,8 @@ def _():
         DISPLAY_CLIPPED_SIDES,
         EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
         IMMERSION_LIQUIDS, IMMERSION_WARNINGS, Image,
-        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, MEMORY_HEAVY_NOTE,
-        SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget, default_channels,
+        PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_BADGE, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
+        MEMORY_HEAVY_NOTE, SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget, default_channels,
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
@@ -239,7 +239,19 @@ def _(anywidget, traitlets):
           const barLine = document.createElement("div");
           barLine.style.cssText = "height:5px;margin-top:3px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.7)";
           bar.append(barLabel, barLine);
-          box.append(img, note, bar);
+          // Preview badge (U15): tells that the exact image at this focus is still coming.
+          const badge = document.createElement("div");
+          badge.style.cssText = "position:absolute;right:8px;top:8px;display:none;color:#fff;" +
+            "font:12px sans-serif;background:rgba(180,83,9,.85);padding:2px 6px;border-radius:3px";
+          const drawBadge = () => {
+            const [text, tip] = model.get("badge");
+            badge.textContent = text || "";
+            badge.title = tip || "";
+            badge.style.display = text ? "block" : "none";
+          };
+          model.on("change:badge", drawBadge);
+          drawBadge();
+          box.append(img, note, bar, badge);
           el.append(box);
           const drawBar = () => {
             const length_um = model.get("scale_bar_um");
@@ -349,6 +361,7 @@ def _(anywidget, traitlets):
         dragging = traitlets.Bool(False).tag(sync=True)
         scale_bar_um = traitlets.Float(0.0).tag(sync=True)  # 0 = hidden
         scale_bar_label = traitlets.Unicode("").tag(sync=True)
+        badge = traitlets.List(["", ""]).tag(sync=True)  # (text, tooltip) over the image; "" = hidden
 
     return (StageView,)
 
@@ -1421,7 +1434,7 @@ def _(
     auto_contrast_limits, compose_image, contact_focus_position_um, display_controls, display_range, field_of_view_um,
     focus_drive, frames_adu, get_manual_levels, manual_display_range, manual_range_label, microscope, mo, multi_channel,
     live_thumbnails, pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um,
-    set_manual_levels, settings, shown_frames, stage_view,
+    set_manual_levels, settings, shown_frames, stage_view, PREVIEW_BADGE, preview_reasons,
 ):
     camera = microscope.camera_for(settings)  # each microscope has its own camera
     _hilo = display_controls["hilo_lut"].value
@@ -1458,6 +1471,7 @@ def _(
     stage_view.widget.frame = {
         "src": png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
     }
+    stage_view.widget.badge = list(PREVIEW_BADGE) if preview_reasons else ["", ""]  # with its frame (U15)
     # The focus knobs stop where this objective touches the coverslip; `ack` tells
     # them the frame is done, so they may send the next focus position.
     focus_drive.widget.limit_um = contact_focus_position_um(presets.OBJECTIVES[settings.objective_name])
