@@ -81,3 +81,20 @@ def test_three_colors_at_63x_do_not_show_the_large_setup_warning():
         pass
     assert microscope.view_memory_mb(frames) > 400.0  # more than the cache budget ...
     assert not microscope.memory_heavy(frames)  # ... but far from the browser's limit
+
+
+def test_a_lens_in_the_wrong_medium_is_sampled_for_the_light_it_passes():
+    """A water lens in air passes NA 1.0 at most (steeper rays cannot cross the air gap), so its image
+    holds no finer detail: the grid is sampled for NA 1.0, not 1.20. Before, this one view held ~830 MB
+    (1280 px grid, 0.17 um planes) and long browser sessions ran out of memory. A matched lens keeps
+    its design NA."""
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=4000.0)
+    in_air = AcquisitionSettings(CELLS, "40x / 1.20 Water", 6.0, 1.0, 100.0, immersion_name="Air")
+    in_water = AcquisitionSettings(CELLS, "40x / 1.20 Water", 6.0, 1.0, 100.0, immersion_name="Water")
+    air_setup, water_setup = microscope._imager_key(in_air, "EGFP")[0], microscope._imager_key(in_water, "EGFP")[0]
+    assert air_setup.sampling_numerical_aperture == pytest.approx(1.0)
+    assert water_setup.sampling_numerical_aperture == pytest.approx(1.20)
+    assert air_setup.internal_padded_size_px < water_setup.internal_padded_size_px
+    assert air_setup.z_step_um > water_setup.z_step_um
+    microscope.acquire(in_air)
+    assert microscope._imagers.memory_mb < 300.0

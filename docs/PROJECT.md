@@ -19,8 +19,8 @@ in the [README](../README.md).
 
 - **`main`:** everything up to PR #135 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4).
-- **Open branch:** `feat/u15-updating-badge`, the preview badge and single-precision drawing (§3.1).
-- **Next:** the engine choice counting depth steps, then the reworked step 2 (§3.1).
+- **Open branch:** `perf/engine-choice-depth-steps`, wrong-medium lenses sampled for the NA they pass (§3.1).
+- **Next:** the reworked step 2, the real-heap note (§3.1).
 - **Tests:** native ~890 passed, ~39 skipped; browser ~35. On computer B a few timing tests fail also on
   `main` (§4), and the spinning disk's 40x water lens in air takes ~400 s in the browser there (over the
   test's 300 s limit; it passes in CI).
@@ -72,8 +72,9 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 - [x] **Single-precision drawing** (`feat/u15-updating-badge`): `rasterize` draws in float32 without a
   copy; a long browser session no longer fails with "Unable to allocate 500 MiB" (browser suite on B:
   10 failed → 2 timeouts).
-- [ ] **Engine choice counts depth steps** — the 40x/1.20 W lens in air keeps the exact engine plus 2-4
-  depth steps of full tables (718 MB, 78 s native; in water 151 MB); also the 300 s browser timeouts on B.
+- [x] **Wrong-medium lenses sampled for the NA they pass** (`perf/engine-choice-depth-steps`): a water lens
+  in air (NA 1.20 -> 1.0) gets a 640 px grid and 0.29 um planes: 829 -> 161 MB, images identical but a
+  sub-photon pixel checkerboard. Fewer depth steps were tried first and rejected: visible (6-57 % rms).
 - [ ] **Step 2: memory (reworked)** — the app reads its real heap and, near the 4 GiB limit, asks the student
   to download results and reload; replaces the predicted peak (~1 GB too high on a fresh page, too low
   in a long session, blind to the ~2x zip size of a stack download).
@@ -127,7 +128,8 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 
 ### 3.5 Backlog: physics and text cleanup (one branch, any time)
 
-- [ ] **P5** Far-defocus blur uses the design NA (2.7x too wide for an oil lens in air).
+- [ ] **P5** Far-defocus blur uses the design NA (2.7x too wide for an oil lens in air). The grid already uses
+  the NA the medium passes (`ImagingSetup.sampling_numerical_aperture`, 2026-12-22).
 - [ ] **P7** The Hi/Lo "Lo" colour is unreachable (offset 100 ADU); mark pixels at the offset.
 - [ ] **P8** The immersion-mismatch model removes the focus shift (documented simplification).
 - [ ] **P9** Text fixes: `liquid_on_dry_lens` says "oil" also for water; `FOCUS_RANGE_UM` comment;

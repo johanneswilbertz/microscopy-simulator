@@ -69,7 +69,9 @@ import numpy as np
 import scipy.fft as sfft  # keeps float32 in single precision (numpy.fft promotes to double)
 
 from microscope_sim import optics
-from microscope_sim.aberrations import has_depth_aberration, is_matched, usable_numerical_aperture
+from microscope_sim.aberrations import (
+    effective_numerical_aperture, has_depth_aberration, is_matched, usable_numerical_aperture,
+)
 from microscope_sim.confocal import ConfocalOptics, confocal_profile_steps, gaussian_confocal
 from microscope_sim.depth import add_scattered_glow, blend, detected_ballistic_fraction
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
@@ -120,6 +122,13 @@ class ImagingSetup:
                                          self.sample_index)
 
     @property
+    def sampling_numerical_aperture(self) -> float:
+        """NA the image grid is sampled for: the design NA, or less if the medium under the lens cuts it
+        (a water lens in air: 1.20 -> 1.0; no light beyond crosses the gap, so a finer grid would only
+        cost memory and time). The sample's own limit (an oil lens into water) is not used here."""
+        return effective_numerical_aperture(self.objective, self.lens_medium or self.objective.immersion)
+
+    @property
     def depth_travel_um(self) -> float:
         return self.depth_travel_waves * self.emission_wavelength_nm / 1000.0
 
@@ -139,11 +148,12 @@ class ImagingSetup:
         """Internal sub-pixels per camera pixel along x and y.
 
         Chosen so the internal pixel is at most MAX_UNDERSAMPLING times the
-        strict Nyquist pixel lambda / (4 NA).
+        strict Nyquist pixel lambda / (4 NA), with the NA the medium under the lens lets through
+        (`sampling_numerical_aperture`).
         """
         if not self.allow_subpixels:
             return 1
-        nyquist_nm = self.emission_wavelength_nm / (4 * self.objective.numerical_aperture)
+        nyquist_nm = self.emission_wavelength_nm / (4 * self.sampling_numerical_aperture)
         return max(1, math.ceil(self.pixel_size_nm / (MAX_UNDERSAMPLING * nyquist_nm)))
 
     @property
@@ -156,8 +166,9 @@ class ImagingSetup:
 
     @property
     def z_step_um(self) -> float:
+        """Axial Nyquist step / axial_oversampling, with `sampling_numerical_aperture`."""
         nyquist_um = optics.axial_nyquist_step_um(
-            self.emission_wavelength_nm, self.objective.numerical_aperture,
+            self.emission_wavelength_nm, self.sampling_numerical_aperture,
             self.objective.immersion.refractive_index,
         )
         return nyquist_um / self.axial_oversampling
