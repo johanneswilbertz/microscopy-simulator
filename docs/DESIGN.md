@@ -341,7 +341,15 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   (500 + 250 MB at once for 40 planes of 1280²); drawn in float32 without the copy: 2.63 / 3.09 GB at
   the same points, no allocation failure, but the heap still reached 4.29 GB at the LED-microscope step.
 - 40x/1.20 W in air, fixed cells (native): exact engine + 2 depth steps, 718 MB, 78 s, brief peak 1.55 GB;
-  in water the slab engine, 151 MB, 13 s.
+  in water the slab engine, 151 MB, 13 s. The grid was sampled for the design NA 1.20 (1280 px, 0.17 um
+  planes) although no light beyond NA 1.0 crosses the air gap. Now `sampling_numerical_aperture` (the NA
+  the medium under the lens passes; the sample's own limit is not used, so matched lenses and thick
+  specimens are unchanged): 640 px, 0.29 um, 829 -> 161 MB, 23 -> 16 s for two focus positions; 63x oil
+  in air 276 -> 137 MB. Images: total light equal, differences <= 0.8 % of the peak except a pixel
+  checkerboard of <= 1.9 photons (peak 140, shot noise ~5.5) from the dropped 2x2 sub-pixels.
+- Rejected: counting depth steps from the lens's own aberration (2-19 waves rms in a wrong medium) gave
+  1 step instead of 3-4, but the images changed visibly (6-57 % rms of the contrast): the depth and gap
+  aberrations are both spherical and add up, so a few tenths of a wave still reshape the spot.
 
 ## 5. Design notes for features not yet built
 
