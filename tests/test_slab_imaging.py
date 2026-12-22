@@ -140,3 +140,27 @@ def test_stored_plane_spectra_keep_every_frequency_to_half_float_precision():
     restored = _unpack(packed, scales / np.array([1.0, 1e6, 1e-6]))
     assert np.abs(restored - spectra).max(axis=(1, 2)).max() < 1e-3 * 1e4
     assert np.all(np.abs(restored - spectra) <= 1e-3 * np.abs(spectra) + 1e-12 * 1e4)
+
+
+def test_focusing_through_a_deep_block_draws_each_plane_chunk_only_a_few_times(monkeypatch):
+    """U14/U15: as the focus approaches a chunk of planes it needs a wider band of their spectra, and
+    redrawing them is the slow part (~10 redraws per chunk at 63x, 60-80 um deep). Widened chunks are
+    drawn CHUNK_BAND_GROWTH times wider, so each is drawn a few times only; the images stay the same."""
+    setup = ImagingSetup(OBJECTIVES["63x / 1.40 Oil"], 520.0, image_size_px=128, padding_px=32)
+    specimen = _phantom(setup, 60.0, n_points=5000, n_ellipsoids=0)
+    plan = plan_slab(setup, 60.0, exact_limit_mb=0.0)
+    walker = SlabImager(setup, specimen, plan, focus_range_um=(0.0, 60.0))
+    fresh = SlabImager(setup, specimen, plan, focus_range_um=(0.0, 60.0))
+    draws: dict[int, int] = {}
+    real_chunk = SlabImager._chunk
+
+    def counting_chunk(self, index, band):
+        if self is walker and not (index in self._chunks and self._chunks[index][0] >= band):
+            draws[index] = draws.get(index, 0) + 1
+        return real_chunk(self, index, band)
+
+    monkeypatch.setattr(SlabImager, "_chunk", counting_chunk)
+    for z_um in np.arange(0.0, 30.01, 1.0):
+        walker.image_at(z_um)
+    assert max(draws.values()) <= 3  # 8 when each chunk was redrawn just as wide as needed
+    assert np.array_equal(walker.image_at(30.0), fresh.image_at(30.0))

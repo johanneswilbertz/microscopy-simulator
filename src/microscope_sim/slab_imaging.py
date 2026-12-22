@@ -130,6 +130,10 @@ HAZE_NODE_SPACING = 0.03  # relative spacing of the defocus nodes of the haze OT
 HAZE_FREQUENCY_NODES = 256
 CONFOCAL_NODE_BATCH = 16  # confocal haze nodes of the diffraction regime computed together (one step)
 CHUNK_PLANES = 8  # near planes drawn and transformed at once
+# A chunk that must be redrawn with a wider band (the focus came closer) is drawn this many times wider
+# (up to the full band): drawing it is the slow part, and a stack or focus moving through a deep
+# specimen widens every chunk step by step (measured: ~10 redraws per chunk at 63x, 60-80 um deep).
+CHUNK_BAND_GROWTH = 2.0
 COARSE_BLOCK_PLANES = 32  # coarse haze planes drawn and transformed at once (limits temporary memory)
 EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imaging.py)
 # Thick specimens keep the exact imager only while it is this cheap; above, the cheaper of the
@@ -746,6 +750,8 @@ class SlabImager:
         if index in self._chunks and self._chunks[index][0] >= band:
             self._chunks.move_to_end(index)
             return self._chunks[index]
+        if index in self._chunks:  # widened: leave room for the next few focus steps
+            band = min(self._top, max(band, int(math.ceil(self._chunks[index][0] * CHUNK_BAND_GROWTH))))
         s, dz_um = self.setup, self.setup.z_step_um
         planes_um = self.z_planes_um[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
         part = self._specimen.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um)
