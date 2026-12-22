@@ -623,7 +623,10 @@ def rasterize(
     z_planes_um = np.asarray(z_planes_um, dtype=float)
     dz_um = float(z_planes_um[1] - z_planes_um[0]) if z_planes_um.size > 1 else 1.0
     grid = _Grid(pixel_size_nm / 1000.0, size_px, float(z_planes_um[0]), dz_um, z_planes_um.size)
-    volume = np.zeros((grid.n_z, size_px, size_px), dtype=np.float64)
+    # Drawn in single precision (rounding ~1e-7, invisible) and returned without a copy: in double precision
+    # a 40-plane 1280-pixel grid briefly needed 500 MB plus its 250 MB single-precision copy, and late in a
+    # long browser session that 500 MB request failed ("Unable to allocate 500 MiB"; DESIGN §4, Phase 1).
+    volume = np.zeros((grid.n_z, size_px, size_px), dtype=np.float32)
     for ellipsoid in specimen.ellipsoids:
         if _overlaps_grid(ellipsoid, grid):
             _deposit_ellipsoid(volume, ellipsoid, grid)
@@ -640,7 +643,7 @@ def rasterize(
         _deposit_spheres(volume, spheres, grid)
     for layer in specimen.layers:
         _deposit_layer(volume, layer, grid)
-    return volume.astype(np.float32)
+    return volume
 
 
 def peak_column_density_per_um2(

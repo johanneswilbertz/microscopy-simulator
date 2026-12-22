@@ -334,6 +334,14 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   chunk is now drawn `CHUNK_BAND_GROWTH` = 2x wider: 206 draws; 60-80 µm stack 237 → 132 s; full stack
   985 → 711 s; exact image below 60 µm 16.3 → 8.9 s (median); memory +4 % (684 → 712 MB); images
   bit-identical.
+- **Long browser session** (the whole browser suite in one page, heap after each test): 406 MB at start,
+  1.6 GB after all specimens, lenses and cubes, 2.85 GB after the immersion test (the engines then hold
+  only ~200 MB: the heap keeps every brief peak), 4.08 GB by the point-scan tests; then 500 MB requests
+  failed. The same on the build before #136. `rasterize` drew in float64 and copied to float32
+  (500 + 250 MB at once for 40 planes of 1280²); drawn in float32 without the copy: 2.63 / 3.09 GB at
+  the same points, no allocation failure, but the heap still reached 4.29 GB at the LED-microscope step.
+- 40x/1.20 W in air, fixed cells (native): exact engine + 2 depth steps, 718 MB, 78 s, brief peak 1.55 GB;
+  in water the slab engine, 151 MB, 13 s.
 
 ## 5. Design notes for features not yet built
 
