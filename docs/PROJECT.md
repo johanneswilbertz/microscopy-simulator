@@ -15,12 +15,12 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-20 on computer B.*
+*Last updated: 2026-12-22 on computer B.*
 
-- **`main`:** everything up to PR #134 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b part 1, the docs cleanup, G4).
-- **Open branch:** `feat/c1b-scan-ui`, C1b part 2 (the scan controls in the app).
-- **Next:** ask the user which candidate from §3.2.
+- **`main`:** everything up to PR #135 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4).
+- **Open branch:** `perf/u14-plane-cache`, Phase 1 measurements and the first speed fix (§3.1).
+- **Next:** Phase 1 step 2 (memory prediction) or the U15 "updating" badge; ask the user.
 - **Tests:** native ~890 passed, ~39 skipped; browser ~35. On computer B a few timing tests fail also on
   `main` (§4), and the spinning disk's 40x water lens in air takes ~400 s in the browser there (over the
   test's 300 s limit; it passes in CI).
@@ -60,12 +60,23 @@ real imaging consequence**, visible in the image. (This replaces the original SP
 
 ## 3. Roadmap
 
-### 3.1 Now
+### 3.1 Now: Phase 1, speed and memory (agreed 2026-12-20)
 
-- [x] **C1b part 2** (`feat/c1b-scan-ui`) — the scan details in the app, behind *Show all*: detection
-  mode, scan direction and zoom on the Detector page (gain and offset greyed while counting); help entries;
-  the pixel at the sample against the Nyquist pixel; frame time with the direction; *Details* with zoom,
-  direction, counting and the saturated signal; a browser test.
+Phase 2 (physics validity) shrank to: label placeholders as typical values, fix the specimen help text
+("depth aberrations are not simulated" is wrong), flag the 40x W working distance, `schema_version` in
+the metadata with a contract test. Phase 3 (education, guided challenges) comes last.
+
+- [x] **Step 1: measure** (DESIGN §4, Phase 1): browser heap vs prediction, deep stacks, focusing, zoom
+  and saturation steps. Time at depth is the problem, not memory.
+- [x] **Plane chunks drawn wider when widened** (`perf/u14-plane-cache`): deep exact images ~2x faster.
+- [ ] **Step 2: memory** — `memory_report()`; correct the predicted peak (it is ~1 GB too high, and it
+  misses the ~2x zip size of a stack download); keep the 3 GB warning, block only near the real limit.
+- [ ] **Step 3: sliced, cancellable acquisitions** — stacks recorded in slices with time remaining and
+  *Cancel* (a cancelled stack is discarded).
+- [ ] **Step 4: U11 / U14 / U15** — proposals with numbers (U15 badge first: depth-step builds of
+  5-22 s native still make focusing flip to the preview).
+- [ ] **Step 5: test budgets** — per-computer slow factor for timing tests; a stalled-frame check.
+- Out of scope: generation keys (single-threaded Pyodide), package restructure, physics changes.
 
 ### 3.2 Next candidates (ask the user which)
 
@@ -98,10 +109,12 @@ real imaging consequence**, visible in the image. (This replaces the original SP
 - [ ] **U11** Background work runs in 400 ms slices, so a click can wait ~0.4 s. Lower the slice or
   pause it during input.
 - [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
-- [ ] **U14** Deep Z-stacks are slow (0-100 µm, 63x oil, 2 channels: ~3.5 min). Options: build all
+- [ ] **U14** Deep Z-stacks are slow (zebrafish 0-100 µm, 63x oil, 2 channels, 2 µm steps: 711 s
+  native after the chunk fix, was 985 s; about half is depth-step optics). Options: build all
   depth steps before recording, share depth steps between dyes, coarser steps for stacks, keep built
   steps, show remaining time with *Cancel*.
-- [ ] **U15** Focusing through a thick sample flips between preview and final image. Options: keep the
+- [ ] **U15** Focusing through a thick sample flips between preview and final image (24 of 50 moves of
+  2 µm in the zebrafish; an exact image below 60 µm takes ~9 s native and blocks the app). Options: keep the
   last exact image with an "updating" badge, debounce, prefetch depth steps, better preview.
 
 ### 3.5 Backlog: physics and text cleanup (one branch, any time)
@@ -199,6 +212,15 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - Transmitted light: separate phase objectives (Ph1-Ph3), condenser turret, positive phase contrast,
   DIC with a bias slider, motorised analyzer swap (+0.5 s) in multi-channel.
 
+**Phase 1 (2026-12-20)**
+- A cancelled Z-stack is discarded: nothing goes to Results; the light dose already given stays.
+- Memory: keep the 3 GB "Large setup" warning; block only what is predicted to exceed the real limit,
+  with an explanation.
+- Placeholder hardware values are labelled as "typical values" (datasheet or literature) in the app,
+  README and metadata; Phase 2's "replace placeholders" item is closed.
+- U14/U15 options are chosen after measuring: Claude proposes one each, with numbers.
+- Speed work changes code only where students would notice it; small speed-ups that add up count.
+
 **Project and paper**
 - Licence: BSD-3-Clause for code, CC BY 4.0 for text, help copy and figures; copyright line "Copyright
   (c) 2026 Johannes Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)".
@@ -219,7 +241,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
-- **C1b part 2** (2026-12-20): scan zoom, direction and photon counting in the app, Nyquist readout.
+- **Phase 1 step 1 + chunk widening** (2026-12-22): measurements (DESIGN §4); deep exact images ~2x faster.
+- **C1b part 2** (#135, 2026-12-20): scan zoom, direction and photon counting in the app, Nyquist readout.
 - **C1b part 1** (#132, 2026-12-20): zoom, bidirectional scan, photon counting, dye saturation, line
   integration in the engine; metadata and problem report.
 - **Docs cleanup** (#133, 2026-12-20): six planning files merged into PROJECT.md and DESIGN.md.

@@ -310,6 +310,31 @@ details; C2b and C1c optional/later.
 Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk shows the widefield haze
 × ~0.9 % (crosstalk).
 
+**Phase 1 measurements** (2026-12-20/22, computer B; browser = headless Edge, the worker's Pyodide heap
+`HEAPU8.buffer.byteLength`, fresh page per view; predicted = the app's own `predicted_browser_peak_mb`).
+
+| Browser view (63x oil, all channels) | Real heap | Predicted peak | Exact image after |
+|---|---|---|---|
+| start-up (fixed cells) | 406 MB | 410 MB | — |
+| zebrafish, focus 101.5 µm | 1514 MB | 2537 MB | ~24 min |
+| worm, focus 41.5 µm | 1199 MB | 2155 MB | ~11 min |
+| bead block, focus 61.5 µm | 1406 MB | 2362 MB | ~12 min |
+
+- A 600-frame stack (fixed cells, 3 × 200 planes) recorded in 30 s: heap 584 → 956 MB; its download (zip
+  315 MB) → 1606 MB, i.e. ~2x the zip size on top, which the prediction does not count.
+- So the prediction is ~1 GB too high, and even view + stack + download (~2.5 GB) stays far below 4.3 GB.
+- Native, zebrafish 63x, GFP + mCherry: stack 0-100 µm in 2 µm steps 985 s (depth-step optics 466 s,
+  frames 516 s). Focusing to 100 µm in 2 µm steps: 24 of 50 moves need a preview (5-22 s of optics
+  each); an exact image below 60 µm takes ~16 s even with the optics ready. 2 s pauses (background
+  prefetch) did not help.
+- Point scan 63x, native: each new zoom step costs 7-17 s of optics (returning to zoom 1 rebuilt it,
+  14 s); each new saturation step 14-21 s (from ~0.03 mW; the default 5 µW stays linear).
+- **Plane chunks** (`slab_imaging.SlabImager._chunk`): a chunk is redrawn whenever a nearer focus needs a
+  wider band of its spectra; at 60-80 µm 90 chunks were drawn 964 times (58 % of the time). A widened
+  chunk is now drawn `CHUNK_BAND_GROWTH` = 2x wider: 206 draws; 60-80 µm stack 237 → 132 s; full stack
+  985 → 711 s; exact image below 60 µm 16.3 → 8.9 s (median); memory +4 % (684 → 712 MB); images
+  bit-identical.
+
 ## 5. Design notes for features not yet built
 
 ### 5.1 N1: live cell with single mRNAs (MS2 / MCP-GFP)
