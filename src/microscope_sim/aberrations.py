@@ -55,6 +55,7 @@ of travel, ~11 % at 100 um); it is lost, next to a ~90 % fall of the peak.
 """
 
 from collections.abc import Callable
+from functools import lru_cache
 
 import numpy as np
 
@@ -139,6 +140,7 @@ def _depth_path_per_um(lens_medium: ImmersionMedium, na_eff: float):
     return lambda rho: -np.sqrt(n_lens**2 - (na_eff * np.asarray(rho, dtype=float)) ** 2)
 
 
+@lru_cache(maxsize=64)  # a least-squares fit, asked for thousands of times while focusing at depth
 def best_focus_scale(objective: Objective, lens_medium: ImmersionMedium, sample_index: float | None = None) -> float:
     """Focal-plane depth per um of objective travel, z / t, from the least-squares best focus (item 4).
 

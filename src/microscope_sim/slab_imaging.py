@@ -110,7 +110,7 @@ from .confocal import (
     diffraction_confocal_transfer, diffraction_confocal_transfers, far_confocal_transfer, pinhole_radius_nm,
 )
 from .psf import PSF_TAIL_RADII, radial_psf
-from .sampling import cubic_weights
+from .sampling import cubic_weights, linear_weights
 from .specimens import Specimen, add_bead_spectra, rasterize
 
 OUT_OF_BAND_CONTRAST = 0.005  # fine-detail contrast a plane may lose when it joins the haze
@@ -524,6 +524,14 @@ def _add_sub_band(total: np.ndarray, spectrum: np.ndarray, half_otf: np.ndarray)
         total[total.shape[0] - negative:, :band] += spectrum[band:] * half_otf[negative:0:-1]
 
 
+def focus_weights(specimen: Specimen):
+    """How a thick specimen's frame is interpolated between its focus images (each sums hundreds of
+    planes): linearly for tissue (2 images per frame instead of 4: focusing and Z-stacks ~30 % faster,
+    images within 0.04 % of cubic, zebrafish / worm 63x), cubically if it holds point sources, beads or
+    point clouds (one near focus changes steeply: linear would dim its peak by up to ~3 %, DESIGN §4)."""
+    return cubic_weights if specimen.beads or specimen.clouds else linear_weights
+
+
 class SlabImager:
     """Widefield images of a thick specimen (same use as imaging.WidefieldImager)."""
 
@@ -537,6 +545,7 @@ class SlabImager:
         half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
         self._specimen = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=half_um + 1.0)
         self._exact_beads = self._beads_on_grid(half_um)
+        self._focus_weights = focus_weights(specimen)
         self._near_reach = int(math.ceil(plan.reach_um / setup.z_step_um))
         size = setup.internal_padded_size_px
         self._top = band_rows(setup)
@@ -602,8 +611,8 @@ class SlabImager:
         return step in self._steps
 
     def steps_at(self, z_focus_um: float) -> set[int]:
-        """Depth steps an image at this focus needs (its 4 cubic lattice neighbours)."""
-        first, weights = cubic_weights(z_focus_um / self.setup.z_step_um)
+        """Depth steps an image at this focus needs (its lattice neighbours, see `image_at`)."""
+        first, weights = self._focus_weights(z_focus_um / self.setup.z_step_um)
         return {step for k in range(first, first + len(weights)) for step, _ in self._pairs(k)}
 
     def _pairs(self, k: int) -> list[tuple[int, float]]:
@@ -904,7 +913,7 @@ class SlabImager:
 
     def ready_at(self, z_focus_um: float) -> bool:
         """True if the image at this focus needs no new computation."""
-        first, weights = cubic_weights(z_focus_um / self.setup.z_step_um)
+        first, weights = self._focus_weights(z_focus_um / self.setup.z_step_um)
         return all(first + i in self._image_cache for i in range(len(weights)))
 
     def prefetch(self, near_um: float, max_planes: int = 1) -> int:
@@ -936,13 +945,13 @@ class SlabImager:
 
     def image_at(self, z_focus_um: float) -> np.ndarray:
         """Widefield image (image_size_px x image_size_px) with focus at z_focus_um
-        (cubic interpolation between the 4 nearest lattice positions, as in imaging.py)."""
+        (interpolated between the nearest lattice positions, `focus_weights`)."""
         low_um, high_um = self.focus_range_um
         if not low_um - 1e-9 <= z_focus_um <= high_um + 1e-9:
             raise ValueError(f"Focus {z_focus_um} µm outside range {low_um:.2f}..{high_um:.2f} µm")
         position = z_focus_um / self.setup.z_step_um
         if abs(position - round(position)) < 1e-6:
             return self._image_at_lattice(int(round(position)))
-        first, weights = cubic_weights(position)
+        first, weights = self._focus_weights(position)
         image = sum(w * self._image_at_lattice(first + i) for i, w in enumerate(weights))
         return np.asarray(image, dtype=np.float32)

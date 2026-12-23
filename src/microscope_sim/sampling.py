@@ -22,3 +22,13 @@ def cubic_weights(position: float) -> tuple[int, np.ndarray]:
         (t**3 - t**2) / 2,
     ])
     return k - 1, weights
+
+
+def linear_weights(position: float) -> tuple[int, np.ndarray]:
+    """Linear weights (first_index, 2 weights) for a fractional lattice position, as `cubic_weights`
+    (exact for linear functions; error ~dz^2). Used between the focus images of thick tissue
+    (slab_imaging.focus_weights).
+    """
+    k = int(np.floor(position))
+    t = position - k
+    return k, np.array([1.0 - t, t])

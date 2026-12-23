@@ -47,7 +47,7 @@ from .imaging import (
 )
 from .slab_imaging import (
     DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
-    SlabOptics, haze_max_offset, quick_plan, specimen_thickness_um,
+    SlabOptics, focus_weights, haze_max_offset, quick_plan, specimen_thickness_um,
 )
 from .confocal import (
     AIRY_UNIT_FACTOR, ConfocalOptics, pinhole_au_from_um, pinhole_signal_fraction, saturated_signal_fraction,
@@ -799,13 +799,15 @@ class VirtualMicroscope:
         return self._imagers.step_builder(key, self._step_defocus_um(settings, label, key), group)
 
     def _needed_steps(self, settings: AcquisitionSettings, label: str) -> set[int]:
-        """Depth steps >= 1 blended into one dye's image at the current focus (its 4 cubic lattice
-        neighbours, as `image_at` interpolates)."""
+        """Depth steps >= 1 blended into one dye's image at the current focus (its lattice neighbours, as
+        `image_at` interpolates: cubic, a thick specimen's as slab_imaging.focus_weights)."""
         steps, um_per_wave = self._depth(settings, label)
         if steps.size == 1:
             return set()
         dz_um = self._imager_key(settings, label)[0].z_step_um
-        first, weights = cubic_weights(self._focus_edge_um(settings)[0] / dz_um)
+        thick = slab_plan(*self._optics_key(settings, label)) is not None
+        weights_at = focus_weights(self.dye_specimen(settings.specimen_name, label)) if thick else cubic_weights
+        first, weights = weights_at(self._focus_edge_um(settings)[0] / dz_um)
         return {step for k in range(first, first + len(weights))
                 for step, _ in blend(steps, max(k * dz_um, 0.0) / um_per_wave) if step > 0}
 

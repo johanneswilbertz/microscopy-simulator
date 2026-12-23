@@ -9,8 +9,9 @@ from microscope_sim.imaging import ImagingSetup, WidefieldImager
 from microscope_sim.presets import OBJECTIVES
 from microscope_sim.slab_imaging import (
     GEOMETRIC_WAVES, SlabImager, _diffraction_transfer, _geometric_transfer, _pack, _unpack, defocus_waves,
-    haze_transfer, plan_slab,
+    focus_weights, haze_transfer, plan_slab,
 )
+from microscope_sim.sampling import cubic_weights, linear_weights
 from microscope_sim.specimens import Bead, Ellipsoid, PointCloud, Specimen, rasterize
 
 
@@ -164,3 +165,18 @@ def test_focusing_through_a_deep_block_draws_each_plane_chunk_only_a_few_times(m
         walker.image_at(z_um)
     assert max(draws.values()) <= 3  # 8 when each chunk was redrawn just as wide as needed
     assert np.array_equal(walker.image_at(30.0), fresh.image_at(30.0))
+
+
+def test_tissue_frames_blend_two_focus_images_and_point_sources_four():
+    """Tissue: a frame between two focus lattice positions is their linear blend (2 images: faster focusing
+    and stacks); with beads or point clouds the cubic blend of 4 (a point near focus changes too steeply)."""
+    setup = ImagingSetup(OBJECTIVES["40x / 0.75 Dry"], 520.0, image_size_px=128, padding_px=32)
+    tissue = Specimen("tissue", ellipsoids=_phantom(setup, 30.0, n_points=0).ellipsoids)
+    imager = SlabImager(setup, tissue, plan_slab(setup, 30.0, exact_limit_mb=0.0), focus_range_um=(0.0, 30.0))
+    k = int(12.3 // setup.z_step_um)
+    t = 12.3 / setup.z_step_um - k
+    blend = (1 - t) * imager._image_at_lattice(k) + t * imager._image_at_lattice(k + 1)
+    np.testing.assert_allclose(imager.image_at(12.3), blend, rtol=0, atol=1e-5 * blend.max())
+    assert focus_weights(tissue) is linear_weights
+    assert focus_weights(_phantom(setup, 30.0, n_points=10, n_ellipsoids=0)) is cubic_weights
+    assert focus_weights(Specimen("beads", beads=(Bead((0.0, 0.0, 5.0), 1000.0),))) is cubic_weights

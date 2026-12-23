@@ -67,7 +67,7 @@ from functools import lru_cache
 from typing import Iterator
 
 import numpy as np
-from scipy.special import j0
+from scipy.special import j0, j1
 
 from .aberrations import pupil_phase
 from .confocal import confocal_row_steps, pinhole_radius_nm
@@ -83,11 +83,13 @@ from .slab_imaging import (
 
 WINDOW_MARGIN_HALF_WIDTHS = 2.0  # the candidate range reaches this many W beyond the caustic
 WINDOW_GROWTH = 0.5  # a candidate range whose end still has fine detail grows by this share of its length
-HALO_BIN_UM = 0.05  # radial bins of the geometric halo beyond the exact core
+HALO_BIN_UM = 0.05  # rings of the geometric halo beyond the exact core: this wide near it, at least
+HALO_BIN_GROWTH = 0.002  # ... and this share of their radius farther out (the halo is smooth there)
 HALO_MAX_F_PER_UM = 2.0  # the halo's transfer is evaluated up to here (beyond: < 0.001 of the light)
-HALO_MAX_BINS = 65536  # radial bins of the halo at most (coarser for halos wider than ~3 mm)
-HALO_BLOCK_VALUES = 8_000_000  # bins x planes of the halo at a time (64 MB; the app's cases: one block)
+HALO_MAX_BINS = 8192  # rings of the halo at most (wider rings for halos wider than ~centimetres)
+HALO_BLOCK_VALUES = 2_000_000  # rings x planes, and rings x frequencies, of the halo at a time (16 MB)
 RADIAL_PIECE_PLANES = 16  # profiles Hankel-transformed in one piece of work (~0.25 s at 63x)
+HANKEL_MATRIX_MAX_MB = 64.0  # one Bessel matrix serves all profiles up to this size (63x: ~10 MB)
 FREQUENCY_NODES_PER_BIN = 3  # radial OTF nodes per fine grid frequency bin
 RAY_SAMPLES = 2048  # pupil radii of the geometric haze
 
@@ -108,15 +110,56 @@ def _ray_error_um(setup: ImagingSetup, wavelength_nm: float) -> tuple[np.ndarray
     return rho, slope * (wavelength_nm / 1000.0) / (2.0 * np.pi * setup.usable_numerical_aperture)
 
 
+def _ring_areas_um2(r_um: np.ndarray) -> np.ndarray:
+    """Area of each sample's ring on r_j = j * step: 2 pi r_j step (the center sample: its disk of radius
+    step / 2)."""
+    step_um = r_um[1] - r_um[0]
+    return np.where(r_um == 0.0, np.pi * (step_um / 2.0) ** 2, 2.0 * np.pi * r_um * step_um)
+
+
 def _hankel_rows(f_per_um: np.ndarray, r_um: np.ndarray, rows: np.ndarray) -> np.ndarray:
     """2D Fourier transforms (n_rows, n_f) of radial profiles on r_j = j * step: each sample weighted by
-    its ring's area 2 pi r_j step (the center sample: its disk of radius step / 2)."""
-    step_um = r_um[1] - r_um[0]
-    area = np.where(r_um == 0.0, np.pi * (step_um / 2.0) ** 2, 2.0 * np.pi * r_um * step_um)
-    weighted = (rows * area).T
+    its ring's area (`_ring_areas_um2`)."""
+    weighted = (rows * _ring_areas_um2(r_um)).T
     block = max(16, int(2e6 // r_um.size))  # frequencies per Bessel matrix: <= 16 MB of temporary memory
     return np.concatenate([(j0(2.0 * np.pi * np.multiply.outer(f_per_um[i:i + block], r_um)) @ weighted).T
                            for i in range(0, f_per_um.size, block)], axis=1)
+
+
+def _hankel_matrix_steps(f_per_um: np.ndarray, r_um: np.ndarray) -> Iterator[np.ndarray | None]:
+    """The matrix (n_r, n_f) of `_hankel_rows`, ring area x J0(2 pi f r), so that rows @ matrix are the
+    transforms: built once for all profiles (the Bessel values cost ~20x the product), in pieces of
+    <= 16 MB (yields None after each, then the matrix)."""
+    area = _ring_areas_um2(r_um)[:, None]
+    matrix = np.empty((r_um.size, f_per_um.size))
+    block = max(16, int(2e6 // r_um.size))
+    for i in range(0, f_per_um.size, block):
+        matrix[:, i:i + block] = j0(2.0 * np.pi * np.multiply.outer(r_um, f_per_um[i:i + block])) * area
+        yield None
+    yield matrix
+
+
+def _transfer_pieces(h: np.ndarray, halo: np.ndarray, f_per_um: np.ndarray, r_um: np.ndarray,
+                     confocal: bool) -> Iterator[np.ndarray | None]:
+    """Radial OTFs (n_defocus, n_f) of the core profiles h plus the halo, normalized by the plane's light,
+    in pieces of RADIAL_PIECE_PLANES (yields None after each, then the result). One Bessel matrix serves
+    every piece unless it would exceed HANKEL_MATRIX_MAX_MB (then each piece builds its own)."""
+    matrix = None
+    if r_um.size * f_per_um.size * 8 <= HANKEL_MATRIX_MAX_MB * 1e6:
+        for matrix in _hankel_matrix_steps(f_per_um, r_um):
+            if matrix is None:
+                yield None
+    area = _ring_areas_um2(r_um)
+    transfers = np.empty((h.shape[0], f_per_um.size))
+    for start in range(0, h.shape[0], RADIAL_PIECE_PLANES):
+        part = slice(start, start + RADIAL_PIECE_PLANES)
+        light = h[part] @ area + halo[part, 0]
+        transform = h[part] @ matrix if matrix is not None else _hankel_rows(f_per_um, r_um, h[part])
+        transfers[part] = transform + halo[part, 1:]
+        # widefield: exactly 1 in all; a confocal's light g <= 1 (an open pinhole may overshoot by ~0.1 %)
+        transfers[part] /= (np.maximum(light, 1.0) if confocal else light)[:, None]
+        yield None
+    yield transfers
 
 
 def _radial_step_nm(setup: ImagingSetup) -> float:
@@ -145,18 +188,45 @@ def core_radius_um(setup: ImagingSetup) -> float:
                               PIXEL_QUADRATURE_NODES) / 1000.0
 
 
-def _ray_density(setup: ImagingSetup, wavelength_nm: float, defocus_um: np.ndarray, bin_um: float,
-                 n_bins: int) -> np.ndarray:
-    """Geometric light per area (1 / um^2, all light = 1) on radial bins `bin_um` wide, (n_defocus, n_bins):
-    rays through pupil radius rho (uniform pupil, weight 2 rho d rho) landing at |dz tan(theta) - e(rho)|."""
+def _ray_density(setup: ImagingSetup, wavelength_nm: float, defocus_um: np.ndarray,
+                 edges_um: np.ndarray) -> np.ndarray:
+    """Geometric light per area (1 / um^2, all light = 1) in the rings between `edges_um`, (n_defocus,
+    n_rings): rays through pupil radius rho (uniform pupil, weight 2 rho d rho) landing at
+    |dz tan(theta) - e(rho)|; rays inside the first edge or beyond the last are not counted."""
     na, n = setup.usable_numerical_aperture, setup.sample_refractive_index
     rho, error_um = _ray_error_um(setup, wavelength_nm)
     r_um = np.abs(np.multiply.outer(defocus_um, na * rho / np.sqrt(n**2 - (na * rho) ** 2)) - error_um)
-    bins = np.minimum(np.rint(r_um / bin_um).astype(np.intp), n_bins - 1)
-    light = np.zeros((defocus_um.size, n_bins))
-    np.add.at(light, (np.arange(defocus_um.size)[:, None], bins), np.broadcast_to(2.0 * rho / rho.size, bins.shape))
-    centre_um = np.maximum(np.arange(n_bins) * bin_um, bin_um / 4.0)
-    return light / (2.0 * np.pi * centre_um * bin_um)
+    ring = np.searchsorted(edges_um, r_um, side="right") - 1
+    counted = (ring >= 0) & (ring < edges_um.size - 1)
+    light = np.zeros((defocus_um.size, edges_um.size - 1))
+    rows = np.broadcast_to(np.arange(defocus_um.size)[:, None], r_um.shape)
+    np.add.at(light, (rows[counted], ring[counted]), np.broadcast_to(2.0 * rho / rho.size, r_um.shape)[counted])
+    return light / (np.pi * np.diff(edges_um**2))
+
+
+def _halo_edges_um(core_um: float, reach_um: float) -> np.ndarray:
+    """Ring edges of the halo from the core out past `reach_um`: HALO_BIN_UM wide near the core, then
+    HALO_BIN_GROWTH of their radius (the halo is smooth far out; 63x oil deep in water: ~1800 rings
+    instead of 58 000 fixed ones). At most HALO_MAX_BINS rings (wider rings for wider halos)."""
+    growth = HALO_BIN_GROWTH
+    while True:
+        edges = [core_um]
+        while edges[-1] <= reach_um and len(edges) <= HALO_MAX_BINS:
+            edges.append(edges[-1] + max(HALO_BIN_UM, growth * edges[-1]))
+        if edges[-1] > reach_um:
+            return np.array(edges)
+        growth *= 2.0
+
+
+def _ring_mean_j0(edges_um: np.ndarray, f_per_um: np.ndarray) -> np.ndarray:
+    """Mean of J0(2 pi f r) over each ring's area, (n_rings, n_f): 2 [r J1(k r)] / (k (r_b^2 - r_a^2)) between
+    its edges (exact, so wide rings need no finer sampling of the oscillation); 1 at f = 0."""
+    k = 2.0 * np.pi * np.asarray(f_per_um, dtype=float)
+    k_safe = np.where(k > 0.0, k, 1.0)
+    r_j1 = edges_um[:, None] * j1(np.multiply.outer(edges_um, k_safe))
+    mean = 2.0 * np.diff(r_j1, axis=0) / (k_safe * np.diff(edges_um**2)[:, None])
+    mean[:, k == 0.0] = 1.0
+    return mean
 
 
 def halo_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: np.ndarray,
@@ -165,48 +235,44 @@ def halo_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: n
     each, then the result; not normalized: at f = 0 it is the light out there). Far from the caustic the PSF
     is smooth and follows the ray density I; a confocal's is pi a^2 I_exc I_em there (as in
     confocal.far_confocal_transfer), an open pinhole's I_exc, a spinning disk's F I_em (its pinhole
-    lattice averages the wide excitation to the fill factor F; spinning_disk.py). Radii are binned
-    HALO_BIN_UM wide (finer for low frequencies); above HALO_MAX_F_PER_UM the smooth halo adds nothing
-    visible (set to 0).
+    lattice averages the wide excitation to the fill factor F; spinning_disk.py). The density is taken
+    constant over rings that widen with radius (`_halo_edges_um`) and J0 averaged exactly over each ring
+    (`_ring_mean_j0`); above HALO_MAX_F_PER_UM the smooth halo adds nothing visible (set to 0).
 
-    Bounded memory: at most HALO_MAX_BINS bins (a lens far from its medium, e.g. the 40x water lens in air,
-    throws rays millimetres wide: 700 000 fine bins). Wider halos get coarser bins and are evaluated only
-    up to 1 / (40 bins), where they are smooth anyway; the app's cases stay below (up to ~36 000 bins).
-    Planes are taken HALO_BLOCK_VALUES / bins at a time (all at once in those cases)."""
+    Against rings 10x finer (63x oil 46 um deep in water): <= 8e-4 of a plane's light, as the 0.05 um
+    midpoint bins used before (whose 58 000 bins took 87 % of a deep Z-stack in the browser: ~30x faster).
+    Bounded memory: HALO_BLOCK_VALUES rings x planes and rings x frequencies at a time."""
     defocus_um, f_per_um = np.asarray(defocus_um, dtype=float), np.asarray(f_per_um, dtype=float)
     transfers = np.zeros((defocus_um.size, f_per_um.size))
     reach_um = _landing_radius_um(setup, defocus_um)
     if reach_um > core_um:
+        edges_um = _halo_edges_um(core_um, reach_um)
+        area_um2 = np.pi * np.diff(edges_um**2)
         evaluated = np.flatnonzero(f_per_um <= HALO_MAX_F_PER_UM)
-        bin_um = max(min(HALO_BIN_UM, 1.0 / (40.0 * max(f_per_um[evaluated].max(), 1e-6))), reach_um / HALO_MAX_BINS)
-        evaluated = evaluated[f_per_um[evaluated] <= max(1.0 / (40.0 * bin_um), f_per_um[evaluated].min())]
-        n_bins = int(reach_um / bin_um) + 2
-        r_um = np.arange(n_bins) * bin_um
-        outside = np.flatnonzero(r_um > core_um)
-        planes = max(1, HALO_BLOCK_VALUES // n_bins)
+        planes = max(1, HALO_BLOCK_VALUES // area_um2.size)
+        block = max(8, HALO_BLOCK_VALUES // area_um2.size)
         for first in range(0, defocus_um.size, planes):
             rows = slice(first, first + planes)
-            weights = _halo_density(setup, defocus_um[rows], bin_um, n_bins)[:, outside]
-            weights *= 2.0 * np.pi * r_um[outside] * bin_um
-            block = max(8, int(2e6 // outside.size))
+            light = _halo_density(setup, defocus_um[rows], edges_um) * area_um2
+            yield None
             for start in range(0, evaluated.size, block):
                 part = evaluated[start:start + block]
-                transfers[rows, part] = weights @ j0(2.0 * np.pi * np.multiply.outer(r_um[outside], f_per_um[part]))
+                transfers[rows, part] = light @ _ring_mean_j0(edges_um, f_per_um[part])
                 yield None
     yield transfers
 
 
-def _halo_density(setup: ImagingSetup, defocus_um: np.ndarray, bin_um: float, n_bins: int) -> np.ndarray:
-    """The halo's light per area on the radial bins (`halo_transfer_steps`): widefield I_em, a point scan's
+def _halo_density(setup: ImagingSetup, defocus_um: np.ndarray, edges_um: np.ndarray) -> np.ndarray:
+    """The halo's light per area in the rings (`halo_transfer_steps`): widefield I_em, a point scan's
     pi a^2 I_exc I_em (open pinhole: I_exc), a spinning disk's F I_em."""
     c, em_nm = setup.confocal, setup.emission_wavelength_nm
     disk = c is not None and c.disk_pitch_ratio is not None
-    h = _ray_density(setup, em_nm if c is None or disk else c.excitation_wavelength_nm, defocus_um, bin_um, n_bins)
+    h = _ray_density(setup, em_nm if c is None or disk else c.excitation_wavelength_nm, defocus_um, edges_um)
     if disk:
         h *= c.fill_factor
     elif c is not None and c.pinhole_au is not None:
         radius_um = pinhole_radius_nm(c.pinhole_au, em_nm, setup.usable_numerical_aperture) / 1000.0
-        h *= np.pi * radius_um**2 * _ray_density(setup, em_nm, defocus_um, bin_um, n_bins)
+        h *= np.pi * radius_um**2 * _ray_density(setup, em_nm, defocus_um, edges_um)
     return h
 
 
@@ -254,15 +320,7 @@ def radial_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray,
     for halo in halo_transfer_steps(setup, np.concatenate([[0.0], f_per_um]), defocus_um, r_max_nm / 1000.0):
         if halo is None:
             yield None
-    transfers = np.empty((defocus_um.size, f_per_um.size))
-    for start in range(0, defocus_um.size, RADIAL_PIECE_PLANES):
-        part = slice(start, start + RADIAL_PIECE_PLANES)
-        light = _hankel_rows(np.zeros(1), r_um, h[part])[:, 0] + halo[part, 0]
-        transfers[part] = _hankel_rows(f_per_um, r_um, h[part]) + halo[part, 1:]
-        # widefield: exactly 1 in all; a confocal's light g <= 1 (an open pinhole may overshoot by ~0.1 %)
-        transfers[part] /= (light if setup.confocal is None else np.maximum(light, 1.0))[:, None]
-        yield None
-    yield transfers
+    yield from _transfer_pieces(h, halo, f_per_um, r_um, setup.confocal is not None)
 
 
 def radial_transfers(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: np.ndarray) -> np.ndarray:

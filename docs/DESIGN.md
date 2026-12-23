@@ -106,8 +106,11 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   and the caustic (63x oil widefield at 20/60/100 µm: [−10.5, +5.7], [−30.3, +11.6], [−38.4, +17.3]
   µm); near planes are stored only out to the band their OTFs reach (`BAND_CONTRAST` 1e-3); the dyes on
   screen share `DEPTH_DETAIL_TOTAL_MB` (600 MB). A window that does not fit is shortened at its weaker
-  end and **the app says so** (`depth_detail_note`). Halos are bounded (`HALO_MAX_BINS` 65 536):
-  a 40x water lens in air once asked for 7.8 GB.
+  end and **the app says so** (`depth_detail_note`). The geometric halo beyond the exact core uses rings
+  0.05 µm wide near it and 0.2 % of their radius farther out, with J0 averaged exactly over each ring
+  (`halo_transfer_steps`; at most `HALO_MAX_BINS` 8192 rings: a 40x water lens in air once asked for 7.8 GB).
+- **Thick tissue frames** are blended from the 2 nearest focus images (`slab_imaging.focus_weights`);
+  specimens with beads or point clouds keep the cubic blend of 4 (a point near focus changes steeply).
 - **Lesson:** anything that takes frames without `build_optics` (Z-stacks, figure scripts) relies on
   `_finish_optics` releasing the depth steps it passed (`ImagerCache.drop_step_builders`); before that
   fix a deep 63x stack thrashed for 7.5 h.
@@ -360,6 +363,24 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   zebrafish 6 planes x 2 colors 105 -> 114 s in 300 ms slices (+8 %), fixed cells unchanged; in the
   browser up to ~20 % more on top (the idle ~0.1 s of each tick; estimate, not measured). The time left is the pace so far x planes
   left.
+- **Step 4 speed-ups** (2026-12-23; zebrafish 63x oil, GFP + mCherry): (A) one Bessel matrix per batch of
+  depth-step profiles instead of one per 16 (identical to 4e-16); (B) the best-focus fit remembered
+  (identical); (C) 2 focus images per frame in tissue (< 0.04 % rms; with linear blending the bead block's
+  in-focus peaks were up to 2.9 % low, so beads and point clouds keep 4); (D) the halo in rings widening
+  with radius (58 000 fixed bins took 87 % of a deep stack in the browser: no optimized BLAS in Pyodide;
+  against rings 10x finer <= 7.3e-4 of a plane's light, 1.1e-3 for the 40x water lens in air).
+  - Real Pyodide (headless Edge, stack 40-50 µm, 6 planes x 2): main 301-349 s, branch **35 s**; first view
+    at 40 µm 318 -> 55 s; heap peak 1063 -> 893 MB. Native: the same stack 38 -> 25 s with A-C only.
+    The native estimate for the full 0-100 µm stack (711 -> ~440 s with A-C) did not hold in the browser
+    (A-C alone: -12 %); with D the browser was 10x faster on this stack.
+  - Images against main: <= 0.06 % rms (0.68 % at most, 10x) for widefield, disk, point scan, the water
+    lens in air and the bead block; a 0.05 µm focus sweep is as smooth. No seam where planes pass from the
+    near window to the haze nodes (the switch step as on main: confocal ~1, widefield 1.1-8, i.e. a kink
+    below deep widefield windows that main has too, D slightly smaller).
+  - U11, native focus walk: smaller chunks (4 instead of 8 planes) cost +30 % total time for -50 ms
+    on the longest slice: rejected. Browser slices after A-D: median 446 ms, p95 ~800 ms, max ~1.2 s. Longest
+    pieces: `plan_slab` once per new lens and dye (2.1 s native, 3.3 s browser, not sliced) and one
+    diffraction-integral block of a depth step's haze table (0.3 s native, 0.9 s browser).
 
 ## 5. Design notes for features not yet built
 

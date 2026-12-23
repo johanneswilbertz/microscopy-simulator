@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from microscope_sim.sampling import cubic_weights
+from microscope_sim.sampling import cubic_weights, linear_weights
 
 
 @pytest.mark.parametrize("position", [0.0, 0.25, 0.5, 0.9, 3.3, -1.7])
@@ -36,3 +36,10 @@ def test_cubic_is_more_accurate_than_linear_for_smooth_signals():
     linear = 0.5 * (signal[4 + 5] + signal[5 + 5])
     truth = np.cos(0.6 * position)
     assert abs(cubic - truth) < abs(linear - truth) / 3
+
+
+@pytest.mark.parametrize("position", [0.0, 0.25, 2.75, -1.7])
+def test_linear_weights_use_two_planes_and_reproduce_linear_functions(position):
+    first, weights = linear_weights(position)
+    assert weights.size == 2 and weights.sum() == pytest.approx(1.0, abs=1e-12)
+    assert np.dot(weights, first + np.arange(2)) == pytest.approx(position, abs=1e-12)
