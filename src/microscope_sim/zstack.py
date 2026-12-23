@@ -21,6 +21,7 @@ The physics a stack teaches:
 """
 
 import math
+import time
 from dataclasses import dataclass, replace
 from typing import Callable
 
@@ -169,48 +170,102 @@ def stack_cost(
     )
 
 
+class ZStackRecorder:
+    """A stack recorded in short slices (`step`), so the browser stays responsive between them and the
+    student can cancel: a cancelled recorder is simply dropped (the light it already gave stays).
+
+    Plane by plane (all frames at one focus, then the next plane up). After each plane the sample
+    receives that plane's light (bleaching if `bleach`, always the dose for living cells) and sample
+    time passes for the focus move, so later planes show the bleaching caused by earlier ones. With
+    the shutter closed every frame is a dark frame and the sample gets no light; its clock still runs.
+    A plane whose exact optics are not ready is built in short steps first (microscope.build_optics).
+    Stacks of more than ZSTACK_FRAME_LIMIT frames (planes x channels) are refused.
+    """
+
+    def __init__(self, microscope: VirtualMicroscope, plan: ZStackPlan, acquisitions: dict[str, AcquisitionSettings],
+                 schedule: Schedule, cycle_s: float, bleach: bool = True, shutter_open: bool = True) -> None:
+        frames = plan.n_planes * len(acquisitions)
+        if frames > ZSTACK_FRAME_LIMIT:
+            raise ValueError(f"{frames} frames: more than the limit of {ZSTACK_FRAME_LIMIT}")
+        for settings in acquisitions.values():  # the sample's clock runs even if no light ever reaches it
+            microscope.phototoxicity(settings.specimen_name)
+        self.microscope, self.plan, self.acquisitions = microscope, plan, acquisitions
+        self.schedule, self.cycle_s, self.bleach, self.shutter_open = schedule, cycle_s, bleach, shutter_open
+        self.planes_done = 0
+        self._stacks: dict[str, np.ndarray] = {}  # allocated at the first plane, written in place (no 2x copy)
+        self._started_s: float | None = None  # wall clock at the first step, for `seconds_left`
+
+    @property
+    def finished(self) -> bool:
+        return self.planes_done == self.plan.n_planes
+
+    def step(self, time_budget_ms: float = math.inf, max_planes: int | None = None) -> bool:
+        """Record planes (building optics first where needed) for about `time_budget_ms`, at most
+        `max_planes`; at least one piece of work per call. Returns True when the stack is complete."""
+        now_s = time.monotonic()
+        self._started_s = now_s if self._started_s is None else self._started_s
+        deadline_s, stop_at = now_s + time_budget_ms / 1000.0, self.planes_done + (max_planes or self.plan.n_planes)
+        while not self.finished and self.planes_done < stop_at:
+            z_um = float(self.plan.planes_um[self.planes_done])
+            planes = {name: replace(s, focus_um=z_um) for name, s in self.acquisitions.items()}
+            lit = [s for s in planes.values() if self.shutter_open and not s.transmitted]
+            if lit and not all(map(self.microscope.frame_ready, lit)):
+                left_ms = max(1.0, (deadline_s - time.monotonic()) * 1000.0)
+                if not self.microscope.build_optics(lit, time_budget_ms=left_ms):
+                    break  # optics still being built: the next slice goes on
+            self._record_plane(planes)
+            if time.monotonic() >= deadline_s:
+                break
+        return self.finished
+
+    def _record_plane(self, planes: dict[str, AcquisitionSettings]) -> None:
+        """One plane: the focus move (light off), every frame, then that plane's light on the sample."""
+        i, microscope = self.planes_done, self.microscope
+        if i:
+            microscope.let_time_pass(z_step_settle_s(self.acquisitions))
+        for name, plane in planes.items():
+            frame = microscope.acquire(plane) if self.shutter_open else microscope.dark_frame(plane)
+            if name not in self._stacks:
+                self._stacks[name] = np.empty((self.plan.n_planes, *frame.shape), dtype=frame.dtype)
+            self._stacks[name][i] = frame
+        if self.shutter_open and self.schedule:
+            microscope.illuminate(self.schedule, self.cycle_s, bleach=self.bleach)
+        else:  # no light on the sample; time passes for the image (light damage keeps developing)
+            microscope.let_time_pass(self.cycle_s)
+        self.planes_done = i + 1
+
+    def seconds_left(self) -> float | None:
+        """Waiting time left, from the pace so far (None before the first plane is done)."""
+        if not self.planes_done or self._started_s is None:
+            return None
+        per_plane_s = (time.monotonic() - self._started_s) / self.planes_done
+        return per_plane_s * (self.plan.n_planes - self.planes_done)
+
+    def result(self) -> ZStack:
+        """The finished stack (call once `finished`)."""
+        if not self.finished:
+            raise RuntimeError("the stack is not finished")
+        first = next(iter(self.acquisitions.values()))
+        magnification = OBJECTIVES[first.objective_name].magnification
+        pixel_um = pixel_size_at_sample_nm(self.microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
+        duration_s = stack_duration_s(self.plan.n_planes, self.cycle_s, z_step_settle_s(self.acquisitions))
+        return ZStack(self.plan.planes_um, self._stacks, self.plan.z_step_um, pixel_um, duration_s,
+                      shutter_open=self.shutter_open)
+
+
 def record_zstack(
     microscope: VirtualMicroscope, plan: ZStackPlan, acquisitions: dict[str, AcquisitionSettings],
     schedule: Schedule, cycle_s: float, bleach: bool = True,
     on_plane: Callable[[int, int], None] | None = None, shutter_open: bool = True,
 ) -> ZStack:
-    """Record every plane (all frames at one focus, then the next plane up).
-
-    After each plane the sample receives that plane's light (bleaching if
-    `bleach`, and always the dose for living cells), and sample time passes for the focus move, so
-    later planes show the bleaching caused by earlier ones.
-    `on_plane(done, total)` is called after each plane (progress display).
-    With the shutter closed every frame is a dark frame and the sample gets no light (no
-    bleaching, no dose); the sample's clock still runs for each image.
-    Stacks of more than ZSTACK_FRAME_LIMIT frames (planes x channels) are refused.
-    """
-    frames = plan.n_planes * len(acquisitions)
-    if frames > ZSTACK_FRAME_LIMIT:
-        raise ValueError(f"{frames} frames: more than the limit of {ZSTACK_FRAME_LIMIT}")
-    for settings in acquisitions.values():  # the sample's clock runs even if no light ever reaches it
-        microscope.phototoxicity(settings.specimen_name)
-    stacks = {}  # name -> (n_planes, height, width), allocated at the first plane (written in place:
-    # collecting planes in a list and stacking them at the end would briefly need twice the memory)
-    for i, z_um in enumerate(plan.planes_um):
-        if i:
-            microscope.let_time_pass(z_step_settle_s(acquisitions))  # light off while the focus drive moves
-        for name, settings in acquisitions.items():
-            plane = replace(settings, focus_um=float(z_um))
-            frame = microscope.acquire(plane) if shutter_open else microscope.dark_frame(plane)
-            if name not in stacks:
-                stacks[name] = np.empty((plan.n_planes, *frame.shape), dtype=frame.dtype)
-            stacks[name][i] = frame
-        if shutter_open and schedule:
-            microscope.illuminate(schedule, cycle_s, bleach=bleach)
-        else:  # no light on the sample; time passes for the image (light damage keeps developing)
-            microscope.let_time_pass(cycle_s)
+    """Record the whole stack at once (ZStackRecorder without slices); `on_plane(done, total)` is
+    called after each plane (progress display)."""
+    recorder = ZStackRecorder(microscope, plan, acquisitions, schedule, cycle_s, bleach, shutter_open)
+    while not recorder.finished:
+        recorder.step(max_planes=1)
         if on_plane is not None:
-            on_plane(i + 1, plan.n_planes)
-    first = next(iter(acquisitions.values()))
-    magnification = OBJECTIVES[first.objective_name].magnification
-    pixel_um = pixel_size_at_sample_nm(microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
-    duration_s = stack_duration_s(plan.n_planes, cycle_s, z_step_settle_s(acquisitions))
-    return ZStack(plan.planes_um, stacks, plan.z_step_um, pixel_um, duration_s, shutter_open=shutter_open)
+            on_plane(recorder.planes_done, plan.n_planes)
+    return recorder.result()
 
 
 def frame_plan(focus_um: float) -> ZStackPlan:

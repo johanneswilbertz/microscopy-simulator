@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-22 on computer B.*
 
-- **`main`:** everything up to PR #138 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #139 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1 so far).
-- **Open branch:** `feat/real-heap-check`, the memory note follows the tab's real memory (§3.1 step 2).
-- **Next:** step 3, sliced and cancellable acquisitions (§3.1).
-- **Tests:** native ~895 passed, ~41 skipped; browser 37 (~10 min on B, one page; heap peak ~1.8 GB). On
+- **Open branch:** `feat/sliced-acquisitions`, Z-stacks recorded in slices with time left and Cancel (§3.1 step 3).
+- **Next:** step 4, U11 / U14 / U15 proposals with numbers (§3.1).
+- **Tests:** native ~897 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B a few timing tests fail also on `main` (§4).
 
 ## 2. Goals (the product)
@@ -77,8 +77,10 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 - [x] **Step 2: real memory** (`feat/real-heap-check`): in the browser the "Browser memory nearly full"
   note follows the tab's real heap (above 3 GB) and asks to download results and reload; the predicted
   peak only stands in outside the browser. Nothing is blocked.
-- [ ] **Step 3: sliced, cancellable acquisitions** — stacks recorded in slices with time remaining and
-  *Cancel* (a cancelled stack is discarded).
+- [x] **Step 3: sliced, cancellable Z-stacks** (`feat/sliced-acquisitions`): `zstack.ZStackRecorder`
+  records ~0.4 s per timer tick; the line under Acquire shows plane n of N and the time left; *Cancel*
+  discards the stack (the light given stays) and closes the shutter. Images identical; single frames
+  are still recorded at once.
 - [x] **U15 badge** (`feat/u15-updating-badge`): "Preview – exact image coming…" on the image while it is
   a preview; the preview keeps following the focus (user, 2026-12-22).
 - [ ] **Step 4: U11 / U14 / U15** — proposals with numbers (depth-step builds of 5-22 s native still make

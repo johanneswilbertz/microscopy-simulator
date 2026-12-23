@@ -354,6 +354,12 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   (`microscope.browser_heap_mb`; equal to the worker's own value, 406 MB at start). The note shows above
   `BROWSER_MEMORY_WARNING_MB` (3 GB, ~1.3 GB below the limit). With the fixes above the whole browser
   suite in one page peaks at ~1.8 GB, so a student sees it only after a very long session.
+- **Sliced Z-stacks** (step 3): `ZStackRecorder.step` records planes for ~0.4 s per 0.5 s timer tick,
+  building a plane's missing optics in short steps first (`build_optics`), so a click waits <= ~0.4 s.
+  Same images bit for bit as recording at once (fixed cells 7 planes, zebrafish 63x 20-30 um); native
+  zebrafish 6 planes x 2 colors 105 -> 114 s in 300 ms slices (+8 %), fixed cells unchanged; in the
+  browser up to ~20 % more on top (the idle ~0.1 s of each tick; estimate, not measured). The time left is the pace so far x planes
+  left.
 
 ## 5. Design notes for features not yet built
 

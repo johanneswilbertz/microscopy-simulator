@@ -10,7 +10,7 @@ from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import axial_nyquist_step_um
 from microscope_sim.presets import OBJECTIVES, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT, ZSTACK_FRAME_WARNING
 from microscope_sim.zstack import (
-    ZStackPlan, axial_nyquist_step_for, brightest_row_px, frame_plan, max_intensity_projection, record_frame,
+    ZStackPlan, ZStackRecorder, axial_nyquist_step_for, brightest_row_px, frame_plan, max_intensity_projection, record_frame,
     record_zstack, stack_cost, stack_duration_s, stacks_to_keep, xz_aspect_ratio, xz_section,
 )
 
@@ -287,3 +287,41 @@ def test_frames_and_stacks_share_the_results_limits():
     stack = _record(microscope, GFP_40X, ZStackPlan(0.0, 1.0, 0.5))
     assert stacks_to_keep([frame] * 30, 20, 300.0) == 20  # frames: the count limit
     assert stacks_to_keep([stack, frame, frame], 20, 1.2) == 2  # memory: the newest that fit (0.5 MB per frame)
+
+
+def test_a_stack_recorded_in_short_slices_is_the_same_stack():
+    """Phase 1 step 3: the browser records a stack in slices of ~0.4 s (ZStackRecorder.step), so the page
+    stays responsive. Slicing changes nothing in the result; the time left is estimated from the pace."""
+    plan = ZStackPlan(0.0, 1.5, 0.5)
+    whole = _record(VirtualMicroscope(seed=3), GFP_40X, plan)
+    recorder = ZStackRecorder(VirtualMicroscope(seed=3), plan, {"Camera": GFP_40X}, [(GFP_40X, 1.0)],
+                              GFP_40X.exposure_ms / 1000.0)
+    assert recorder.seconds_left() is None and not recorder.finished
+    with pytest.raises(RuntimeError):
+        recorder.result()
+    assert not recorder.step(max_planes=1) and recorder.planes_done == 1
+    assert recorder.seconds_left() > 0.0
+    slices = 1
+    while not recorder.step(time_budget_ms=1.0):  # tiny slices: at least one piece of work each
+        slices += 1
+    assert slices >= 2 and recorder.seconds_left() == 0.0
+    sliced = recorder.result()
+    assert np.array_equal(sliced.frames_adu["Camera"], whole.frames_adu["Camera"])
+    assert sliced.duration_s == whole.duration_s
+
+
+def test_a_cancelled_stack_leaves_only_the_light_already_given():
+    """A cancelled stack is dropped (nothing saved), but the planes recorded so far did light the
+    sample: their bleaching stays, and no more than that."""
+    bright = replace(GFP_40X, laser_power_mw=20.0, exposure_ms=200.0)
+    plan = ZStackPlan(1.5, 1.509, 0.001)  # ten planes
+    schedule, cycle_s = [(bright, 1.0)], bright.exposure_ms / 1000.0
+    full, part = VirtualMicroscope(seed=0), VirtualMicroscope(seed=0)
+    ZStackRecorder(full, plan, {"Camera": bright}, schedule, cycle_s).step()
+    recorder = ZStackRecorder(part, plan, {"Camera": bright}, schedule, cycle_s)
+    recorder.step(max_planes=3)
+    del recorder  # cancelled
+    left_full, left_part = (m.fluorescence_remaining(bright)["EGFP"] for m in (full, part))
+    assert left_full < left_part < 1.0
+    expected = _cost(VirtualMicroscope(seed=0), bright, ZStackPlan(1.5, 1.502, 0.001)).fluorescence_remaining["EGFP"]
+    assert left_part == pytest.approx(expected, rel=0.01)  # three planes' worth
