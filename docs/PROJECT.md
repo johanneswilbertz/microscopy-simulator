@@ -17,13 +17,12 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-22 on computer B.*
 
-- **`main`:** everything up to PR #135 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4).
-- **Open branch:** `perf/engine-choice-depth-steps`, wrong-medium lenses sampled for the NA they pass (§3.1).
-- **Next:** the reworked step 2, the real-heap note (§3.1).
-- **Tests:** native ~890 passed, ~39 skipped; browser ~35. On computer B a few timing tests fail also on
-  `main` (§4), and the spinning disk's 40x water lens in air takes ~400 s in the browser there (over the
-  test's 300 s limit; it passes in CI).
+- **`main`:** everything up to PR #138 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1 so far).
+- **Open branch:** `feat/real-heap-check`, the memory note follows the tab's real memory (§3.1 step 2).
+- **Next:** step 3, sliced and cancellable acquisitions (§3.1).
+- **Tests:** native ~895 passed, ~41 skipped; browser 37 (~10 min on B, one page; heap peak ~1.8 GB). On
+  computer B a few timing tests fail also on `main` (§4).
 
 ## 2. Goals (the product)
 
@@ -75,9 +74,9 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 - [x] **Wrong-medium lenses sampled for the NA they pass** (`perf/engine-choice-depth-steps`): a water lens
   in air (NA 1.20 -> 1.0) gets a 640 px grid and 0.29 um planes: 829 -> 161 MB, images identical but a
   sub-photon pixel checkerboard. Fewer depth steps were tried first and rejected: visible (6-57 % rms).
-- [ ] **Step 2: memory (reworked)** — the app reads its real heap and, near the 4 GiB limit, asks the student
-  to download results and reload; replaces the predicted peak (~1 GB too high on a fresh page, too low
-  in a long session, blind to the ~2x zip size of a stack download).
+- [x] **Step 2: real memory** (`feat/real-heap-check`): in the browser the "Browser memory nearly full"
+  note follows the tab's real heap (above 3 GB) and asks to download results and reload; the predicted
+  peak only stands in outside the browser. Nothing is blocked.
 - [ ] **Step 3: sliced, cancellable acquisitions** — stacks recorded in slices with time remaining and
   *Cancel* (a cancelled stack is discarded).
 - [x] **U15 badge** (`feat/u15-updating-badge`): "Preview – exact image coming…" on the image while it is
@@ -203,8 +202,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - Specimens without a transmitted-light model (worm, zebrafish, leaf, bead block) grey out transmitted
   light with a physical reason (B7, B23).
 - Each microscope's lamp default fills ~50 % of the camera range with its default lens (B14).
-- "Large setup" warning only above a ~3 GB predicted browser peak (Pyodide limit 4 GiB), generic
-  wording without MB numbers (B15).
+- Memory note only above 3 GB of the tab's real memory (Pyodide limit 4 GiB; outside the browser the
+  predicted peak), generic wording without MB numbers; it asks to download results and reload (B15,
+  Phase 1 step 2).
 - Focus readout is objective travel, not depth; no permanent depth readout next to the image (G3).
 - Photobleaching: toggle default off, live shutter doses in real time, no reset button.
 - Phototoxicity: live EGFP / mito-mCherry / Hoechst cells; dose × wavelength; mitochondrial
@@ -224,8 +224,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 **Phase 1 (2026-12-20)**
 - A cancelled Z-stack is discarded: nothing goes to Results; the light dose already given stays.
-- Memory: keep the 3 GB "Large setup" warning; block only what is predicted to exceed the real limit,
-  with an explanation.
+- Memory: keep the 3 GB warning, now on the real heap, and ask for a reload; nothing is blocked (step 2
+  reworked after the measurements, 2026-12-22).
 - Placeholder hardware values are labelled as "typical values" (datasheet or literature) in the app,
   README and metadata; Phase 2's "replace placeholders" item is closed.
 - U14/U15 options are chosen after measuring: Claude proposes one each, with numbers.

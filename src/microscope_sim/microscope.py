@@ -15,6 +15,7 @@ images is recomputed on every slider move and takes ~20-40 ms.
 """
 
 import math
+import sys
 import time
 from dataclasses import dataclass, replace
 from functools import partial
@@ -167,6 +168,18 @@ def scan_sampling(objective_name: str, window_name: str, zoom: float) -> ScanSam
 def default_channels(specimen_name: str) -> tuple[str, ...]:
     """Channels switched on in multi-channel mode when this specimen is chosen."""
     return SPECIMEN_CHANNELS.get(specimen_name, DEFAULT_CHANNELS)
+
+
+def browser_heap_mb() -> float | None:
+    """The browser tab's memory for Python (Pyodide's WebAssembly heap) in MB; None outside the
+    browser. The heap only grows: it holds the most ever needed at once, plus gaps between pieces."""
+    if sys.platform != "emscripten":
+        return None
+    try:
+        import pyodide_js  # the browser's Pyodide module; exists only in the browser
+        return pyodide_js._module.HEAPU8.buffer.byteLength / 1e6
+    except Exception:  # an older or newer Pyodide without this attribute: fall back to the prediction
+        return None
 
 
 def stage_limit_um(specimen_name: str) -> float:
@@ -930,10 +943,13 @@ class VirtualMicroscope:
         return (BROWSER_STARTUP_MB + self.view_memory_mb(frames) + self._imagers.memory_budget_mb
                 + RESULTS_MEMORY_MB + BROWSER_BUILD_MARGIN_MB)
 
-    def memory_heavy(self, frames: list[AcquisitionSettings]) -> bool:
-        """True if this view brings the browser close to its memory limit (4 GiB), with enough
-        reserve left that the student can still back off before the tab crashes."""
-        return self.predicted_browser_peak_mb(frames) > BROWSER_MEMORY_WARNING_MB
+    def memory_heavy(self, frames: list[AcquisitionSettings], heap_mb: float | None = None) -> bool:
+        """True if the browser is close to its memory limit (4 GiB), with enough reserve left to
+        download results before the tab crashes. In the browser `heap_mb` is its real memory
+        (browser_heap_mb); elsewhere the predicted peak of this view stands in for it."""
+        if heap_mb is None:
+            heap_mb = self.predicted_browser_peak_mb(frames)
+        return heap_mb > BROWSER_MEMORY_WARNING_MB
 
     def pending_preparation(self, settings: AcquisitionSettings) -> str | None:
         """Which slow preparation the next frame needs, so the UI can explain the wait.

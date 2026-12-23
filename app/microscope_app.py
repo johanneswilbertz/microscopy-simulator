@@ -99,7 +99,7 @@ def _():
     )
     from microscope_sim.microscope import (
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
-        disk_pinhole_au, scan_pinhole_um, scan_sampling, snap_stage_um,
+        browser_heap_mb, disk_pinhole_au, scan_pinhole_um, scan_sampling, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
@@ -117,7 +117,8 @@ def _():
         EXCITATION_MODES, FOCUS_WARNINGS, HELP, ILLUMINATIONS,
         IMMERSION_LIQUIDS, IMMERSION_WARNINGS, Image,
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_BADGE, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
-        MEMORY_HEAVY_NOTE, SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget, default_channels,
+        MEMORY_HEAVY_NOTE, SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget, browser_heap_mb,
+        default_channels,
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
@@ -1958,7 +1959,7 @@ def _(CONTROL_TABS, control_tab_labels, control_tabs, mo, open_control_page, pan
 @app.cell
 def _(
     DISPLAY_CLIPPED_NOTE, DISPLAY_CLIPPED_SIDES, FOCUS_WARNINGS, IMMERSION_LIQUIDS, IMMERSION_WARNINGS, MEMORY_HEAVY_NOTE,
-    NO_EXCITATION_NOTES, PHOTOTOXICITY_WARNING_LEAD_S, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
+    NO_EXCITATION_NOTES, browser_heap_mb, PHOTOTOXICITY_WARNING_LEAD_S, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
     excitation_band_edges_nm,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, display_clipping,
     acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
@@ -1998,7 +1999,8 @@ def _(
           and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
         _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage)),
                                kind="warn").text
-    if microscope.memory_heavy(list(acquisitions.values())):  # always shown: the browser tab may crash
+    # Always shown: the browser tab may crash. In the browser its real memory decides (Phase 1 step 2).
+    if microscope.memory_heavy(list(acquisitions.values()), browser_heap_mb()):
         _warning += mo.callout(mo.md(MEMORY_HEAVY_NOTE), kind="warn").text
     _depth_note = microscope.depth_detail_note(list(acquisitions.values()))
     if _depth_note:  # always shown: the simulation simplified what the image shows (DESIGN §2.2 B22d)

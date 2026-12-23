@@ -25,9 +25,9 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
 - **Runs in the browser** (Pyodide, `marimo export html-wasm`, GitHub Pages). Runtime packages: numpy,
   scipy, pillow, marimo, anywidget; ask before adding anything. The browser is **32-bit**: index
   arrays must be `np.intp` (e.g. `np.repeat` counts), or numpy fails silently on the page.
-- **Memory:** imagers are cached within a 400 MB budget (other views are evicted); the "Large setup"
-  warning uses the predicted browser peak (`microscope.predicted_browser_peak_mb`, above 3 GB of
-  Pyodide's 4 GiB; the heap never shrinks: read it as `pyodide._module.HEAPU8.buffer.byteLength`).
+- **Memory:** imagers are cached within a 400 MB budget (other views are evicted); the memory note
+  follows the tab's real heap (`microscope.browser_heap_mb`, above 3 GB of Pyodide's 4 GiB; the heap
+  never shrinks), outside the browser the predicted peak (`microscope.predicted_browser_peak_mb`).
   Measured peaks (headless Edge): start-up 406 MB, heaviest views 1.2-1.6 GB.
 - **Specimen primitives** (`specimens.py`): `SphereSet`, `LensSet` (oblate spheroids), `TubeLayer`,
   dense `TissueLayer`s with exact Z intervals per pixel column. Dataclasses holding arrays need
@@ -350,6 +350,10 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
 - Rejected: counting depth steps from the lens's own aberration (2-19 waves rms in a wrong medium) gave
   1 step instead of 3-4, but the images changed visibly (6-57 % rms of the contrast): the depth and gap
   aberrations are both spherical and add up, so a few tenths of a wave still reshape the spot.
+- **Real heap** (step 2): Python reads it as `pyodide_js._module.HEAPU8.buffer.byteLength`
+  (`microscope.browser_heap_mb`; equal to the worker's own value, 406 MB at start). The note shows above
+  `BROWSER_MEMORY_WARNING_MB` (3 GB, ~1.3 GB below the limit). With the fixes above the whole browser
+  suite in one page peaks at ~1.8 GB, so a student sees it only after a very long session.
 
 ## 5. Design notes for features not yet built
 

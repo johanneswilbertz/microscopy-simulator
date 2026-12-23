@@ -24,7 +24,8 @@ from PIL import Image
 from app_driver import PREVIEW_TEXT
 from microscope_sim import presets
 from microscope_sim.didactic_help import (
-    DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS, PREVIEW_BADGE,
+    DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS, MEMORY_HEAVY_NOTE,
+    PREVIEW_BADGE,
 )
 from microscope_sim.microscope import CYTOSKELETON, SPECIMEN_FACTORIES
 
@@ -606,3 +607,35 @@ def test_a_frame_is_acquired_kept_in_results_and_downloaded_there(app, browser, 
     assert metadata["acquisition"]["shutter"].startswith("open")
     assert "metadata.csv" in names  # B2: the table students open in Excel
     app.tab("Live")
+
+
+MEMORY_NOTE_TITLE = MEMORY_HEAVY_NOTE.split(":**")[0].strip("*")  # "Browser memory nearly full"
+HEAP_PY = "from microscope_sim.microscope import browser_heap_mb\nbrowser_heap_mb()"
+GROW_HEAP_PY = """import numpy as _np
+from microscope_sim.microscope import browser_heap_mb as _heap_mb
+_held = []
+while _heap_mb() < {target_mb}:  # held at once, like a brief peak; freed again, the heap stays this big
+    _held.append(_np.ones(200_000_000, _np.uint8))
+del _held
+_heap_mb()"""
+
+
+def test_a_tab_near_its_memory_limit_asks_to_download_and_reload(app, site_url):
+    """Phase 1 step 2: Python in the browser reads the tab's real memory, and the memory note follows
+    it. The heap is grown past the warning level as a long session does (it never shrinks); then the
+    page is reloaded, so no later test inherits it. Last in the file for that reason."""
+    heap_mb = app.python(HEAP_PY)
+    js_mb = app.browser.call("Runtime.evaluate", session=app.browser.workers[-1], returnByValue=True,
+                             expression="pyodide._module.HEAPU8.buffer.byteLength / 1e6")["result"]["value"]
+    assert heap_mb == pytest.approx(js_mb) and heap_mb > presets.BROWSER_STARTUP_MB / 2
+    if heap_mb < presets.BROWSER_MEMORY_WARNING_MB:
+        assert MEMORY_NOTE_TITLE not in app.text()
+    grown_mb = app.python(GROW_HEAP_PY.format(target_mb=presets.BROWSER_MEMORY_WARNING_MB + 100.0))
+    assert presets.BROWSER_MEMORY_WARNING_MB < grown_mb < presets.BROWSER_MEMORY_LIMIT_MB
+    app.radio("Shutter", "Closed")  # any change redraws the notes under the image
+    app.wait(lambda: MEMORY_NOTE_TITLE in app.text(), CHANGE_S, "the memory note")
+    assert "reload the page" in app.text()
+    app.browser.workers.clear()
+    app.open(site_url)  # a fresh page, as the note asks: start-up memory, no note
+    assert app.python(HEAP_PY) < presets.BROWSER_MEMORY_WARNING_MB
+    assert MEMORY_NOTE_TITLE not in app.text()
