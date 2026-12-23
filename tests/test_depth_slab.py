@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+import microscope_sim.depth_slab as depth_slab
 from microscope_sim.aberrations import best_focus_scale, depth_pupil_phase
 from microscope_sim.confocal import ConfocalOptics
 from microscope_sim.depth import step_travel_waves
@@ -65,13 +66,13 @@ def test_widefield_plane_light_is_kept_however_far_the_halo_lands():
 @pytest.mark.parametrize("confocal", [False, "disk"], ids=["widefield", "disk"])
 def test_a_halo_millimetres_wide_keeps_its_light_in_bounded_memory(confocal, monkeypatch):
     """C2a browser bug: the 40x water lens in air throws rays millimetres wide; its halo asked for 1387 planes x
-    700 000 bins (7.8 GB; the browser has 4). Now at most HALO_MAX_BINS bins, HALO_BLOCK_VALUES at a time, and
+    700 000 bins (7.8 GB; the browser has 4). Now at most HALO_MAX_BINS rings, HALO_BLOCK_VALUES at a time, and
     a widefield plane still keeps all its light (a disk's: at most that)."""
     import microscope_sim.depth_slab as depth_slab
     sizes, density = [], depth_slab._ray_density
-    def recorded(setup, wavelength_nm, defocus_um, bin_um, n_bins):
-        sizes.append((defocus_um.size, n_bins))
-        return density(setup, wavelength_nm, defocus_um, bin_um, n_bins)
+    def recorded(setup, wavelength_nm, defocus_um, edges_um):
+        sizes.append((defocus_um.size, edges_um.size - 1))
+        return density(setup, wavelength_nm, defocus_um, edges_um)
     monkeypatch.setattr(depth_slab, "_ray_density", recorded)
     setup = replace(_setup("40x / 1.20 Water", confocal=confocal, lens_medium=AIR), depth_travel_waves=6.0 / 0.52)
     light = radial_transfers(setup, np.zeros(1), np.linspace(-120.0, 120.0, 400))[:, 0]
@@ -182,3 +183,12 @@ def test_a_water_lens_keeps_the_bead_in_place_and_the_oil_lens_smears_it(bead_st
     (oil_focus, oil_profile, _), (water_focus, water_profile, _) = bead_stacks
     assert water_focus[water_profile.argmax()] == pytest.approx(50.0, abs=0.3)
     assert _fwhm_um(oil_focus, oil_profile) > 2.0 * _fwhm_um(water_focus, water_profile)
+
+
+def test_one_bessel_matrix_for_all_profiles_gives_the_same_transfers(monkeypatch):
+    """The Bessel matrix built once for every profile (a speed-up) gives what one per piece of 16 gives."""
+    setup = replace(_setup(), depth_travel_waves=20.0 / (EM_NM / 1000.0))
+    f_per_um, defocus_um = np.linspace(0.0, 3.0, 200), np.linspace(-15.0, 6.0, 40)
+    shared = radial_transfers(setup, f_per_um, defocus_um)
+    monkeypatch.setattr(depth_slab, "HANKEL_MATRIX_MAX_MB", 0.0)
+    np.testing.assert_allclose(radial_transfers(setup, f_per_um, defocus_um), shared, rtol=0, atol=1e-12)

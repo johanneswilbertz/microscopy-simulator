@@ -15,13 +15,13 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-22 on computer B.*
+*Last updated: 2026-12-23 on computer B.*
 
-- **`main`:** everything up to PR #139 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #140 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1 so far).
-- **Open branch:** `feat/sliced-acquisitions`, Z-stacks recorded in slices with time left and Cancel (§3.1 step 3).
-- **Next:** step 4, U11 / U14 / U15 proposals with numbers (§3.1).
-- **Tests:** native ~897 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
+- **Open branch:** `perf/step4-proposals`, deep focusing and Z-stacks ~10x faster in the browser (§3.1 step 4).
+- **Next:** U11, the long unsliced pieces measured in step 4 (§3.1).
+- **Tests:** native ~901 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B a few timing tests fail also on `main` (§4).
 
 ## 2. Goals (the product)
@@ -83,8 +83,11 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
   are still recorded at once.
 - [x] **U15 badge** (`feat/u15-updating-badge`): "Preview – exact image coming…" on the image while it is
   a preview; the preview keeps following the focus (user, 2026-12-22).
-- [ ] **Step 4: U11 / U14 / U15** — proposals with numbers (depth-step builds of 5-22 s native still make
-  focusing flip to the preview).
+- [x] **Step 4: U14 / U15** (`perf/step4-proposals`): Bessel matrix reused, best-focus fit remembered,
+  2 focus images per frame in tissue, the halo in widening rings. Browser stack (zebrafish 63x, 6 planes
+  x 2) 349 -> 35 s, first deep view 318 -> 55 s, heap peak -170 MB; images within 0.06 % rms (DESIGN §4).
+- [ ] **U11** — browser slices up to ~1.2 s: slice `plan_slab` (3.3 s once per new lens and dye) and the
+  depth steps' diffraction-integral blocks (0.9 s); smaller chunks were measured and rejected.
 - [ ] **Step 5: test budgets** — per-computer slow factor for timing tests; a stalled-frame check.
 - Out of scope: generation keys (single-threaded Pyodide), package restructure, physics changes.
 
@@ -116,16 +119,15 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 
 ### 3.4 Backlog: speed (measure in the browser first)
 
-- [ ] **U11** Background work runs in 400 ms slices, so a click can wait ~0.4 s. Lower the slice or
-  pause it during input.
+- [ ] **U11** Background work runs in 400 ms slices, but some pieces are longer (browser up to ~1.2 s,
+  `plan_slab` 3.3 s once): see §3.1.
 - [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
-- [ ] **U14** Deep Z-stacks are slow (zebrafish 0-100 µm, 63x oil, 2 channels, 2 µm steps: 711 s
-  native after the chunk fix, was 985 s; about half is depth-step optics). Options: build all
-  depth steps before recording, share depth steps between dyes, coarser steps for stacks, keep built
-  steps, show remaining time with *Cancel*.
-- [ ] **U15** Focusing through a thick sample flips between preview and final image (24 of 50 moves of
-  2 µm in the zebrafish; an exact image below 60 µm takes ~9 s native and blocks the app). Options: keep the
-  last exact image with an "updating" badge, debounce, prefetch depth steps, better preview.
+- [ ] **U14 / U15** Deep stacks and focusing: ~10x faster in the browser after step 4 (§3.1); a 2 µm
+  move deep in the zebrafish still shows the preview for ~4-15 s there. Re-measure the full 0-100 µm
+  stack in the browser before more work.
+- [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
+  window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
+  Check whether it is visible before changing anything.
 
 ### 3.5 Backlog: physics and text cleanup (one branch, any time)
 
