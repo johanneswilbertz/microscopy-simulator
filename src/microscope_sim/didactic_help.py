@@ -520,6 +520,15 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Every acquisition costs light: it bleaches the dyes and doses live cells like live "
         "viewing. With the shutter closed you record dark frames (camera noise only).",
     ),
+    "acquire_cancel": HelpEntry(
+        label="Cancel",
+        physics="Stops the Z-stack being recorded; it shows only while a stack runs. As in acquisition "
+        "software, the shutter closes at once.",
+        image="Nothing goes to the Results tab: a stack with planes missing at the top would look complete "
+        "but is not. The line under Acquire says how many planes were done.",
+        trade_offs="The light the recorded planes gave the sample is not undone: the dyes stay bleached and "
+        "live cells keep their dose. Check the stack's cost in the Z-stack tab before you start.",
+    ),
     "snapshot_download": HelpEntry(
         label="Download frame (.zip)",
         physics=("Saves the chosen frame as one ZIP: image.png as shown here (with scale bar), one 16-bit TIFF per "
@@ -824,6 +833,11 @@ ACQUIRE_PLAN: dict[str, str] = {
     "zstack_not_set": "Acquire as Z-stack is on: set the bottom and top of the stack first (Z-stack tab).",
     "zstack_refused": "This Z-stack cannot be recorded: see the Z-stack tab.",
     "saved_frame": "Frame {number} is in the Results tab.",
+    "recording": "**Recording the Z-stack:** plane {done} of {total}{left}. The live image waits until it is done.",
+    "time_left": ", about {time_s:.0f} s left",
+    "cancelled": "**Z-stack cancelled** after {done} of {total} planes: nothing was saved. The light those planes "
+    "gave the sample stays (bleaching, dose).",
+    "busy": "**A Z-stack is still being recorded:** wait for it, or press Cancel.",
     "refused": "**Nothing was acquired:** see the reason above.",
 }
 # Under the live image when the manual display range turns most of a frame into one flat color.

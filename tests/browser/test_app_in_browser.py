@@ -581,6 +581,45 @@ def test_a_z_stack_is_acquired_and_shown_in_results(app):
     app.fine_focus(-4)
 
 
+def _focus_by(app, distance_um: float) -> None:
+    """Fine-focus by about `distance_um` (arrow keys, whatever the knob's sensitivity)."""
+    target_um = app.focus_um() + distance_um
+    while (app.focus_um() - target_um) * (1 if distance_um > 0 else -1) < -1e-6:
+        app.fine_focus(10 if distance_um > 0 else -10)
+        time.sleep(0.5)
+
+
+def test_a_z_stack_is_recorded_in_slices_and_can_be_cancelled(app):
+    """Phase 1 step 3: a stack is recorded in short slices; the line under Acquire counts the planes and
+    the time left, and Cancel shows only meanwhile. A cancelled stack is discarded (nothing in Results)
+    and the shutter closes, as after a finished stack."""
+    app.tab("Z-stack")
+    app.checkbox("Acquire as Z-stack", True)
+    steps_down = list(presets.Z_STEP_OPTIONS_UM).index(0.5)  # the default step, down to the finest (0.1 um)
+    app.slider_keys("Z step (µm)", -steps_down)
+    app.button("Set bottom")
+    _focus_by(app, 10.0)
+    time.sleep(1.0)  # let the new focus reach Python
+    app.button("Set top")
+    app.wait(lambda: "Acquire records a Z-stack" in app.text(), CHANGE_S, "the planned stack under Acquire")
+    assert not app.has_text_button("Cancel")
+    count = app.results_count()
+    app.acquire()
+    app.wait(lambda: "Recording the Z-stack" in app.text() and "s left" in app.text(), CHANGE_S, "the progress")
+    app.click_text("Cancel")
+    app.wait(lambda: "Z-stack cancelled" in app.text(), CHANGE_S, "the cancelled stack")
+    assert "nothing was saved" in app.text() and not app.has_text_button("Cancel")
+    time.sleep(1.0)
+    assert app.results_count() == count
+    assert "Shutter closed" in app.text()
+    app.tab("Z-stack")
+    app.slider_keys("Z step (µm)", steps_down)
+    app.checkbox("Acquire as Z-stack", False)
+    app.tab("Live")
+    app.radio("Shutter", "Open (live)")
+    _focus_by(app, -10.0)
+
+
 def test_a_frame_is_acquired_kept_in_results_and_downloaded_there(app, browser, tmp_path):
     app.tab("Live")
     assert not app.has_text_button("Download")  # downloads happen only in the Results tab

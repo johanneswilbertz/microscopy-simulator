@@ -107,7 +107,7 @@ def _():
         with_display, zstack_metadata, zstack_zip,
     )
     from microscope_sim.zstack import (
-        ZStackPlan, brightest_row_px, frame_plan, max_intensity_projection, record_frame, record_zstack, stack_cost,
+        ZStackPlan, ZStackRecorder, brightest_row_px, frame_plan, max_intensity_projection, record_frame, stack_cost,
         stacks_to_keep, xz_aspect_ratio, xz_section,
     )
 
@@ -125,7 +125,7 @@ def _():
         scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
         CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
-        excitation_band_edges_nm, max_intensity_projection, record_zstack, stack_cost, xz_aspect_ratio, xz_section,
+        excitation_band_edges_nm, max_intensity_projection, ZStackRecorder, stack_cost, xz_aspect_ratio, xz_section,
         RESULTS_MEMORY_NOTE, stacks_to_keep,
         FIXED_CUBE_NOTE, LED_SEQUENTIAL, LED_SEQUENTIAL_NOTE,
         SnapshotContext, datetime, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
@@ -177,13 +177,16 @@ def _(VirtualMicroscope, in_browser, mo):
     # Acquire clicks handled (each acquires once), frames and stacks so far (their numbers in Results).
     acquire_clicks = {"handled": 0, "frames": 0, "stacks": 0}
     # The line under Acquire: what a click records now ("plan") and the outcome of the last click.
-    acquire_status = {"plan": "", "feedback": ""}
+    acquire_status = {"plan": "", "feedback": "", "sticky": False}
+    # The Z-stack being recorded in slices (zstack.ZStackRecorder; None when idle), the setup as of its
+    # click, and the Cancel clicks seen when it started (a later click cancels it).
+    acquire_job = {"recorder": None, "job": None, "cancels": 0}
     # The open tab (Live / Results), kept across page rebuilds; bumping
     # tab_switch rebuilds the page with the tab in `view_tab` open.
     view_tab = {"tab": "Live"}
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
-        acquire_clicks, acquire_status,
+        acquire_clicks, acquire_job, acquire_status,
         get_bleach_version, get_bleaching_default, get_display_range, get_immersion, get_live_stops, get_manual_levels,
         get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope,
         set_bleach_version, set_bleaching_default, set_display_range, set_immersion, set_live_stops, set_manual_levels,
@@ -1152,6 +1155,34 @@ def _(HELP, mo):
 
 
 @app.cell
+def _(HELP, anywidget, mo, traitlets):
+    class CancelButton(anywidget.AnyWidget):
+        """A button shown only while `shown` (Cancel under Acquire while a Z-stack is recorded); it counts
+        its clicks. Made once and never rebuilt, like Acquire; hidden, it takes no space."""
+
+        _esm = r"""
+        function render({ model, el }) {
+          const button = document.createElement("button");
+          button.textContent = model.get("label");
+          button.style.cssText = "width:100%;margin-top:6px;padding:5px 10px;border-radius:6px;cursor:pointer;"
+            + "border:1px solid #dc2626;background:#fef2f2;color:#b91c1c;font-weight:600;font-size:13px";
+          button.addEventListener("click", () => { model.set("clicks", model.get("clicks") + 1); model.save_changes(); });
+          const show = () => { el.style.display = model.get("shown") ? "block" : "none"; };
+          show();
+          model.on("change:shown", show);
+          el.appendChild(button);
+        }
+        export default { render };
+        """
+        label = traitlets.Unicode("Cancel").tag(sync=True)
+        shown = traitlets.Bool(False).tag(sync=True)
+        clicks = traitlets.Int(0).tag(sync=True)
+
+    acquire_cancel = mo.ui.anywidget(CancelButton(label=HELP["acquire_cancel"].label))
+    return (acquire_cancel,)
+
+
+@app.cell
 def _(HELP, get_results, mo):
     # Results tab: which acquisition (frames and stacks, newest first), and how to view a stack.
     _titles = [record["title"] for record in reversed(get_results())] or ["(none yet)"]
@@ -1685,7 +1716,7 @@ def _(
     HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, immersion, microscope_menu,
     objective_menu,
     specimen_menu,
-    DISPLAY_BLEACHING_NOTE, acquire_button, display_controls, display_range, focus_drive, html, live_acquire,
+    DISPLAY_BLEACHING_NOTE, acquire_button, acquire_cancel, display_controls, display_range, focus_drive, html, live_acquire,
     live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, photobleaching, presets, shutter, show_all, zstack_mode, zstack_set_bottom, zstack_set_top,
     zstack_step_um,
@@ -1926,6 +1957,7 @@ def _(
     # Acquire sits in the strip, visible whatever tab is open; the line under it says what it records.
     _acquire = mo.Html('<div style="border-top:1px solid #e5e7eb;padding-top:8px">'
                        + with_help("acquire", acquire_button, hints_on).text
+                       + with_help("acquire_cancel", acquire_cancel, hints_on).text
                        + f'<div style="font-size:12px;line-height:1.35;margin-top:4px">{live_acquire.text}</div></div>')
     _strip = mo.vstack([with_help("focus_drive", focus_drive, hints_on), with_help("shutter", shutter, hints_on),
                         _greyed(_item("illumination"), _lamp_possible, _lamp_reason), _acquire],
@@ -2442,94 +2474,152 @@ def _(
     if acquire_blocker is None and not shutter_open:
         _plan += ACQUIRE_PLAN["dark"]
     _plan_html = mo.md(_plan).text
-    if _plan_html != acquire_status["plan"]:  # the setup changed: the last click's outcome is old news
-        acquire_status.update(plan=_plan_html, feedback="")
+    if _plan_html != acquire_status["plan"]:  # the setup changed: the last click's outcome is old news,
+        # unless the change came with it (a cancelled stack closes the shutter: the note must stay)
+        acquire_status.update(plan=_plan_html, feedback=acquire_status["feedback"] if acquire_status["sticky"] else "",
+                              sticky=False)
     live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
     return acquire_blocker, zstack_cost, zstack_plan
 
 
 @app.cell
 def _(
-    ACQUIRE_PLAN, SnapshotContext, acquire_blocker, acquire_button, acquire_clicks, acquire_status,
-    auto_contrast_limits, bleaching_on, datetime, frame_plan, live_acquire, live_clock, live_setup, microscope, mo,
-    presets, record_frame, record_zstack, set_live_stops, set_results, set_tab_switch, shutter_open,
-    snapshot_metadata, stack_cost, stacks_to_keep, time, view_tab, zstack_cost, zstack_mode, zstack_plan,
+    ACQUIRE_PLAN, SnapshotContext, acquire_clicks, acquire_status, auto_contrast_limits, datetime, live_acquire,
+    live_clock, microscope, mo, presets, set_live_stops, set_results, set_tab_switch, snapshot_metadata,
+    stacks_to_keep, time, view_tab,
 ):
-    # Acquires once per click of Acquire (the counter is ahead of the clicks handled): one frame of
-    # every active channel, or the planned stack with "Acquire as Z-stack" on. Every acquisition goes
-    # to the Results tab. Nothing is acquired when the line under the button gives a reason
-    # (acquire_blocker: no channel on, no stack range, lens contact, too many frames).
-    _clicked = acquire_button.value > acquire_clicks["handled"]
-    acquire_clicks["handled"] = acquire_button.value
-    if _clicked and acquire_blocker is not None:
-        acquire_status["feedback"] = mo.callout(mo.md(ACQUIRE_PLAN["refused"]), kind="warn").text
-        live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
-    elif _clicked:
-        _acquisitions, _is_stack = live_setup["acquisitions"], zstack_mode.value
-        _first = next(iter(_acquisitions.values()))
-        _plan = zstack_plan if _is_stack else frame_plan(_first.focus_um)
-        _cost = zstack_cost if _is_stack else stack_cost(
-            microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
-            bleach=bleaching_on, shutter_open=shutter_open)
-        _t0 = time.perf_counter()
-        if _is_stack:
-            with mo.status.progress_bar(
-                total=_plan.n_planes, title="Recording Z-stack",
-                subtitle=f"{_plan.n_planes} planes x {len(_acquisitions)} channel(s)", remove_on_exit=True,
-            ) as _bar:
-                _stack = record_zstack(
-                    microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
-                    bleach=bleaching_on, on_plane=lambda done, total: _bar.update(), shutter_open=shutter_open,
-                )
-        else:
-            with mo.status.spinner(title="Acquiring frame"):
-                _stack = record_frame(microscope, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
-                                      bleach=bleaching_on, shutter_open=shutter_open)
-        _compute_s = time.perf_counter() - _t0
-        _kind = "zstack" if _is_stack else "frame"
-        acquire_clicks["stacks" if _is_stack else "frames"] += 1
-        _number = acquire_clicks["stacks" if _is_stack else "frames"]
-        _channels = ("/".join(_acquisitions) if live_setup["multi_channel"]
-                     else "Transmitted" if _first.transmitted else _first.filter_cube_name.split(" (")[0])
-        _now = datetime.datetime.now()
-        _record = {
-            **live_setup, "kind": _kind, "stack": _stack, "compute_s": _compute_s, "cost": _cost,
-            "bleaching_on": bleaching_on, "time": _now.strftime("%H:%M:%S"),
-            "remaining_after": {k: v for s in _acquisitions.values()
+    def save_acquisition(stack, job):
+        """Put a finished frame or stack in the Results tab (the newest that fit its limits). After a
+        stack live view stops and the Results tab opens; after a frame live view goes on and the line
+        under Acquire says where the frame went. `job`: the setup as of the click (acquire cell)."""
+        setup, is_stack, plan = job["setup"], job["is_stack"], job["plan"]
+        acquisitions = setup["acquisitions"]
+        first = next(iter(acquisitions.values()))
+        acquire_clicks["stacks" if is_stack else "frames"] += 1
+        number = acquire_clicks["stacks" if is_stack else "frames"]
+        channels = ("/".join(acquisitions) if setup["multi_channel"]
+                    else "Transmitted" if first.transmitted else first.filter_cube_name.split(" (")[0])
+        now = datetime.datetime.now()
+        record = {
+            **setup, "kind": "zstack" if is_stack else "frame", "stack": stack,
+            "compute_s": time.perf_counter() - job["t0"], "cost": job["cost"],
+            "bleaching_on": job["bleaching_on"], "time": now.strftime("%H:%M:%S"),
+            "remaining_after": {k: v for s in acquisitions.values()
                                 for k, v in microscope.fluorescence_remaining(s).items()},
-            "title": (f"{'Z-stack' if _is_stack else 'Frame'} {_number} · {_first.specimen_name.split(' (')[0]} · "
-                      f"{_first.objective_name.split(' /')[0]} · {_channels}"
-                      + (f" · {_plan.n_planes} planes" if _is_stack else "")
-                      + ("" if shutter_open else " · shutter closed (dark frames)")),
+            "title": (f"{'Z-stack' if is_stack else 'Frame'} {number} · {first.specimen_name.split(' (')[0]} · "
+                      f"{first.objective_name.split(' /')[0]} · {channels}"
+                      + (f" · {plan.n_planes} planes" if is_stack else "")
+                      + ("" if job["shutter_open"] else " · shutter closed (dark frames)")),
         }
-        if not _is_stack:  # a frame's settings and readouts as of now (dye left, photons, dose), for its download
-            _frames = {name: planes[0] for name, planes in _stack.frames_adu.items()}
-            _context = SnapshotContext(
-                created=_now.isoformat(timespec="seconds"), multi_channel=live_setup["multi_channel"],
-                excitation_mode=live_setup["excitation_mode"], time_per_image_s=live_setup["cycle_s"],
-                shutter_open=shutter_open, photobleaching_on=bleaching_on,
-                phototoxicity=(microscope.phototoxicity_status(live_setup["schedule"])
-                               if shutter_open and live_setup["schedule"] else None),
+        if not is_stack:  # a frame's settings and readouts as of now (dye left, photons, dose), for its download
+            frames = {name: planes[0] for name, planes in stack.frames_adu.items()}
+            context = SnapshotContext(
+                created=now.isoformat(timespec="seconds"), multi_channel=setup["multi_channel"],
+                excitation_mode=setup["excitation_mode"], time_per_image_s=setup["cycle_s"],
+                shutter_open=job["shutter_open"], photobleaching_on=job["bleaching_on"],
+                phototoxicity=(microscope.phototoxicity_status(setup["schedule"])
+                               if job["shutter_open"] and setup["schedule"] else None),
             )
-            _record["metadata"] = snapshot_metadata(
-                microscope, _acquisitions, _frames, {n: auto_contrast_limits(f) for n, f in _frames.items()}, _context)
+            record["metadata"] = snapshot_metadata(
+                microscope, acquisitions, frames, {n: auto_contrast_limits(f) for n, f in frames.items()}, context)
 
-        def _keep_newest(results):
+        def keep_newest(results):
             """The newest acquisitions that fit the Results tab's count and memory limits (zstack.stacks_to_keep)."""
-            results = results + [_record]
+            results = results + [record]
             kept = stacks_to_keep([r["stack"] for r in results], presets.RESULTS_KEPT, presets.RESULTS_MEMORY_MB)
-            _record["dropped_for_memory"] = len(results) - kept
+            record["dropped_for_memory"] = len(results) - kept
             return results[-kept:]
-        set_results(_keep_newest)
-        if _is_stack:
+        set_results(keep_newest)
+        if is_stack:
             set_live_stops(lambda n: n + 1)  # closes the shutter: live view stops
             view_tab["tab"] = "Results"
             set_tab_switch(lambda n: n + 1)  # rebuild the page with the Results tab open
         else:  # live view goes on; the line under Acquire says where the frame went
             acquire_status["feedback"] = mo.callout(
-                mo.md(ACQUIRE_PLAN["saved_frame"].format(number=_number)), kind="success").text
+                mo.md(ACQUIRE_PLAN["saved_frame"].format(number=number)), kind="success").text
             live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
-        live_clock["t"] = time.monotonic()  # the acquisition's sample time was already counted by record_zstack
+        live_clock["t"] = time.monotonic()  # the acquisition's sample time was already counted by the recorder
+    return (save_acquisition,)
+
+
+@app.cell
+def _(
+    ACQUIRE_PLAN, ZStackRecorder, acquire_blocker, acquire_button, acquire_cancel, acquire_clicks, acquire_job,
+    acquire_status, bleaching_on, frame_plan, live_acquire, live_clock, live_setup, microscope, mo, record_frame,
+    save_acquisition, shutter_open, stack_cost, time, zstack_cost, zstack_mode, zstack_plan,
+):
+    # Acquires once per click of Acquire (the counter is ahead of the clicks handled): one frame of
+    # every active channel, or the planned stack with "Acquire as Z-stack" on. Every acquisition goes
+    # to the Results tab. Nothing is acquired when the line under the button gives a reason
+    # (acquire_blocker: no channel on, no stack range, lens contact, too many frames), or while a
+    # stack is still being recorded. A frame is recorded at once; a stack only starts here and is
+    # recorded in slices by the cell below (Phase 1 step 3), so Cancel and the page stay responsive.
+    _clicked = acquire_button.value > acquire_clicks["handled"]
+    acquire_clicks["handled"] = acquire_button.value
+    _refusal = (ACQUIRE_PLAN["busy"] if acquire_job["recorder"] is not None
+                else ACQUIRE_PLAN["refused"] if acquire_blocker is not None else None)
+    if _clicked and _refusal is not None:
+        acquire_status["feedback"] = mo.callout(mo.md(_refusal), kind="warn").text
+        live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+    elif _clicked:
+        _acquisitions, _is_stack = live_setup["acquisitions"], zstack_mode.value
+        _plan = zstack_plan if _is_stack else frame_plan(next(iter(_acquisitions.values())).focus_um)
+        _cost = zstack_cost if _is_stack else stack_cost(
+            microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+            bleach=bleaching_on, shutter_open=shutter_open)
+        _job = {"setup": live_setup, "is_stack": _is_stack, "plan": _plan, "cost": _cost,
+                "bleaching_on": bleaching_on, "shutter_open": shutter_open, "t0": time.perf_counter()}
+        if _is_stack:
+            acquire_job.update(job=_job, cancels=acquire_cancel.widget.clicks, recorder=ZStackRecorder(
+                microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+                bleach=bleaching_on, shutter_open=shutter_open))
+            acquire_cancel.widget.shown = True
+            acquire_status["feedback"] = mo.md(ACQUIRE_PLAN["recording"].format(
+                done=0, total=_plan.n_planes, left="")).text
+            live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+            live_clock["t"] = time.monotonic()
+        else:
+            with mo.status.spinner(title="Acquiring frame"):
+                _stack = record_frame(microscope, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+                                      bleach=bleaching_on, shutter_open=shutter_open)
+            save_acquisition(_stack, _job)
+    return
+
+
+@app.cell
+def _(
+    ACQUIRE_PLAN, acquire_cancel, acquire_job, acquire_status, idle_timer, live_acquire, live_clock, mo,
+    save_acquisition, set_live_stops, time,
+):
+    # Records the running Z-stack in slices: one of ~0.4 s per timer tick (twice a second), so clicks
+    # (Cancel, tabs, controls) get through between slices; the line under Acquire shows the progress.
+    # Cancel drops the stack (nothing goes to Results); the light it already gave stays, and the
+    # shutter closes as after a finished stack. Re-runs on a Cancel click too, which then acts at once.
+    idle_timer.value  # dependency only
+    _recorder = acquire_job["recorder"]
+    if _recorder is not None:
+        _total = _recorder.plan.n_planes
+        if acquire_cancel.widget.clicks > acquire_job["cancels"]:
+            acquire_job.update(recorder=None, job=None)
+            acquire_cancel.widget.shown = False
+            acquire_status["feedback"] = mo.callout(mo.md(ACQUIRE_PLAN["cancelled"].format(
+                done=_recorder.planes_done, total=_total)), kind="warn").text
+            acquire_status["sticky"] = True  # survives the plan change of the closing shutter
+            live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+            set_live_stops(lambda n: n + 1)
+        elif _recorder.step(time_budget_ms=400.0):
+            _job = acquire_job["job"]
+            acquire_job.update(recorder=None, job=None)
+            acquire_cancel.widget.shown = False
+            acquire_status["feedback"] = ""
+            save_acquisition(_recorder.result(), _job)
+        else:
+            _left_s = _recorder.seconds_left()
+            acquire_status["feedback"] = mo.md(ACQUIRE_PLAN["recording"].format(
+                done=_recorder.planes_done, total=_total,
+                left="" if _left_s is None else ACQUIRE_PLAN["time_left"].format(time_s=_left_s))).text
+            live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+        live_clock["t"] = time.monotonic()  # the recorder runs the sample's clock itself
     return
 
 
@@ -2541,7 +2631,7 @@ def _(idle_timer, mo):
 
 @app.cell
 def _(
-    acquisitions, bleaching_on, display_limits, idle_timer, light_schedule, live_clock, microscope,
+    acquire_job, acquisitions, bleaching_on, display_limits, idle_timer, light_schedule, live_clock, microscope,
     preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, stage_dragging, time,
 ):
     _SLICE_MS = 400.0  # per 0.5 s timer tick: a click waits at most ~0.4 s
@@ -2561,12 +2651,16 @@ def _(
     #   the remaining optics and precompute nearby focus positions for every channel.
     # While the stage is being dragged, only the light dose is kept: optics
     # for positions the stage is just passing through would be wasted work
-    # that delays the next frame.
+    # that delays the next frame. While a Z-stack is recorded (the cell above), nothing here runs:
+    # the recorder gives the light and runs the sample's clock, and it gets the whole slice.
     idle_timer.value, display_limits  # dependencies only
     _now_s = time.monotonic()
     _elapsed_s = 0.0 if live_clock["t"] is None else _now_s - live_clock["t"]
     live_clock["t"] = _now_s
-    if shutter_open and light_schedule:
+    _recording = acquire_job["recorder"] is not None
+    if _recording:
+        pass
+    elif shutter_open and light_schedule:
         microscope.illuminate(light_schedule, _elapsed_s, bleach=bleaching_on)
         _visible = bleaching_on and any(
             abs(remaining - live_clock["shown"].get(name, {}).get(dye, 1.0)) > 0.005
@@ -2577,9 +2671,9 @@ def _(
             set_bleach_version(lambda v: v + 1)
     else:
         microscope.let_time_pass(_elapsed_s)
-    if microscope.update_stress(settings.specimen_name):
+    if not _recording and microscope.update_stress(settings.specimen_name):
         set_bleach_version(lambda v: v + 1)
-    if stage_dragging:
+    if stage_dragging or _recording:
         pass
     elif preview_reasons:
         _waiting = [acquisitions[name] for name in preview_reasons]

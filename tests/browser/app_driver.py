@@ -136,6 +136,24 @@ class App:
             s.value=o.value; s.dispatchEvent(new Event('change',{{bubbles:true}})); return 'ok'}})()""")
         assert done == "ok", f"{label!r} -> {option!r}: {done}"
 
+    def slider_value(self, label: str) -> str:
+        """The value a slider labelled `label` shows on its thumb (aria-valuetext, else aria-valuenow)."""
+        finder = f"control({json.dumps(label)}, '[role=slider]')[0]"
+        self._control(label, "[role=slider]")
+        return self.js(f"(()=>{{const s={finder}; return s.getAttribute('aria-valuetext') || s.getAttribute('aria-valuenow')}})()")
+
+    def slider_keys(self, label: str, steps: int) -> None:
+        """Move a slider by `steps` positions with the arrow keys on its focused thumb (as a student can)."""
+        self._control(label, "[role=slider]")
+        self.js(f"control({json.dumps(label)}, '[role=slider]')[0].focus()")
+        key = ("ArrowRight", 39) if steps > 0 else ("ArrowLeft", 37)
+        for _ in range(abs(steps)):
+            for kind in ("keyDown", "keyUp"):
+                self.browser.call("Input.dispatchKeyEvent", type=kind, key=key[0], code=key[0],
+                                  windowsVirtualKeyCode=key[1])
+            time.sleep(0.2)
+        self.js("document.activeElement && document.activeElement.blur()")
+
     def radio(self, label: str, option: str) -> None:
         self._control(label, "[role=radio]")
         finder = (f"control({json.dumps(label)}, '[role=radio]')"
