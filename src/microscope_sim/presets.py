@@ -948,9 +948,12 @@ RESULTS_MEMORY_MB: float = 300.0
 # 3 colors), 1.62 GB (worm, former AxioObserver 63x, one color, engines still being built). The predicted peak
 # of a view (microscope.predicted_browser_peak_mb) is start-up + the view's engines + everything else
 # that may still be held (other cached views up to the cache budget, recorded stacks) + the temporary
-# memory of building engines; it bounds all measured peaks. The "Large setup" warning shows only
+# memory of building engines; it bounds all measured peaks. The memory note shows only
 # when it passes BROWSER_MEMORY_WARNING_MB: ~1.3 GB below the limit, more than the largest jump one
 # step was measured to add (~0.9 GB), so a student who sees it can still back off before a crash.
+# In the browser the real heap (microscope.browser_heap_mb) replaces the prediction (Phase 1 step 2):
+# the prediction was ~1 GB too high on a fresh page, yet blind to a long session's kept peaks and to
+# the ~2x zip size of a stack download. The heap never shrinks, so the note asks for a reload.
 BROWSER_MEMORY_LIMIT_MB: float = 4294.9  # 4 GiB, Pyodide's maximum heap (emscripten_get_heap_max)
 BROWSER_STARTUP_MB: float = 410.0
 BROWSER_BUILD_MARGIN_MB: float = 550.0

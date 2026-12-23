@@ -37,6 +37,14 @@ class App:
     def js(self, expression: str):
         return self.browser.js(_CONTROL_JS + expression)
 
+    def python(self, code: str, timeout_s: float = 120.0):
+        """Run Python in the browser's worker (Pyodide) and return the value of its last line."""
+        reply = self.browser.call("Runtime.evaluate", session=self.browser.workers[-1], timeout_s=timeout_s,
+                                  returnByValue=True, expression=f"globalThis.pyodide.runPython({json.dumps(code)})")
+        if "exceptionDetails" in reply:
+            raise RuntimeError(reply["exceptionDetails"].get("exception", {}).get("description", "Python failed"))
+        return reply["result"].get("value")
+
     def text(self) -> str:
         return self.js("deepText()") or ""
 

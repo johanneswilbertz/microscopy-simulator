@@ -70,7 +70,7 @@ def test_results_keep_the_newest_stacks_that_fit_the_memory_limit():
 
 def test_three_colors_at_63x_do_not_show_the_large_setup_warning():
     """B15: three colors at 63x hold ~410 MB of engines; the browser then peaks near 1.2 GB of its
-    4 GiB, so the "Large setup" warning (which students would learn to ignore) stays off."""
+    4 GiB, so the memory note (which students would learn to ignore) stays off."""
     from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisitions
     microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
     base = AcquisitionSettings(CELLS, "63x / 1.40 Oil", 1.5, 1.0, 100.0)
@@ -98,3 +98,18 @@ def test_a_lens_in_the_wrong_medium_is_sampled_for_the_light_it_passes():
     assert air_setup.z_step_um > water_setup.z_step_um
     microscope.acquire(in_air)
     assert microscope._imagers.memory_mb < 300.0
+
+
+def test_in_the_browser_the_real_memory_decides_the_memory_note(monkeypatch):
+    """Phase 1 step 2: the note follows the tab's real memory (it never shrinks), not the predicted peak,
+    which was ~1 GB too high on a fresh page and blind to a long session. Outside the browser there is no
+    heap to read, so the prediction stands in; a missing Pyodide attribute falls back the same way."""
+    from microscope_sim.presets import BROWSER_MEMORY_WARNING_MB
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    frames = [AcquisitionSettings(CELLS, "63x / 1.40 Oil", 1.5, 1.0, 100.0)]
+    assert microscope_module.browser_heap_mb() is None  # native Python
+    assert not microscope.memory_heavy(frames, heap_mb=BROWSER_MEMORY_WARNING_MB - 1.0)
+    assert microscope.memory_heavy(frames, heap_mb=BROWSER_MEMORY_WARNING_MB + 1.0)  # a long session, light view
+    assert microscope.memory_heavy(frames) == (microscope.predicted_browser_peak_mb(frames) > BROWSER_MEMORY_WARNING_MB)
+    monkeypatch.setattr(microscope_module.sys, "platform", "emscripten")  # browser without pyodide_js here
+    assert microscope_module.browser_heap_mb() is None

@@ -720,8 +720,10 @@ DEPTH_DETAIL_NOTE = (
 )
 
 MEMORY_HEAVY_NOTE = (
-    "**Large setup:** this view needs almost all the memory a browser tab can hold. One more color or "
-    "a higher magnification may crash the tab. Show fewer colors at once to use less."
+    "**Browser memory nearly full:** this tab has used almost all the memory a browser gives one page, "
+    "and it never gives memory back, not even in a lighter view. Download the results you want to keep "
+    "(Results tab), then reload the page to start fresh. Until then, more colors or a higher "
+    "magnification may crash the tab."
 )
 
 

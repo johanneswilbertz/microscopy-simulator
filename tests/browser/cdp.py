@@ -89,6 +89,7 @@ class Browser:
         self._replies: dict[int, dict] = {}
         self._lock = threading.Condition()
         self.errors: list[str] = []
+        self.workers: list[str] = []  # sessions of the page's web workers, newest last (Python runs in one)
         threading.Thread(target=self._read, daemon=True).start()
         target = self.call("Target.createTarget", session=None, url="about:blank")["targetId"]
         self.session = self.call("Target.attachToTarget", session=None, targetId=target, flatten=True)["sessionId"]
@@ -128,6 +129,8 @@ class Browser:
     def _event(self, message: dict) -> None:
         method, params = message.get("method"), message.get("params", {})
         if method == "Target.attachedToTarget":
+            if "worker" in params.get("targetInfo", {}).get("type", ""):
+                self.workers.append(params["sessionId"])
             self._watch(params["sessionId"])
         elif method == "Runtime.exceptionThrown":
             details = params["exceptionDetails"]
