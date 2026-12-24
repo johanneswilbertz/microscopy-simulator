@@ -89,6 +89,7 @@ featureless glow); depth steps include both. Light lost in the
 sample: depth.py (ballistic share per plane, the scattered glow in widefield).
 """
 
+import hashlib
 import math
 import time
 from collections import OrderedDict
@@ -289,9 +290,34 @@ def exact_fits(setup: ImagingSetup, thickness_um: float, exact_limit_mb: float =
     return _memory_mb(setup, n_planes, None) <= limit_mb
 
 
+def plan_key(setup: ImagingSetup, thickness_um: float) -> str:
+    """Key of a setup and specimen depth in the plan table: a hash of their full description, so any
+    change to the lens, dye, medium, pixel or confocal optics gives a new key (computed live)."""
+    return hashlib.sha1(f"{setup!r}|{float(thickness_um)!r}".encode()).hexdigest()[:20]
+
+
+@lru_cache(maxsize=1)
+def plan_table() -> dict[str, list | None]:
+    """The precomputed plans (key -> [coarse factor, W, ramp], or None for the exact engine) of
+    slab_plans.py, a Python module (written by scripts/make_slab_plans.py) so that it always ships in the
+    browser's engine wheel (a data file did not); {} if it is missing."""
+    try:
+        from .slab_plans import PLANS
+    except ImportError:
+        return {}
+    return PLANS
+
+
 @lru_cache(maxsize=64)
 def cached_plan(setup: ImagingSetup, thickness_um: float) -> SlabPlan | None:
-    """`plan_slab` remembered per setup and thickness (it takes ~0.5 s)."""
+    """`plan_slab` remembered per setup and thickness. Its search is not sliced and takes 0.5-3.6 s
+    (spinning disk ~5 s per dye in the browser, U11), so the settings students start from are
+    precomputed in the plan table; any other setup is searched here."""
+    key = plan_key(setup, thickness_um)
+    table = plan_table()
+    if key in table:
+        entry = table[key]
+        return None if entry is None else SlabPlan(int(entry[0]), float(entry[1]), float(entry[2]))
     return plan_slab(setup, thickness_um)
 
 

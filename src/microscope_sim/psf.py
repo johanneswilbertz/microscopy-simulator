@@ -41,7 +41,10 @@ from scipy.special import j0
 from microscope_sim.aberrations import is_matched, pupil_phase, usable_numerical_aperture
 from microscope_sim.presets import IMAGE_SIZE_PX, ImmersionMedium, Objective
 
-_RADIUS_CHUNK = 512  # radii per Bessel-matrix block: limits peak memory and the length of one step
+_RADIUS_CHUNK = 512  # radii per Bessel-matrix block at most: limits peak memory and the length of one step
+# ... and fewer when the block's work, radii x pupil samples x (planes + 16), would exceed this (~0.1 s native,
+# ~0.3 s in the browser; a deep depth step's haze table: 512 x 6700 x 240 took 0.29 s native, 0.9 s browser)
+_BLOCK_WORK = 150_000_000
 _PLANE_CHUNK = 16  # PSF planes turned into pixel grids at once, limits peak memory
 # Beyond the geometric defocus blur plus this many lambda/NA, the PSF is set to
 # zero. The Airy tail out there holds < 0.3 % of the light (encircled energy
@@ -145,8 +148,9 @@ def _radial_psf_blocks(
     pupil = weights[:, None] * np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
     pupil_real, pupil_imag = np.asfortranarray(pupil.real), np.asfortranarray(pupil.imag)
 
-    for start in range(0, r_nm.size, _RADIUS_CHUNK):
-        r_block = r_nm[start:start + _RADIUS_CHUNK]
+    chunk = int(min(_RADIUS_CHUNK, max(16, _BLOCK_WORK // (n_rho * (z_nm.size + 16)))))
+    for start in range(0, r_nm.size, chunk):
+        r_block = r_nm[start:start + chunk]
         bessel = j0(k_per_nm * numerical_aperture * np.outer(r_block, rho))
         block = blas.dgemm(1.0, bessel, pupil_real) ** 2 + blas.dgemm(1.0, bessel, pupil_imag) ** 2
         yield start, block.T

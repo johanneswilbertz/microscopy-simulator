@@ -413,7 +413,8 @@ def test_a_preview_carries_a_badge_on_the_image_until_the_exact_image_arrives(ap
     app.wait(lambda: PREVIEW_TEXT in app.text(), CHANGE_S, "the preview")
     assert _preview_badge_shown(app)
     app.wait(lambda: PREVIEW_TEXT not in app.text(), PREPARE_S, "the exact image")
-    assert not _preview_badge_shown(app)
+    # the badge is on the image, the note below it: two outputs, updated one after the other
+    app.wait(lambda: not _preview_badge_shown(app), CHANGE_S, "the badge to go with the exact image")
     app.select("Immersion medium", "None (air)")
     _choose(app, "Objective", first, PREPARE_S)
 

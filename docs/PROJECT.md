@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-23 on computer B.*
 
-- **`main`:** everything up to PR #140 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #141 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1 so far).
-- **Open branch:** `perf/step4-proposals`, deep focusing and Z-stacks ~10x faster in the browser (§3.1 step 4).
-- **Next:** U11, the long unsliced pieces measured in step 4 (§3.1).
-- **Tests:** native ~901 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
+- **Open branch:** `perf/u11-short-pieces`, no lens-change freeze, shorter background slices (§3.1 U11).
+- **Next:** step 5, test budgets (§3.1).
+- **Tests:** native ~908 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B a few timing tests fail also on `main` (§4).
 
 ## 2. Goals (the product)
@@ -86,8 +86,10 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 - [x] **Step 4: U14 / U15** (`perf/step4-proposals`): Bessel matrix reused, best-focus fit remembered,
   2 focus images per frame in tissue, the halo in widening rings. Browser stack (zebrafish 63x, 6 planes
   x 2) 349 -> 35 s, first deep view 318 -> 55 s, heap peak -170 MB; images within 0.06 % rms (DESIGN §4).
-- [ ] **U11** — browser slices up to ~1.2 s: slice `plan_slab` (3.3 s once per new lens and dye) and the
-  depth steps' diffraction-integral blocks (0.9 s); smaller chunks were measured and rejected.
+- [x] **U11** (`perf/u11-short-pieces`): thick-specimen plans precomputed for the default settings
+  (`slab_plans.py`, 1954 plans; disk lens change in the browser 20 s -> 0.5 s); diffraction-integral
+  blocks capped by their work (0.9 -> 0.28 s). Browser slices now <= ~0.8 s (were 1.2 s); smaller
+  chunks were measured and rejected (DESIGN §4).
 - [ ] **Step 5: test budgets** — per-computer slow factor for timing tests; a stalled-frame check.
 - Out of scope: generation keys (single-threaded Pyodide), package restructure, physics changes.
 
@@ -119,8 +121,8 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
 
 ### 3.4 Backlog: speed (measure in the browser first)
 
-- [ ] **U11** Background work runs in 400 ms slices, but some pieces are longer (browser up to ~1.2 s,
-  `plan_slab` 3.3 s once): see §3.1.
+- [ ] **U11b** (optional) Browser slices still reach ~0.8 s: a piece of 64 image planes (0.44 s) or one
+  `imager()` (0.34 s) can start just before the deadline. Smaller pieces or a fit check, if clicks feel slow.
 - [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
 - [ ] **U14 / U15** Deep stacks and focusing: ~10x faster in the browser after step 4 (§3.1); a 2 µm
   move deep in the zebrafish still shows the preview for ~4-15 s there. Re-measure the full 0-100 µm
