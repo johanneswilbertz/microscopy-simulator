@@ -17,12 +17,10 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-24 on computer B.*
 
-- **`main`:** everything up to PR #143 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1).
-- **Open branch:** `feat/phase2-validity`, Phase 2 (§3.1): typical values labelled, specimen help fixed,
-  metadata `schema_version` 2 with a contract test.
-- **Next:** the full browser speed test (0-100 µm stack, deepest views; user: later), then Phase 3 or the
-  §3.2 candidates (ask).
+- **`main`:** everything up to PR #144 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2).
+- **Open branch:** `docs/full-browser-speed-test`: results of the full browser speed test (DESIGN §4).
+- **Next:** Phase 3 or the §3.2 candidates (ask).
 - **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -135,9 +133,9 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **U11b** (optional) Browser slices still reach ~0.8 s: a piece of 64 image planes (0.44 s) or one
   `imager()` (0.34 s) can start just before the deadline. Smaller pieces or a fit check, if clicks feel slow.
 - [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
-- [ ] **U14 / U15** Deep stacks and focusing: ~10x faster in the browser after step 4 (§3.1); a 2 µm
-  move deep in the zebrafish still shows the preview for ~4-15 s there. Re-measure the full 0-100 µm
-  stack in the browser before more work.
+- [ ] **U14 / U15** Deep stacks and focusing: re-measured after Phase 1 (DESIGN §4, full browser speed
+  test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
+  arrives 50-80 s after the focus gets there (was 11-24 min). Further work only if the user wants it.
 - [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
   window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
   Check whether it is visible before changing anything.
