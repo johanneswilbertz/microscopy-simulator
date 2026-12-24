@@ -407,6 +407,16 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   slice, which also ran after every new frame (it reads the frame's display limits). Optics and prefetch
   now run on timer ticks only (the light dose on every run): longest 1.7 s (once, the first 20 um step),
   then 0.6-0.8 s per key; exact images after 22 / 11 / 10 s (were 21 / 14 / 12 s).
+- **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
+  63x oil, EGFP + mCherry.
+  - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes
+    10 / 20 / 30 / 40 / 50 done after 71 / 167 / 282 / 449 / 619 s (deeper planes cost more); slices median
+    452 ms, p95 661 ms, max 829 ms. Optics cache 842 MB, worker heap afterwards 2160 MB.
+  - Deep views (fresh page, coarse focus, both colours), exact image counted from page open: zebrafish
+    101.5 um ~223 s (was ~24 min before Phase 1), worm 41.5 um ~184 s (was ~11 min), bead block 61.5 um
+    ~152 s (was ~12 min); 50-80 s of that after the focus reaches the depth. Heap 1636 / 1145 / 1329 MB
+    (were 1514 / 1199 / 1406). The cache passes its 400 MB budget (~1 GB for the zebrafish) because one
+    deep view needs that much; it did before Phase 1 too.
 
 ## 5. Design notes for features not yet built
 
