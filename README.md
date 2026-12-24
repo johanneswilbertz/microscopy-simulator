@@ -6,7 +6,7 @@ A virtual microscope simulator (fluorescence and transmitted light) that runs in
 
 > **Status:** in active development. See also the [Roadmap](#project-roadmap).
 
-More details on the physics engine behind the image generation and how samples were designed can be found [here](#for-microscopy-specialists--educators-technical-details).
+How the simulator makes an image is explained [here](#how-an-image-is-made). More details on the physics engine and how samples were designed can be found [here](#for-microscopy-specialists--educators-technical-details).
 
 Example images using different samples and microscopy parameters (i.e. objectives, exposure time) can be viewed [here](#example-gallery).
 
@@ -114,6 +114,7 @@ Each figure is one frame per channel, not a Z-stack projection, recorded on the 
 The app starts with 0.02 mW per laser, which is 25 times less light than the thick-sample figures use: its frames are grainier until the power or the exposure is raised.
 
 </details>
+
 ---
 
 ## Project Roadmap
@@ -159,6 +160,94 @@ This section describes the physical models, so you can judge what the images do 
 
 The guiding rule: model physics wherever the effect is **visible** to a student. I chose to simplify where a more exact model would change nothing a human can see, in order to make the computation lighter and allow the "in browser" experience. Every simplification is documented in the code.
 
+### How an image is made
+
+The simulator stores no pictures. It computes each image on demand from a mathematical 3D specimen: it blurs the specimen with wave optics, converts the result into photon counts from the light, dyes and filters, and adds the detector's noise. Between images, light-damage rules change the sample.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340}}}%%
+flowchart TD
+    A["<b>1. Specimen</b><br/>3D shapes in µm, each with a dye amount"]
+    B["<b>2. Draw</b><br/>dye molecules per voxel, plane by plane"]
+    C["<b>3. Blur</b><br/>each plane by the PSF for its distance from focus, then add all planes"]
+    D["<b>4. Count photons</b><br/>light, dye spectra, filters, NA, exposure, bleaching"]
+    E["<b>5. Detect</b><br/>shot noise, detector noise, saturation, grey levels"]
+    F["<b>6. Display</b><br/>contrast and color only, raw data unchanged"]
+    A --> B --> C --> D --> E --> F
+    L["<b>Light dose</b><br/>while the shutter is open"]
+    L -. "bleaching: fewer glowing molecules" .-> D
+    L -. "phototoxicity: damaged live cells" .-> B
+```
+
+1. **Specimen.** Cells, beads and organisms are lists of shapes (ellipsoids, tubes, filaments, points) with positions in µm and a number of dye molecules. They are generated from a fixed random seed, so everyone sees the same sample.
+2. **Draw.** The part of the specimen in view is drawn onto a 3D grid that suits the objective, separately for each dye. The total number of dye molecules is conserved.
+3. **Blur.** Each plane is blurred by the point spread function (PSF) for its distance from focus, and all planes are added up. This gives both the sharp structures and the out-of-focus haze. The PSF comes from diffraction theory and depends on NA, wavelength, immersion and depth. Confocal microscopes use the same sum with a different PSF, which rejects most out-of-focus light.
+4. **Count photons.** Each dye's image is multiplied by the photons one molecule sends to the detector, by the uneven illumination and by the fraction of dye not yet bleached. The dye images are then added. Bleed-through needs no special rule: a dye simply has a value above zero in the "wrong" channel.
+5. **Detect.** The camera or photomultiplier model turns the expected photons into a noisy digital image. The noise is drawn anew for every frame, so two frames of the same view are never identical.
+6. **Display.** Contrast and false colors are applied for the screen. Exported TIFF files contain the raw values from step 5.
+
+**Light damage feeds back into the sample.** While the shutter is open, the simulator adds up the light dose at each stage position. If photobleaching is switched on, the dose dims the dyes (step 4). In live cells it also fragments mitochondria and then makes the membrane bleb (step 2).
+
+**Transmitted light takes a different route through steps 2 to 4.** Unstained cells do not glow, they delay light. The simulator draws their refractive index instead of dye molecules and computes how the delayed light forms a brightfield, phase-contrast or DIC image. Steps 5 and 6 are the same.
+
+**Only what changed is recomputed.** Slow results are kept in memory:
+
+| You change | What is recomputed | Kept from before |
+|---|---|---|
+| Contrast | Display (6) | The recorded frame |
+| Light power, exposure | Photons, noise, display (4–6) | Blurred dye images |
+| Focus | Sum over planes (3), then 4–6 | Drawn specimen, most PSFs |
+| Stage position | Drawing (2), then 3–6 | PSFs |
+| Objective, immersion, microscope | PSFs and drawing (2–6) | The specimen's shapes |
+
+One exception: on the point-scanning confocal, laser power high enough to saturate the dye also needs new PSFs. While new optics are being computed, a quick approximate preview is shown, and the exact image replaces it.
+
+### Architecture
+
+The code has three parts. The physics engine knows nothing about the user interface, so it can also be used from a plain Python script.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340}}}%%
+flowchart TD
+    UI["<b>User interface</b><br/>app/microscope_app.py<br/>controls and image display, no physics"]
+    TXT["<b>Educational text</b><br/>didactic_help.py<br/>tooltips and hints as plain data"]
+    subgraph ENG[" "]
+        VM["<b>Physics engine</b> (src/microscope_sim/)<br/>VirtualMicroscope in microscope.py<br/>runs the steps in order and keeps results in memory"]
+        S["Specimens"]
+        O["Optics and<br/>image formation"]
+        P["Light, dyes<br/>and damage"]
+        X["Detectors"]
+        VM --> S
+        VM --> O
+        VM --> P
+        VM --> X
+    end
+    UI -- "AcquisitionSettings" --> VM
+    VM -- "one digital frame" --> UI
+    UI --> TXT
+```
+
+The app collects all control positions in one `AcquisitionSettings` object per channel and passes it to `VirtualMicroscope.acquire()`, which returns one frame.
+
+| Part of the engine | Modules in `src/microscope_sim/` |
+|---|---|
+| Coordination | `microscope.py`; `imager_cache.py` (keeps slow results) |
+| Hardware, dyes, constants | `presets.py` |
+| Specimens (1, 2) | `specimens.py`, `blobs.py`, `cells.py`, `cytoskeleton.py`, `worm.py`, `zebrafish.py`, `arabidopsis.py` |
+| Optics (3) | `psf.py`, `aberrations.py`, `optics.py`, `focus.py`, `depth.py`; `confocal.py`, `spinning_disk.py` |
+| Image formation (3) | `imaging.py` (thin specimens); `slab_imaging.py`, `depth_slab.py`, `slab_plans.py` (thick specimens); `sampling.py` |
+| Transmitted light (2–4) | `phase_object.py`, `weak_object.py`, `brightfield.py` |
+| Light and dyes (4) | `spectra.py`, `photon_budget.py`, `illumination.py`, `channels.py` |
+| Light damage | `bleaching.py`, `phototoxicity.py` |
+| Detectors (5) | `camera.py`, `point_detector.py`, `scan.py`; `photon_transfer.py` (measures a real camera) |
+| Display, stacks, export (6) | `display.py`, `histogram.py`, `zstack.py`, `snapshot.py`, `problem_report.py` |
+
+- **Runs in the browser:** the app is exported as static HTML/WebAssembly and hosted on GitHub Pages. No server computes anything, so a whole class can use it at once. The runtime packages are `numpy`, `scipy`, `pillow`, `marimo` and `anywidget`, all running through Pyodide.
+- **Speed:** images are 512 × 512 pixels. Focus, light power and exposure changes take ~0.1–0.3 s in the browser. After a new objective, immersion medium or dye, the preview appears within a second and the exact image follows after ~3–7 s for cells (1–3 channels). Deep views of thick specimens through the oil lens can take a minute or more. The optics are computed in short background slices, so the controls keep working.
+- **Efficient optics:** the diffraction integral is computed once per objective and medium for all dyes, because in the scalar model a PSF simply scales with wavelength. The transfer functions needed at the current focus come first. Pixel integration is one sparse matrix shared by all focus planes, and each transfer function is the cosine transform of one PSF quadrant.
+- **Readable code:** physical units in variable names (`wavelength_nm`, `z_um`), typed dataclasses for hardware and settings, and seeded random number generators. Educators can edit all explanation text in one file ([didactic_help.py](src/microscope_sim/didactic_help.py)).
+- **Verification:** `pytest` tests check physical invariants: resolution scaling with NA and wavelength, energy conservation through focus, intensity linearity, shot-noise statistics and saturation, $M^2$ irradiance scaling, and aberration magnitudes. A further test fails if any UI control lacks a help entry. Every pull request runs the tests and the browser build on GitHub Actions.
+
 ### Image formation & 3D widefield PSF *(implemented)*
 
 - The PSF uses **scalar Debye diffraction theory**, which stays accurate at high NA without the paraxial shortcut. It ignores polarization (not a vectorial model), so at NA 1.4 the focal spot comes out roughly 5–10 % narrower than real.
@@ -166,8 +255,8 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
   $I(x,y;z_f) = \sum_j F_j(x,y) \ast h(x,y;\,z_j - z_f)$.
   This is computed in Fourier space and produces the out-of-focus haze of thick samples.
 - Light is conserved exactly at every focus position, and each camera pixel integrates all the light falling on its area (no point sampling).
-- Planes are sampled at twice the axial Nyquist rate; focus positions in between are interpolated with cubic weights.
-- **Thick specimens** (more than 20 µm deep) can be focused through their whole depth. When keeping every plane exactly would need more than 400 MB, the sum is split by distance from focus: the planes within a few µm of focus (the *near slab*, its width chosen per objective and color to need the least memory) are computed exactly as above. Farther planes are averaged onto a coarser grid, whose spacing grows with distance. Their blur is so wide that the lost detail is invisible, so they add only haze, using geometric-optics or diffraction transfer functions. A smooth cosine hand-over joins the two parts, and light is still conserved. The result stays within ~1 % of the exact image. To save memory, only frequencies the objective can transmit ($\le 2\,\mathrm{NA}/\lambda$) are stored (for the near planes and the coarse haze alike), at half precision with a scale per plane (≤ 0.05 % error). A focus step takes ~25–60 ms in the browser. After a jump of several µm, a preview appears while the planes near the new focus are drawn (~1–3 s).
+- Planes are sampled at twice the axial Nyquist rate; focus positions in between are interpolated (cubic weights over four positions; linear weights over two in thick tissue, where the difference is invisible).
+- **Thick specimens** (more than 20 µm deep) can be focused through their whole depth. When keeping every plane exactly would need more than 400 MB, the sum is split by distance from focus: the planes within a few µm of focus (the *near slab*, its width chosen per objective and color to need the least memory) are computed exactly as above. Farther planes are averaged onto a coarser grid, whose spacing grows with distance. Their blur is so wide that the lost detail is invisible, so they add only haze, using geometric-optics or diffraction transfer functions. A smooth cosine hand-over joins the two parts, and light is still conserved. The result stays within ~1 % of the exact image. To save memory, only frequencies the objective can transmit ($\le 2\,\mathrm{NA}/\lambda$) are stored (for the near planes and the coarse haze alike), at half precision with a scale per plane (≤ 0.05 % error). A focus step takes ~25–60 ms in the browser. After a jump of several µm, a preview appears while the planes near the new focus are drawn (~1–3 s; deep in tissue with an oil lens, where new aberrated optics are needed too, up to a minute or more).
 - **Browser memory:** the browser runs 32-bit Python, whose memory can grow to 4 GiB and never shrinks. The heaviest views measured (three colors at 63x, or three colors of a thick specimen at 10x) peak at 1.2–1.6 GB. The app reads the tab's real memory: above ~3 GB a *Browser memory nearly full* note asks the student to download the results they want to keep and reload the page, leaving enough reserve to do so before the tab would crash.
 - **Engine choice for thick specimens:** the exact engine is kept while it needs at most 150 MB per dye, and the cheaper of the two is used otherwise. One view may need several dyes at once: in the worm's GFP channel, for example, muscle GFP plus gut autofluorescence. A thin dye inside a thick specimen (the leaf's 12 µm of wall autofluorescence, say) is sized by the whole focus range: focusing 100 µm away from it still needs its haze, so it gets the depth engine rather than an exact stack across the full range.
 - **Depth aberration:** when the medium under the lens differs from the sample (an oil lens focusing into water or tissue, a dry lens into water), the rays of different angles refract to different depths at the coverslip. Their path difference grows in proportion to the objective travel $t$ past the coverslip: $W(\rho) = z\sqrt{n_\text{s}^2 - s^2} - t\sqrt{n_\text{l}^2 - s^2}$ with $s = \text{NA}\,\rho$, minus its best-fitting focus (Gibson & Lanni). What remains is spherical aberration: the 63x / 1.40 oil lens in water loses about half a point's peak brightness after 5 µm of focus travel into water (~4 µm deep) and blurs further with depth, while the 40x / 1.20 water lens stays sharp. Steep rays beyond 0.98 $n_\text{sample}$ cannot reach the focus, so the oil lens's usable NA in water is 1.31. The exact PSF is computed at *depth steps* spaced by equal growth of the aberration (0.1 waves rms first, each next step 10 % more than the aberration reached so far; about 17 steps over 110 µm for the 63x oil lens in water). Images between two steps blend their optics (≤ 5 % error in the transfer function), all dyes share one step table, and the next step is built in the background. Thin cells get the effect too (the first step lies ~2 µm deep in watery cells): with the oil lens the top of a 10 µm tall live cell already looks dimmer and softer than its base.
@@ -211,7 +300,7 @@ The guiding rule: model physics wherever the effect is **visible** to a student.
 - **Irradiance** = laser power / illuminated field area, so it rises with $M^2$ at higher magnification (LED light instead rises with $\text{NA}^2$, see below).
 - **Excitation** uses each dye's absorption cross-section (from its extinction coefficient) at the laser wavelength, and its quantum yield.
 - **Collection** uses the exact solid-angle fraction $\eta = \tfrac{1}{2}\left(1 - \sqrt{1 - (\text{NA}/n)^2}\right)$ rather than the $\text{NA}^2$ approximation, times the emission-path transmission.
-- **Camera (every microscope, generic sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning. The camera model also supports a measured QE curve and a full well below the digitizer's top (counted as saturated); `scripts/photon_transfer.py` turns dark and flat-field image pairs (TIFF stacks) into gain, read noise, offset and full well by the photon transfer method.
+- **Camera (all microscopes except the point-scanning confocal, generic sCMOS):** QE 0.8, Poisson shot noise, Gaussian read noise of 1.6 e⁻, 30,000 e⁻ full well, 0.45 e⁻/ADU gain, 100 ADU offset, 16-bit digitization (with clipping), and 1x1 / 2x2 binning. The camera model also supports a measured QE curve and a full well below the digitizer's top (counted as saturated); `scripts/photon_transfer.py` turns dark and flat-field image pairs (TIFF stacks) into gain, read noise, offset and full well by the photon transfer method.
 - **Display:** auto-contrast (0.1–99.9 percentile, the default), manual black / white levels (fixed between frames, so fading and exposure changes stay visible; chosen automatically while photobleaching is on), and a Hi/Lo LUT marking saturated pixels red and zero pixels blue.
 - **Histogram:** pixel counts per grey level under the image, all channels overlaid in their colors, on a logarithmic count axis (the background peak and the few bright pixels show together). Dashed lines mark the display black / white levels, a red bar saturated pixels; brightest pixel and saturated fraction are always shown. All other numbers sit in a collapsed *Details* section.
 
@@ -331,63 +420,30 @@ The layout follows usability research on progressive disclosure (Nielsen Norman 
 
 Specimens are procedural 3D volumes, reproducible from a seed:
 
-- **Available:** adherent cultured cells (U2OS-like, ~50 % confluent) with DAPI-stained nuclei, EGFP-labeled vesicles and cytosolic mCherry; a slide of sub-resolution multi-color beads (each bead carries all three dyes).
+- **Available:** adherent cultured cells (U2OS-like, ~50 % confluent) with DAPI-stained nuclei, EGFP-labeled vesicles and cytosolic mCherry; a slide of sub-resolution multi-color beads (each bead carries all three dyes); 3 µm polystyrene and silica microspheres in water or mountant (see *Transmitted light*).
 - **Cell-to-cell variation (biology-grounded):** spread area varies log-normally (median ~1,250 µm²) with irregular outlines and lamellipodia; cells are in G1/S/G2 (DAPI signal from 2N to 4N, larger nuclei in G2) or ~5 % in mitosis (rounded, with a metaphase plate or two anaphase plates). Nuclei have grainy chromatin, 1-4 DAPI-poor nucleoli, a brighter rim and heterochromatin foci. mCherry is mostly cytoplasmic (nuclear level 15-35 % of the cytoplasm, modeled in 3D) and mimics transient transfection: ~30 % of cells do not express it and expression varies ~10-fold between the rest. Stain textures are smoothed random noise, so they have no preferred direction. Vesicles cluster around the nucleus. Simplification: mitotic cells are capped at 6.5 µm height (real: 12-18 µm) to limit the number of simulated depth planes.
 - **Live cells:** the same kind of culture (interphase only) with live-cell labels: Hoechst 33342 nuclei (cell-permeant, unlike DAPI), cytosolic EGFP from a stable line (~3 % silenced cells, ~1.5-fold spread) and mitochondria with matrix-targeted mCherry. Mitochondria are smooth random tubules (median ~3 µm, 0.8-12 µm; ~0.15 µm of tubule per µm² of cell, ~200 µm per cell), denser around the nucleus and spread over the cytoplasm height. They are drawn as chains of points 0.1 µm apart, so each tubule is as thin as a point (real: ~0.3 µm, close to the resolution limit).
 - **Cytoskeleton (fixed cells):** the same interphase cells with DAPI nuclei, phalloidin–Alexa 488 on actin and anti-tubulin–Alexa 647 on microtubules (Cy5 cube). 150–250 microtubules per cell grow from a centrosome beside the nucleus, curve gently, pass over the nucleus, run along the cell edge for 1–4 µm and stop (~400 dyes/µm). 10–40 straight stress fibres per cell lie near the glass along the cell's long axis (~2,000–5,500 dyes/µm), 0–4 thinner cap fibres arch over the nucleus, and a diffuse cortex fills the cell, brighter at its edge and nearly absent from the nucleus. Filaments are 7–25 nm thick, far below the resolution, so they are stored as polylines (float32) and drawn on demand as lines of points at least two per grid pixel: each segment is cut into equal pieces whose dye content sits at their centers, so the total is exact at every magnification and no vertex is counted twice. Their apparent width is the PSF's (~0.5 λ/NA: ~0.2 µm at NA 1.4, ~1.1 µm at NA 0.3).
 - **Thick bead block:** a 100 µm thick gel (water, $n = 1.33$) with sub-resolution beads at random 3D positions, separate beads for DAPI, EGFP and mCherry (one bead per 400 µm³ per color, ~176,000 per color over an 840 × 840 µm block). Focusing through it shows how widefield haze from every depth fills the image, and how it changes with the objective's NA.
 - ***C. elegans* (live adult):** a hermaphrodite ~1 mm long, paralysed with levamisole on an agarose pad and lying on its side in a gentle curve (the stage travels ±450 µm for this specimen, so head and tail are reachable). The coverslip presses it gently, so its cross-section is an oval with the area of the free ~60 µm worm (height ÷ width 0.7: ~72 µm wide in the image and ~50 µm high); the flatter underside brings ~1.4× more of the muscle next to the glass into one focal plane. The anatomy follows WormAtlas: the pharynx with its two bulbs, the nerve ring and head ganglia, a ventrally shifted intestine around a narrow lumen (with a granule-free zone along it), a thin whip-like tail, and four body-wall muscle quadrants under the cuticle, two cells wide, between the lateral lines and the dorsal and ventral cords. Labels: *myo-3p::GFP* in the 95 muscle cells; histone-mCherry in all 959 somatic nuclei, placed by tissue (multicopy transgenes are silenced in the germline); and gut granule autofluorescence (~14,000 granules, 1–2.5 µm). The muscle cells are staggered spindles with slanted ends, so neighbouring rows meet in a diamond pattern; each cell has its own brightness, a dim line at its junctions, a dark void where its nucleus excludes the cytosolic GFP, slightly wavering edges, and striations every 1.2–1.5 µm (the sarcomeres, ±35 % and slightly oblique) that sharpen into view at 40× and above. Stripes finer than a camera pixel are averaged away rather than drawn, so at 10× they blur into an even glow, as they would through a real objective, instead of producing moiré. Nuclei are not uniform balls: about two-thirds of the histone is spread evenly and the rest sits in small chromatin clumps, more of them near the nuclear envelope, around a dark nucleolus. Intestinal nuclei are large ovals (~8.5 × 6 µm) along the body axis with a prominent nucleolus; muscle, hypodermal and neuronal nuclei are smaller (~2–4 µm), round and denser. Gut granules vary in size and brightness (log-normal), larger ones have a brighter core, and none sit in the lumen or inside nuclei. The autofluorescence has a broad spectrum (an effective "dye": excitation 0.87 at 405 nm, 0.26 at 488 nm and 0.03 at 561 nm), so per granule the GFP channel shows ~20 % and the mCherry channel ~1 % of the DAPI channel's signal. Since the worm carries no blue dye, everything in the DAPI channel is autofluorescence. Muscle and gut are drawn as exact Z intervals through each pixel in body coordinates, and nuclei and granules as vectorized sphere sets, so a chunk of planes is drawn in ≤ 0.1 s. Simplifications: the flattening is a plain oval squash (no flat contact patch; muscle and hypodermis thin out where it squeezes them), dense bodies, cuticle autofluorescence and pharyngeal muscle are absent, and each pixel shows one stripe pattern for the whole muscle thickness. Not modelled: germline, embryos, transmitted light, phototoxicity.
 - **Zebrafish embryo (48 hpf, live):** a PTU-treated embryo (no pigment) anaesthetised with tricaine and embedded on its side in 1 % low-melt agarose in E3 (refractive index ~1.33). It is ~3 mm long, so one 10x field (~330 µm) shows a tenth of it (the stage travels ±1,650 µm), and ~160 µm thick from left to right: the yolk and the eyes rest on the coverslip, and the 63x oil objective (working distance 0.14 mm) cannot focus through all of it. Anatomy (ZFIN; Kimmel et al. 1995; Isogai et al. 2001): head and eyes (a darker lens), the yolk ball and the yolk extension, the notochord with the neural tube above it, and 33 chevron-shaped somites ('<', tip forward) separated by myosepta. Labels: *fli1a:EGFP* in the vessels (dorsal aorta, posterior cardinal vein, the caudal artery and vein with their plexus, an intersegmental vessel on each side of every somite boundary rising to the paired DLAVs, head vessels near the midline and the heart tube); each vessel is a thin (~1 µm) endothelial wall around a dark lumen, so in focus it shows two bright edges, and the wall is a mosaic of endothelial cells (~30 × 12 µm) with their own brightness, faint junctions and a brighter bulge at each nucleus; *mylpfa:mCherry* in the fast muscle of each somite, under the unlabeled skin and slow-muscle layer, as fast fibres (~7 µm wide, four layers on each side) running along the body from myoseptum to myoseptum, with dim lines between fibres, fibre-to-fibre brightness and three dark elongated nuclei per fibre (fast fibres are multinucleate); and the yolk's strong autofluorescence (an effective broad "dye": excitation ~1 at 405 nm, 0.45 at 488 nm and 0.07 at 561 nm, emission peak 525 nm), so per molecule the DAPI channel shows ~80 % and the mCherry channel ~14 % of the GFP channel's yolk signal. A dim autofluorescence of all tissue shows the eyes and the notochord. The left and right intersegmental vessels lie on top of each other, ~36 µm apart in depth: focusing separates them. Body, eyes and muscle are exact Z intervals computed from the body profiles, the yolk two ellipsoids, and the vessels ~150 hollow tubes (exact Z intervals of the wall); fibre and endothelial patterns are analytic (random values looked up per cell, nothing stored), average exactly 1 so no dye total changes, fade where they are finer than the drawing grid, and are computed only for the planes being drawn. The embryo is built in ~10 ms and a chunk of 8 planes drawn in ≤ 0.6 s (muscle at 10x). Each dye spans only its own depth (vessels ~62 µm, muscle ~87 µm, autofluorescence 160 µm), so one color at 10x needs ~330 MB. Simplifications: each muscle layer is one fibre deep, fibres run straight along the body (no helical angle) and their sarcomere striation is not drawn. Not modelled: blood flow and heartbeat, vessels far from the midline (the common cardinal vein over the yolk, lateral head and eye vessels), fins, otic vesicle, brain ventricles, transmitted light, phototoxicity.
-- **Arabidopsis cotyledon (live):** a seed leaf of a 7-day-old seedling in water under a coverslip, upper (adaxial) side on the glass. It is ~108 µm thick and ~880 µm wide, so tissue fills the field at every magnification (the stage travels ±200 µm), and the 63x oil objective (working distance 0.14 mm) reaches through all of it. Layers from the glass up: the adaxial epidermis (0–12 µm) of jigsaw-shaped pavement cells (~55 µm across) with stomata (two kidney-shaped guard cells, ~21 µm long, around a lens-shaped pore whose width varies from stoma to stoma; their blunt ends meet in a septum at each pole; each guard cell holds a small nucleus and a few chloroplasts), one layer of upright palisade cells (13–50 µm), two layers of rounded spongy cells (52–96 µm) and the abaxial epidermis (97–108 µm). Labels: *35S::GFP-LTI6b* in every plasma membrane (seen from above, the two touching membranes of neighbouring cells draw the outlines; their brightness varies ±25% from wall to wall and cell to cell; the flat membranes above and below each cell add an even glow); *UBQ10::H2B-mCherry* in every nucleus (size varies ±15%; pavement-cell nuclei are large and flattened, pressed against the inner wall beside the big central vacuole; inside each nucleus most histone is spread evenly, ~12% sits in 6–10 bright chromocenters near the nuclear edge and the rest in small speckles, and the nucleolus holds none, so it is a dark hole; the total histone per nucleus stays the same); chlorophyll in ~150,000 lens-shaped chloroplasts (4–6 µm across, oblate spheroids lining the walls of mesophyll cells, a few small ones in guard cells; an effective broad "dye" emitting at ~680 nm and excited by every laser: 0.76 at 405 nm, 0.94 at 488 nm, 0.70 at 561 nm, 0.39 at 640 nm), so it appears in the mCherry and Cy5 channels and its out-of-focus light hazes the deep layers; and the blue autofluorescence of the upper epidermis's cell walls (phenolics, brightest in the outer wall and the guard cells; excited at 405 nm, almost not at 488 nm). The cells are exact Z intervals per pixel, from maps of which cell each pixel belongs to (computed in tiles fixed to the leaf and kept, so moving the stage computes only the tiles that come into view); the jigsaw comes from a Voronoi pattern of cell centers in a gently warped plane, with lobes on each wall (a sine wave plus a second harmonic, with a depth that varies from wall to wall, so the lobes interlock unevenly). The leaf is built in ~100 ms; one color at 10x needs ~120–250 MB. Not modelled: scattering and refraction at the air spaces (real deep layers look much blurrier), veins, trichomes, pavement-cell chloroplasts, autofluorescence of the lower epidermis, the two-band shape of chlorophyll excitation, transmitted light.
+- **Arabidopsis cotyledon (live):** a seed leaf of a 7-day-old seedling in water under a coverslip, upper (adaxial) side on the glass. It is ~108 µm thick and ~880 µm wide, so tissue fills the field at every magnification (the stage travels ±200 µm), and the 63x oil objective (working distance 0.14 mm) reaches ~104 µm deep, nearly through all of it. Layers from the glass up: the adaxial epidermis (0–12 µm) of jigsaw-shaped pavement cells (~55 µm across) with stomata (two kidney-shaped guard cells, ~21 µm long, around a lens-shaped pore whose width varies from stoma to stoma; their blunt ends meet in a septum at each pole; each guard cell holds a small nucleus and a few chloroplasts), one layer of upright palisade cells (13–50 µm), two layers of rounded spongy cells (52–96 µm) and the abaxial epidermis (97–108 µm). Labels: *35S::GFP-LTI6b* in every plasma membrane (seen from above, the two touching membranes of neighbouring cells draw the outlines; their brightness varies ±25% from wall to wall and cell to cell; the flat membranes above and below each cell add an even glow); *UBQ10::H2B-mCherry* in every nucleus (size varies ±15%; pavement-cell nuclei are large and flattened, pressed against the inner wall beside the big central vacuole; inside each nucleus most histone is spread evenly, ~12% sits in 6–10 bright chromocenters near the nuclear edge and the rest in small speckles, and the nucleolus holds none, so it is a dark hole; the total histone per nucleus stays the same); chlorophyll in ~150,000 lens-shaped chloroplasts (4–6 µm across, oblate spheroids lining the walls of mesophyll cells, a few small ones in guard cells; an effective broad "dye" emitting at ~680 nm and excited by every laser: 0.76 at 405 nm, 0.94 at 488 nm, 0.70 at 561 nm, 0.39 at 640 nm), so it appears in the mCherry and Cy5 channels and its out-of-focus light hazes the deep layers; and the blue autofluorescence of the upper epidermis's cell walls (phenolics, brightest in the outer wall and the guard cells; excited at 405 nm, almost not at 488 nm). The cells are exact Z intervals per pixel, from maps of which cell each pixel belongs to (computed in tiles fixed to the leaf and kept, so moving the stage computes only the tiles that come into view); the jigsaw comes from a Voronoi pattern of cell centers in a gently warped plane, with lobes on each wall (a sine wave plus a second harmonic, with a depth that varies from wall to wall, so the lobes interlock unevenly). The leaf is built in ~100 ms; one color at 10x needs ~120–250 MB. Scattering is included only as an average light loss and glow (see *Light lost in the sample* above). Not modelled: refraction and scattering at the individual air spaces (real deep layers look blurrier), veins, trichomes, pavement-cell chloroplasts, autofluorescence of the lower epidermis, the two-band shape of chlorophyll excitation, transmitted light.
 
-| Planned label | Target | Excitation line |
-|---------------|--------|-----------------|
-| DAPI / Hoechst            | DNA (nuclei)          | 405 nm |
-| GFP / Alexa Fluor 488 (both built in) | Proteins / antibodies, phalloidin | 488 nm |
-| mCherry / Alexa Fluor 568 | Proteins / antibodies | 561 nm |
-| MitoTracker (red / deep red variants) | Mitochondria | 561 / 640 nm |
-| Alexa Fluor 647 (built in)  | Antibodies (anti-tubulin) | 640 nm |
-
-### Architecture
-
-The project is split into three layers. Lower layers never depend on higher ones:
-
-```
-            UI  (app/, Marimo → WebAssembly → GitHub Pages)
-            controls, image display, tooltips; no physics
-                 │                          │
-                 ▼                          ▼
-  Physics engine                  Educational text
-  (src/microscope_sim/)           (src/microscope_sim/didactic_help.py)
-  NumPy / SciPy, no UI imports    tooltip & hint copy as plain data
-  • presets.py (hardware, fluorophores, constants)
-  • psf.py, aberrations.py, imaging.py
-  • specimens.py
-  • photon_budget.py, camera.py, display.py, histogram.py
-  • illumination.py, bleaching.py, phototoxicity.py
-  • channels.py, zstack.py
-  • phase_object.py, weak_object.py, brightfield.py (transmitted light)
-```
-
-- **Runtime packages:** only `numpy`, `scipy`, `pillow`, `marimo` and `anywidget` (mouse interaction). All run in the browser through Pyodide/WebAssembly.
-- **Zero-install deployment:** the Marimo app is exported as static HTML/WebAssembly and hosted on GitHub Pages. No server is involved, so a whole class can use it at once.
-- **Performance:** a `512 × 512` image grid. Slow work (specimen rendering, optical transfer functions) runs once per specimen, objective and stage position, and is cached. Focus, light power and exposure changes only redo the fast steps, taking ~0.1–0.3 s in the browser. After a new objective, immersion medium or dye, a quick preview (half resolution, Gaussian PSF model) appears within a second while the exact optics are computed in short background slices; all controls keep working, and the exact image replaces the preview automatically, channel by channel (~3–7 s in the browser for 1–3 channels). Right after startup, the cell textures are generated in idle time, so later switches to new channels or 10x do not wait for them. The exact optics are computed efficiently: the diffraction integral is computed once per objective and medium for all dyes (in the scalar model a PSF simply scales with wavelength), the OTFs needed at the current focus come first and the rest follow in the background, the pixel integration is one sparse matrix shared by all focus planes (2 × 2 quadrature points per pixel), and each OTF is the cosine transform of one PSF quadrant (the PSF is mirror-symmetric).
-- **Readable code:** physical units in variable names (`wavelength_nm`, `z_um`), typed dataclasses for hardware and settings, and seeded random number generators so results are reproducible. Educators can edit all explanation text in one file ([didactic_help.py](src/microscope_sim/didactic_help.py)) without touching code.
-- **Verification:** `pytest` tests check physical invariants:
-  - resolution scaling with NA and wavelength;
-  - energy conservation through focus;
-  - intensity linearity;
-  - shot-noise statistics and saturation;
-  - $M^2$ irradiance scaling;
-  - aberration magnitudes.
-
-  A further test fails if any UI control lacks a help entry. Every pull request runs the tests and the browser build on GitHub Actions.
+| Label | Target | Excitation line | Status |
+|-------|--------|-----------------|--------|
+| DAPI, Hoechst 33342 | DNA (nuclei) | 405 nm | Built in |
+| EGFP | Proteins | 488 nm | Built in |
+| Alexa Fluor 488 | Phalloidin (actin) | 488 nm | Built in |
+| mCherry | Proteins | 561 nm | Built in |
+| Alexa Fluor 647 | Antibodies (anti-tubulin) | 640 nm | Built in |
+| Alexa Fluor 568 | Antibodies | 561 nm | Planned |
+| MitoTracker (red / deep red variants) | Mitochondria | 561 / 640 nm | Planned |
 
 ---
 
 ## Development Setup
 
-Requires Python 3.13 on Windows. On other systems, use the equivalent `python3` / `bin` paths. Working on two computers, and where the project stands: [docs/PROJECT.md](docs/PROJECT.md) §9 and §1.
+Requires Python 3.12 or newer (the project is tested with 3.13). The commands below are for Windows; on other systems, use the equivalent `python3` / `bin` paths. Working on two computers, and where the project stands: [docs/PROJECT.md](docs/PROJECT.md) §9 and §1.
 
 ```
 py -3.13 -m venv .venv
