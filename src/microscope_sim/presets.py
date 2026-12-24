@@ -188,14 +188,22 @@ OBJECTIVES: dict[str, Objective] = {
                   phase_ring="Ph2"),
         # Water immersion, as the C-Apochromat 40x / 1.2 W of the lab's LSM 990: it images deep into
         # watery samples without the focal shift and depth aberration of an oil lens. Working
-        # distance and parfocal error TO VERIFY (datasheet value ~0.28 mm assumed); the correction
-        # collar stays at the right setting (no collar model yet).
+        # distance and parfocal error are typical values (datasheet class, ~0.28 mm; not measured on the
+        # lab's lens: OBJECTIVE_TYPICAL_VALUES); the correction collar stays at the right setting.
         Objective("40x / 1.20 Water", 40.0, 1.20, WATER, working_distance_mm=0.28, parfocal_error_um=0.5),
         Objective("63x / 1.40 Oil", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8),
         Objective("63x / 1.40 Oil Ph3", 63.0, 1.40, OIL, working_distance_mm=0.14, parfocal_error_um=-0.8,
                   phase_ring="Ph3"),
         Objective("100x / 1.45 Oil", 100.0, 1.45, OIL, working_distance_mm=0.13, parfocal_error_um=0.6),
     )
+}
+
+
+# Lens values that are typical (datasheet class) rather than measured on the lab's own lens: the app,
+# README and metadata label them "typical value" (PROJECT §5 Q5). Kept apart from `Objective` so the
+# lens's description, and with it every cached optics key and the plan table, stays unchanged.
+OBJECTIVE_TYPICAL_VALUES: dict[str, tuple[str, ...]] = {
+    "40x / 1.20 Water": ("working_distance_mm", "parfocal_error_um"),
 }
 
 

@@ -26,7 +26,8 @@ HELP: dict[str, HelpEntry] = {
         "the bead block has one-color beads in 100 µm of gel. Worm, zebrafish, leaf: live (see notes). "
         "Microspheres: unstained.",
         image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
-        "from every depth (depth aberrations are not simulated); a mountant hides silica spheres.",
+        "from every depth, and blur deeper down when the lens's immersion differs from the sample (an oil lens "
+        "in water); a mountant hides silica spheres.",
         trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels. "
         "Live cells are harmed by light: use as little as the image allows.",
     ),
@@ -307,7 +308,7 @@ HELP: dict[str, HelpEntry] = {
         image="GaAsP gives about twice the signal in green and red at the same gain; in the far red (Cy5) "
         "both are weak.",
         trade_offs="More detected photons is the only thing that lowers shot noise. Values are typical "
-        "datasheet curves (to verify).",
+        "datasheet curves (typical values, not measured on the lab's detectors).",
     ),
     "detector_gain_v": HelpEntry(
         label="Detector gain (V)",
@@ -929,7 +930,7 @@ CAMERA_FACTS = {
     "qe_curve": "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), "
     "{gain:g} e⁻ per grey level, read noise {read_noise_e:g} e⁻ per pixel. It detects up to {qe_percent:.0f} % "
     "of the photons (green-orange), fewer in blue and far red: DAPI and Cy5 look dimmer than on the "
-    "teaching camera. Datasheet values until measured (photon transfer curve).",
+    "teaching camera. Typical datasheet values, not measured on the lab's camera (photon transfer curve).",
 }
 CAMERA_SHOW_ALL_NOTE = "*Binning: turn on **Show all** in Settings.*"
 # Under a maximum intensity projection of a transmitted-light stack.

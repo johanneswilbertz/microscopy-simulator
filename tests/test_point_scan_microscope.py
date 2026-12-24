@@ -194,7 +194,7 @@ def test_the_metadata_describe_the_scan(microscope):
     assert modality["pixel_dwell_us"] == 2.0 and modality["line_averaging"] == 2
     assert modality["frame_time_ms"] == pytest.approx(frame_time_ms(2.0, 2), abs=0.01)
     assert modality["detector"] == "GaAsP" and modality["bit_depth"] == 8
-    assert modality["detector_values_verified"] is False and modality["throughputs_verified"] is False
+    assert {"detector_peak_qe", "excess_noise_factor", "emission_transmission"} <= set(modality["typical_values"])
     assert metadata["camera"]["bit_depth"] == 8
     info = light_source_info(microscope, settings)
     assert info["pinhole_um"] == pytest.approx(1.5 * 1.22 * 0.5225 / 1.40 * 63.0, abs=0.01)

@@ -36,10 +36,13 @@ from .camera import is_saturated
 from .microscope import AcquisitionSettings, PhototoxicityStatus, VirtualMicroscope
 from .optics import field_of_view_um
 from .photon_budget import per_line
-from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVES, Camera
+from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVE_TYPICAL_VALUES, OBJECTIVES, Camera
 from .zstack import ZStack, ZStackCost
 
-SNAPSHOT_FORMAT_VERSION = 1
+# Version of the metadata's layout (its keys, not their values): raise it whenever a key is added, removed or
+# renamed, so scripts that read metadata.json can tell. tests/metadata_schema.json holds every key of this
+# version and the test fails until both are updated. 2: `typical_values` lists replace the `*_verified` flags.
+METADATA_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,7 @@ def _objective_info(microscope: VirtualMicroscope, settings: AcquisitionSettings
         "usable_numerical_aperture_in_sample": round(microscope.usable_numerical_aperture(settings), 3),
         "focal_shift_per_travel": round(microscope.axial_scale(settings), 4),
         "depth_spherical_aberration_waves_rms": round(microscope.depth_aberration_waves(settings), 2),
+        "typical_values": list(OBJECTIVE_TYPICAL_VALUES.get(objective.name, ())),
     }
 
 
@@ -178,7 +182,7 @@ def _phototoxicity_info(status: PhototoxicityStatus | None) -> dict | None:
 
 
 def _scan_info(settings: AcquisitionSettings) -> dict:
-    """The point scan's settings shared by every channel (placeholders flagged; C1a, C1b). In photon
+    """The point scan's settings shared by every channel (typical values listed; C1a, C1b). In photon
     counting the gain and offset do not apply (None) and the counter's dead time is given."""
     scan, head = settings.scan, settings.model.scan_head
     detector = head.detector(scan.detector_name)
@@ -192,13 +196,20 @@ def _scan_info(settings: AcquisitionSettings) -> dict:
         "detector": detector.name, "detector_gain_v": None if counting else scan.gain_v,
         "detector_offset_percent": None if counting else scan.offset_percent,
         "dead_time_ns": detector.dead_time_ns if counting else None, "bit_depth": scan.bits, "detector_peak_qe": detector.quantum_efficiency,
-        "excess_noise_factor": detector.excess_noise_factor, "detector_values_verified": detector.verified,
-        "emission_transmission": head.emission_transmission, "throughputs_verified": head.losses_verified,
+        "excess_noise_factor": detector.excess_noise_factor, "emission_transmission": head.emission_transmission,
+        "typical_values": _typical(
+            (not detector.verified, ("detector_peak_qe", "excess_noise_factor", "dead_time_ns")),
+            (not head.losses_verified, ("emission_transmission",))),
     }
 
 
+def _typical(*groups: tuple[bool, tuple[str, ...]]) -> list[str]:
+    """Names of the values that are typical (datasheet or literature), not measured on the lab's instrument."""
+    return [name for typical, names in groups if typical for name in names]
+
+
 def _modality_info(settings: AcquisitionSettings) -> dict:
-    """How the images were formed: widefield, the spinning disk's unit or the point scan (placeholders flagged)."""
+    """How the images were formed: widefield, the spinning disk's unit or the point scan (typical values listed)."""
     if settings.point_scan:
         return _scan_info(settings)
     unit = settings.model.disk_unit
@@ -207,10 +218,10 @@ def _modality_info(settings: AcquisitionSettings) -> dict:
     return {
         "type": "spinning disk", "unit": unit.name,
         "pinhole_um": unit.disk.pinhole_um, "pinhole_pitch_um": unit.disk.pitch_um,
-        "pitch_verified": unit.disk.pitch_verified, "fill_factor": round(unit.disk.fill_factor, 5),
-        "lit_field_mm": list(unit.field_mm),
+        "fill_factor": round(unit.disk.fill_factor, 5), "lit_field_mm": list(unit.field_mm),
         "excitation_throughput": unit.excitation_throughput, "emission_transmission": unit.emission_transmission,
-        "throughputs_verified": unit.losses_verified,
+        "typical_values": _typical((not unit.disk.pitch_verified, ("pinhole_pitch_um", "fill_factor")),
+                                   (not unit.losses_verified, ("excitation_throughput", "emission_transmission"))),
     }
 
 
@@ -219,7 +230,7 @@ def _setup_info(microscope: VirtualMicroscope, first: AcquisitionSettings, kind:
     camera = microscope.camera_for(first)
     magnification = OBJECTIVES[first.objective_name].magnification
     return {
-        "format": f"microscope-sim {kind}", "format_version": SNAPSHOT_FORMAT_VERSION,
+        "format": f"microscope-sim {kind}", "schema_version": METADATA_SCHEMA_VERSION,
         "app_version": __version__, "created": created,
         "specimen": first.specimen_name,
         "microscope": first.microscope_name,
