@@ -17,12 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-24 on computer B.*
 
-- **`main`:** everything up to PR #142 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1 so far).
-- **Open branch:** `test/step5-test-budgets`, per-computer time limits and a browser stall check; focus keys
-  no longer wait behind a background slice (§3.1 step 5). Phase 1 is then done.
-- **Next:** the full browser speed test (0-100 µm stack, deepest views; user: later), then Phase 2 (§3.1).
-- **Tests:** native ~908 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
+- **`main`:** everything up to PR #143 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1).
+- **Open branch:** `feat/phase2-validity`, Phase 2 (§3.1): typical values labelled, specimen help fixed,
+  metadata `schema_version` 2 with a contract test.
+- **Next:** the full browser speed test (0-100 µm stack, deepest views; user: later), then Phase 3 or the
+  §3.2 candidates (ask).
+- **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
@@ -60,11 +61,16 @@ real imaging consequence**, visible in the image. (This replaces the original SP
 
 ## 3. Roadmap
 
-### 3.1 Now: Phase 1, speed and memory (agreed 2026-12-20)
+### 3.1 Now: Phase 1 (speed and memory, done) and Phase 2 (physics validity)
 
-Phase 2 (physics validity) shrank to: label placeholders as typical values, fix the specimen help text
-("depth aberrations are not simulated" is wrong), flag the 40x W working distance, `schema_version` in
-the metadata with a contract test. Phase 3 (education, guided challenges) comes last.
+Phase 3 (education, guided challenges) comes last.
+
+- [x] **Phase 2** (`feat/phase2-validity`): placeholder values are called *typical values* in the app, help,
+  README and metadata (each metadata section lists its `typical_values`, replacing the `*_verified` flags);
+  the 40x/1.20 W working distance and parfocal error are flagged (`presets.OBJECTIVE_TYPICAL_VALUES`, kept
+  out of `Objective` so the plan table keys stay); the specimen help no longer says depth aberrations are
+  not simulated; metadata `schema_version` 2 (was `format_version` 1), pinned by
+  `tests/test_metadata_schema.py` and `tests/metadata_schema.json`.
 
 - [x] **Step 1: measure** (DESIGN §4, Phase 1): browser heap vs prediction, deep stacks, focusing, zoom
   and saturation steps. Time at depth is the problem, not memory.
@@ -168,9 +174,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
   (~1 %) around sharp beads in the thick-specimen quick preview; P4's dye-density scan delays the first
   image of a new specimen by ~1.2 s (could scan ±400 µm for uniform slides).
 
-## 5. Values to verify (placeholders until the user gives figures)
+## 5. Typical values (shown as such until the user gives the lab's figures)
 
-| Value | Placeholder | Where |
+| Value | Typical value | Where |
 |---|---|---|
 | 40x/1.20 W working distance, parfocal error | 0.28 mm | `presets.OBJECTIVES` (Q5) |
 | CSU-W1 pinhole pitch | 500 µm (fill factor 0.79 %) | `CSU_W1_DISK` |

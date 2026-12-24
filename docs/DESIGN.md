@@ -71,6 +71,9 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   computer B (Dec 2026), times this computer's slow factor (a 75 ms benchmark of FFTs, a matrix product,
   a Python loop and a sort; clamped to 1-3, so fast computers keep B's limits and a real slowdown still
   fails). In the browser, `App.watch_stalls` / `stalls_ms` time how long Python blocks the worker.
+- **Metadata schema:** adding, removing or renaming a metadata key means raising
+  `snapshot.METADATA_SCHEMA_VERSION` and rewriting `tests/metadata_schema.json`
+  (`.venv\Scripts\python tests/test_metadata_schema.py`); the test lists the keys that changed.
 - **Environment:** `uv sync --locked --extra dev --extra validation` (without `validation` it removes
   matplotlib). Files mix CRLF and LF: scripted edits keep each file's endings. Never commit `site/`,
   screenshots or scratch files.

@@ -1663,7 +1663,7 @@ def _(
         _disk_rows = (
             f"| Pinhole {_disk.disk.pinhole_um:g} µm (disk), per dye | "
             f"{' · '.join(f'{dye} {au:.2f} AU' for dye, au in _sizes.items()) or '-'} |\n"
-            f"| Pinhole pitch, fill factor | {_disk.disk.pitch_um:g} µm (to verify), "
+            f"| Pinhole pitch, fill factor | {_disk.disk.pitch_um:g} µm (typical value), "
             f"{100 * _disk.disk.fill_factor:.2f} % of the disk |\n")
     # Point scan: the pinhole each channel used, the scan's timing and the excitation at the spot centre.
     _scan_rows = ""
@@ -1689,6 +1689,8 @@ def _(
             f"zoom {_scan.zoom:g}x{', photon counting' if _scan.photon_counting else ''}) |\n"
             f"| Molecules excited at the spot centre | {_excited_text} |\n")
     _offset_label = "Detector" if settings.point_scan else "Camera"
+    _wd_note = (", typical value" if "working_distance_mm" in presets.OBJECTIVE_TYPICAL_VALUES.get(_objective.name, ())
+                else "")
     readout = mo.md(
         _per_frame
         + f"""| Light on sample | {"Live (shutter open)" if shutter_open else "None (shutter closed)"} |
@@ -1699,7 +1701,7 @@ def _(
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
 | Spherical aberration | {microscope.rms_aberration_waves(settings):.1f} waves rms |
-| Lens-coverslip gap | {microscope.lens_gap_um(settings):,.1f} µm (working distance {_objective.working_distance_mm:g} mm) |
+| Lens-coverslip gap | {microscope.lens_gap_um(settings):,.1f} µm (working distance {_objective.working_distance_mm:g} mm{_wd_note}) |
 | Focal plane in the sample | {microscope.focal_plane_um(settings):+.1f} µm above the coverslip ({microscope.axial_scale(settings):.2f} µm per µm of lens travel) |
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |
 """

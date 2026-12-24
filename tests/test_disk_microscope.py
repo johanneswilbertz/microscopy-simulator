@@ -136,9 +136,9 @@ def test_the_metadata_say_how_the_images_were_formed(microscope):
     metadata = snapshot_metadata(microscope, {"Camera": settings}, {"Camera": frame}, {"Camera": (0.0, 1.0)}, context)
     modality = metadata["modality"]
     assert modality["type"] == "spinning disk" and modality["pinhole_um"] == 50.0
-    assert modality["pinhole_pitch_um"] == 500.0 and modality["pitch_verified"] is False
+    assert modality["pinhole_pitch_um"] == 500.0 and "pinhole_pitch_um" in modality["typical_values"]
     assert modality["fill_factor"] == pytest.approx(CSU_W1.disk.fill_factor, abs=1e-5)
-    assert modality["throughputs_verified"] is False
+    assert {"excitation_throughput", "emission_transmission"} <= set(modality["typical_values"])
     info = light_source_info(microscope, settings)
     assert info["pinhole_au"]["EGFP"] == pytest.approx(microscope.pinhole_au(settings, "EGFP"), abs=1e-3)
     teaching = snapshot_metadata(microscope, {"Camera": _settings(microscope=TEACHING_MICROSCOPE)},
