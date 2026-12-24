@@ -127,10 +127,10 @@ def test_chlorophyll_glows_red_and_walls_blue():
     assert wall["DAPI"] > 3.0 * wall["GFP"]
 
 
-def test_build_is_fast_and_small():
+def test_build_is_fast_and_small(time_limit_s):
     start = time.perf_counter()
     leaf = arabidopsis_cotyledon(seed=3)
-    assert time.perf_counter() - start < 0.5
+    assert time.perf_counter() - start < time_limit_s(0.5)
     stored_mb = sum(a.nbytes for s in leaf.spheres for a in (s.centers_um, s.radii_um, s.fluorophores_per_um3)) / 1e6
     assert stored_mb < 10.0  # the cells themselves are maps computed per field
 

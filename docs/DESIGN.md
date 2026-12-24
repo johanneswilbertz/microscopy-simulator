@@ -67,6 +67,10 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
 - **Commands:** native `.venv\Scripts\python -m pytest -q` (~10-25 min); browser
   `... -m pytest tests\browser --browser [--site site]`. Run full suites before commits, targeted
   tests while coding.
+- **Time limits:** write them as `time_limit_s(reference_s)` (fixture in `tests/conftest.py`): seconds on
+  computer B (Dec 2026), times this computer's slow factor (a 75 ms benchmark of FFTs, a matrix product,
+  a Python loop and a sort; clamped to 1-3, so fast computers keep B's limits and a real slowdown still
+  fails). In the browser, `App.watch_stalls` / `stalls_ms` time how long Python blocks the worker.
 - **Environment:** `uv sync --locked --extra dev --extra validation` (without `validation` it removes
   matplotlib). Files mix CRLF and LF: scripted edits keep each file's endings. Never commit `site/`,
   screenshots or scratch files.
@@ -393,6 +397,13 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   / 10x) -> 0.5 s. `psf._radial_psf_blocks` caps radii x pupil samples x (planes + 16) at 1.5e8: the
   longest depth-step piece 0.29 -> 0.13 s native, 0.93 -> 0.28 s browser. Browser focus walk 40-50 um:
   slices median 452 ms, p95 718 ms, max 786 ms (were 456 / 777 / 1194 ms).
+- **Worker stalls** (step 5, 2026-12-24): a 50 ms timer in the worker measures how long a click would wait
+  (timers cannot fire while Python runs). Zebrafish 40x, 3 x (one 20 um coarse step + 4 fine steps) from
+  1.5 um: the background slices alone block 0.4-0.5 s, but each focus key blocked ~1 s (1.3-2.1 s when keys
+  queue; 3.4 s at most). A profile: of 9.1 s in 9 focus messages, 5.4 s were the background cell's 0.4 s
+  slice, which also ran after every new frame (it reads the frame's display limits). Optics and prefetch
+  now run on timer ticks only (the light dose on every run): longest 1.7 s (once, the first 20 um step),
+  then 0.6-0.8 s per key; exact images after 22 / 11 / 10 s (were 21 / 14 / 12 s).
 
 ## 5. Design notes for features not yet built
 

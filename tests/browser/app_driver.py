@@ -242,12 +242,29 @@ class App:
         shown = self.js("(()=>{const m=deepText().match(/([+-−]?\\d+\\.\\d+)\\s*µm\\s*focus position/); return m ? m[1] : null})()")
         return float(shown.replace("−", "-"))
 
-    def fine_focus(self, steps: int) -> None:
-        """Right / left arrow keys: fine focus up / down by one step each (the app's own shortcut)."""
+    def fine_focus(self, steps: int, coarse: bool = False) -> None:
+        """Right / left arrow keys: fine focus up / down by one step each (the app's own shortcut);
+        with Shift (`coarse`) the coarse focus."""
         self.js("document.activeElement && document.activeElement.blur()")
         key = ("ArrowRight", 39) if steps > 0 else ("ArrowLeft", 37)
         for _ in range(abs(steps)):
             for kind in ("keyDown", "keyUp"):
                 self.browser.call("Input.dispatchKeyEvent", type=kind, key=key[0], code=key[0],
-                                  windowsVirtualKeyCode=key[1])
+                                  windowsVirtualKeyCode=key[1], modifiers=8 if coarse else 0)
             time.sleep(0.2)
+
+    # --- responsiveness ----------------------------------------------------------------
+    def watch_stalls(self) -> None:
+        """Start a 50 ms timer in Python's worker. Timers cannot fire while Python runs, so each gap
+        between two ticks is how long a click at that moment would have waited."""
+        self.browser.call("Runtime.evaluate", session=self.browser.workers[-1], expression=(
+            "globalThis.__stalls = {last: performance.now(), gaps: []};"
+            "clearInterval(globalThis.__stallTimer);"
+            "globalThis.__stallTimer = setInterval(() => { const now = performance.now();"
+            " const gap = now - __stalls.last; __stalls.last = now; if (gap > 250) __stalls.gaps.push(gap); }, 50)"))
+
+    def stalls_ms(self) -> list[float]:
+        """The gaps over 250 ms since `watch_stalls` (ms), and stop watching."""
+        reply = self.browser.call("Runtime.evaluate", session=self.browser.workers[-1], returnByValue=True,
+                                  expression="clearInterval(globalThis.__stallTimer); __stalls.gaps")
+        return list(reply["result"].get("value") or [])

@@ -115,7 +115,7 @@ def test_geometric_haze_otf_agrees_with_diffraction_where_it_takes_over(name):
     assert haze_transfer(setup, np.array([0.0]), 3 * defocus_um)[0] == pytest.approx(1.0, abs=1e-6)
 
 
-def test_thick_block_is_fast_and_small():
+def test_thick_block_is_fast_and_small(time_limit_s):
     """150 um of tissue at 63x: setup in seconds, a focus step in < 0.3 s, ~125 MB per dye
     (an exact imager would need ~3.5 GB)."""
     setup = ImagingSetup(OBJECTIVES["63x / 1.40 Oil"], 520.0)
@@ -126,8 +126,8 @@ def test_thick_block_is_fast_and_small():
     setup_s = time.perf_counter() - start
     start = time.perf_counter()
     imager.image_at(75.0 + setup.z_step_um)
-    assert time.perf_counter() - start < 0.3
-    assert setup_s < 8.0
+    assert time.perf_counter() - start < time_limit_s(0.3)
+    assert setup_s < time_limit_s(8.0)
     assert imager.memory_mb < 150.0
 
 

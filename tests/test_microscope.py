@@ -48,21 +48,22 @@ def test_bead_slide_shows_beads(microscope):
     assert frame.max() > 10 * np.median(frame)
 
 
-def test_prefetch_finishes_within_its_time_budget(microscope):
+def test_prefetch_finishes_within_its_time_budget(microscope, time_limit_s):
     settings = _settings()
+    microscope.acquire(settings)  # as in the app: the first image (specimen, dye scan) comes before any prefetch
     start = time.perf_counter()
     microscope.prefetch(settings, time_budget_ms=100.0)
-    assert time.perf_counter() - start < 0.3  # one plane may overrun the budget
+    assert time.perf_counter() - start < time_limit_s(0.3)  # one plane may overrun the budget
 
 
-def test_slider_update_is_fast_once_focus_is_cached(microscope):
+def test_slider_update_is_fast_once_focus_is_cached(microscope, time_limit_s):
     """Power/exposure/display changes: new noise + display only (< 100 ms target)."""
     microscope.acquire(_settings(laser_power_mw=0.5))  # DAPI bleed-through shows from ~0.25 mW: built once
     start = time.perf_counter()
     for power_mw in (0.05, 0.2, 0.5):
         frame = microscope.acquire(_settings(laser_power_mw=power_mw))
         to_display_rgb(frame, *auto_contrast_limits(frame), microscope.camera, hilo=True)
-    assert (time.perf_counter() - start) / 3 < 0.1
+    assert (time.perf_counter() - start) / 3 < time_limit_s(0.1)
 
 
 def test_stage_is_clamped_and_snapped_to_pixels():
@@ -108,7 +109,7 @@ def test_immersion_changes_are_explained_and_cached_separately():
     assert fresh.lens_medium(_settings(objective_name="10x / 0.30 Dry", immersion_name="Immersion oil")) is None
 
 
-def test_preview_then_background_build_gives_the_exact_image():
+def test_preview_then_background_build_gives_the_exact_image(time_limit_s):
     """A new objective first shows a quick preview with the same total light;
     after the optics are built in short slices, exact frames are fast."""
     import time
@@ -128,7 +129,7 @@ def test_preview_then_background_build_gives_the_exact_image():
     assert slices >= 2 and microscope.optics_ready(oil)
     start = time.perf_counter()
     exact = microscope.mean_photon_image(oil)
-    assert time.perf_counter() - start < 0.2  # everything for this view is ready
+    assert time.perf_counter() - start < time_limit_s(0.2)  # everything for this view is ready
     assert preview.sum() == pytest.approx(exact.sum(), rel=0.05)
 
 
