@@ -163,10 +163,10 @@ def test_yolk_autofluorescence_spills_into_every_channel():
     assert 0.01 < auto["mCherry"] / auto["GFP"] < 0.2
 
 
-def test_build_and_drawing_are_fast_and_small():
+def test_build_and_drawing_are_fast_and_small(time_limit_s):
     start = time.perf_counter()
     embryo = zebrafish_embryo(seed=3)
-    assert time.perf_counter() - start < 0.5
+    assert time.perf_counter() - start < time_limit_s(0.5)
     tubes = _vessels(embryo)
     stored_mb = sum(p.nbytes for p in tubes.paths_um) / 1e6
     assert stored_mb < 0.5  # analytic tissue: only the vessel paths are stored
@@ -174,7 +174,7 @@ def test_build_and_drawing_are_fast_and_small():
     planes_um = 76.0 + 2.75 * np.arange(8)
     start = time.perf_counter()
     rasterize(gfp.within_z(73.0, 99.0), 325.0, 1280, planes_um)
-    assert time.perf_counter() - start < 1.0
+    assert time.perf_counter() - start < time_limit_s(1.0)
 
 
 def _prepare(microscope, settings):
@@ -197,11 +197,11 @@ def prepared():
     return microscope, settings, _prepare(microscope, settings)
 
 
-def test_thick_engine_fits_the_browser_budget(prepared):
+def test_thick_engine_fits_the_browser_budget(prepared, time_limit_s):
     microscope, settings, slices = prepared
     assert set(microscope.visible_dyes(settings)) == {"EGFP", AUTOFLUORESCENCE}
     assert all(isinstance(microscope.imager(settings, dye), SlabImager) for dye in microscope.visible_dyes(settings))
-    assert max(slices) < 1.5
+    assert max(slices) < time_limit_s(1.5)
     exact = microscope.mean_photon_image(settings)
     assert microscope.mean_photon_image(settings, preview=True).mean() == pytest.approx(exact.mean(), rel=0.03)
     assert microscope.view_memory_mb([settings]) < 400.0 and not microscope.memory_heavy([settings])

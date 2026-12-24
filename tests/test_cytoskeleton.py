@@ -112,7 +112,7 @@ def test_apparent_filament_width_scales_with_wavelength_over_na():
     assert _line_fwhm_um("63x / 1.40 Oil", 520.0) < 0.25  # ~0.2 um, far wider than the 0.025 um fibre
 
 
-def test_cytoskeleton_generation_time_and_memory():
+def test_cytoskeleton_generation_time_and_memory(time_limit_s):
     """The full 450 um culture builds quickly and its filaments stay small (float32 polylines)."""
     tracemalloc.start()
     start = time.perf_counter()
@@ -122,6 +122,6 @@ def test_cytoskeleton_generation_time_and_memory():
     tracemalloc.stop()
     stored_mb = sum(f.vertices_um.nbytes + f.starts.nbytes + f.fluorophores_per_um.nbytes
                     for f in culture.filaments) / 1e6
-    assert elapsed_s < 3.0  # ~0.5 s on a laptop
+    assert elapsed_s < time_limit_s(3.0)  # ~1.9 s on the reference laptop
     assert stored_mb < 15.0  # ~7 MB for ~75 cells
     assert peak_mb < 150.0

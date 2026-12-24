@@ -554,6 +554,30 @@ def test_arrow_keys_move_the_fine_focus(app):
     app.wait(lambda: app.focus_um() == pytest.approx(start_um), 10, "the focus to come back")
 
 
+ZEBRAFISH = "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)"
+
+
+def test_focusing_deep_in_thick_tissue_keeps_the_app_responsive(app, time_limit_s):
+    """Phase 1 step 5: a click never waits long behind Python. Focusing deep into the zebrafish, the
+    worker was blocked up to 3.4 s and ~1.5 s after every focus key (each new frame also ran a 0.4 s
+    background slice); now the background work runs on timer ticks only (computer B: longest 1.7 s
+    once, at a 20 um step; most 0.4-0.8 s)."""
+    app.tab("Settings")
+    _choose(app, "Specimen", ZEBRAFISH, PREPARE_S)
+    start_um = app.focus_um()
+    app.watch_stalls()
+    for _ in range(2):
+        app.fine_focus(+1, coarse=True)  # 20 um deeper
+        app.fine_focus(+4)
+        app.wait(lambda: PREVIEW_TEXT not in app.text(), PREPARE_S, "the exact image deeper in the zebrafish")
+    stalls_ms = sorted(app.stalls_ms())
+    assert app.focus_um() > start_um + 30.0
+    assert stalls_ms and stalls_ms[-1] < 1000 * time_limit_s(2.5), f"longest wait {stalls_ms[-1]:.0f} ms"
+    worst_tenth_ms = stalls_ms[int(0.9 * len(stalls_ms))]
+    assert worst_tenth_ms < 1000 * time_limit_s(1.0), f"waits {[round(s) for s in stalls_ms[-10:]]} ms"
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+
+
 def test_a_z_stack_is_acquired_and_shown_in_results(app):
     app.tab("Z-stack")
     app.checkbox("Acquire as Z-stack", True)

@@ -148,7 +148,7 @@ def _(VirtualMicroscope, in_browser, mo):
     get_bleach_version, set_bleach_version = mo.state(0)
     # Wall-clock bookkeeping of the live light dose (not a UI value): time of the
     # last dose update, and the remaining fluorescence shown in the last image.
-    live_clock = {"t": None, "shown": {}}
+    live_clock = {"t": None, "shown": {}, "tick": None}
     # Manual display levels (black, white ADU) per frame: "Camera" in single-channel
     # mode, one per channel in multi-channel mode. They are replaced, and the
     # sliders rebuilt, only by "Set from image" or by switching to Manual; dragging
@@ -2649,6 +2649,9 @@ def _(
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
     #   the remaining optics and precompute nearby focus positions for every channel.
+    # Optics and prefetch run on timer ticks only: a run after a new frame (a focus step, a slider)
+    # does only the light dose, so the next click is not queued behind a 0.4 s slice (a deep focus
+    # walk blocked ~1 s per key press, 0.4 s of it this slice); the next tick comes <= 0.5 s later.
     # While the stage is being dragged, only the light dose is kept: optics
     # for positions the stage is just passing through would be wasted work
     # that delays the next frame. While a Z-stack is recorded (the cell above), nothing here runs:
@@ -2658,6 +2661,8 @@ def _(
     _elapsed_s = 0.0 if live_clock["t"] is None else _now_s - live_clock["t"]
     live_clock["t"] = _now_s
     _recording = acquire_job["recorder"] is not None
+    _tick = idle_timer.value != live_clock["tick"]
+    live_clock["tick"] = idle_timer.value
     if _recording:
         pass
     elif shutter_open and light_schedule:
@@ -2673,7 +2678,7 @@ def _(
         microscope.let_time_pass(_elapsed_s)
     if not _recording and microscope.update_stress(settings.specimen_name):
         set_bleach_version(lambda v: v + 1)
-    if stage_dragging or _recording:
+    if stage_dragging or _recording or not _tick:
         pass
     elif preview_reasons:
         _waiting = [acquisitions[name] for name in preview_reasons]

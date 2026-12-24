@@ -84,11 +84,11 @@ def test_same_seed_same_frame():
     assert not np.array_equal(_frame(30.0, seed=7), _frame(30.0, seed=8))
 
 
-def test_frame_fast_enough_for_slider_updates():
+def test_frame_fast_enough_for_slider_updates(time_limit_s):
     image = np.random.default_rng(0).uniform(0, 5000, (N, N)).astype(np.float32)
     rng = np.random.default_rng(1)
     acquire_frame(image, CAM, rng)
     start = time.perf_counter()
     for _ in range(5):
         acquire_frame(image, CAM, rng)
-    assert (time.perf_counter() - start) / 5 < 0.05
+    assert (time.perf_counter() - start) / 5 < time_limit_s(0.05)

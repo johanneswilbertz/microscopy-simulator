@@ -15,14 +15,15 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-23 on computer B.*
+*Last updated: 2026-12-24 on computer B.*
 
-- **`main`:** everything up to PR #141 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #142 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1 so far).
-- **Open branch:** `perf/u11-short-pieces`, no lens-change freeze, shorter background slices (§3.1 U11).
-- **Next:** step 5, test budgets (§3.1).
+- **Open branch:** `test/step5-test-budgets`, per-computer time limits and a browser stall check; focus keys
+  no longer wait behind a background slice (§3.1 step 5). Phase 1 is then done.
+- **Next:** the full browser speed test (0-100 µm stack, deepest views; user: later), then Phase 2 (§3.1).
 - **Tests:** native ~908 passed, ~41 skipped; browser 38 (~10 min on B, one page; heap peak ~1.8 GB). On
-  computer B a few timing tests fail also on `main` (§4).
+  computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -90,7 +91,11 @@ the metadata with a contract test. Phase 3 (education, guided challenges) comes 
   (`slab_plans.py`, 1954 plans; disk lens change in the browser 20 s -> 0.5 s); diffraction-integral
   blocks capped by their work (0.9 -> 0.28 s). Browser slices now <= ~0.8 s (were 1.2 s); smaller
   chunks were measured and rejected (DESIGN §4).
-- [ ] **Step 5: test budgets** — per-computer slow factor for timing tests; a stalled-frame check.
+- [x] **Step 5: test budgets** (`test/step5-test-budgets`): time limits are written for computer B and widened
+  by a computer's slow factor (benchmark, 1-3x, shown in pytest's header). A browser test times how long the
+  worker blocks while focusing deep in the zebrafish. It found ~1.5 s per focus key (3.4 s at most): each new
+  frame also ran a 0.4 s background slice. Background optics now run on timer ticks only: 0.6-0.8 s per
+  key, 1.7 s at most, exact images as fast.
 - Out of scope: generation keys (single-threaded Pyodide), package restructure, physics changes.
 
 ### 3.2 Next candidates (ask the user which)
@@ -154,10 +159,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 - **GitHub issues:** none open (#119 closed by G4, #134). New reports arrive through *Report a problem* (F1);
   put "Closes #nnn" in the PR.
-- **Timing tests on computer B** (slower; fail also on `main`, not regressions):
-  `test_thick_specimen.py::test_preparation_runs_in_short_steps_and_the_preview_is_close` (deselect it
-  in full runs), `test_slab_imaging.py::test_thick_block_is_fast_and_small`,
-  `test_zebrafish.py::test_thick_engine_fits_the_browser_budget` (borderline).
+- **Timing tests:** limits are for computer B (student-class) and widen on slower computers
+  (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
 - **Memory in the full native run** (computer A): the zebrafish conservation test can run out of
   memory late in the suite (passes alone).
 - **Slow case:** 40x/1.20 W water lens in air on the spinning disk, ~70 s for the first exact frame.

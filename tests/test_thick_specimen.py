@@ -55,10 +55,10 @@ def test_block_is_focused_through_its_depth_with_the_slab_engine(prepared):
     assert isinstance(microscope.imager(settings, "EGFP"), SlabImager)
 
 
-def test_preparation_runs_in_short_steps_and_the_preview_is_close(prepared):
+def test_preparation_runs_in_short_steps_and_the_preview_is_close(prepared, time_limit_s):
     """No background step blocks the app for long; the preview has the exact image's light."""
     microscope, settings, slice_s = prepared
-    assert max(slice_s) < 1.0  # one step (choosing the engine, ~0.5 s) may exceed the 0.4 s slice
+    assert max(slice_s) < time_limit_s(1.0)  # one step (choosing the engine, ~0.5 s) may exceed the 0.4 s slice
     assert microscope.frame_ready(settings)
     exact = microscope.mean_photon_image(settings)
     preview = microscope.mean_photon_image(settings, preview=True)

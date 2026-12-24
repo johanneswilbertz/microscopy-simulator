@@ -182,10 +182,10 @@ def test_gut_autofluorescence_spills_into_several_channels():
     assert 0.0 < auto["mCherry"] / auto["DAPI"] < 0.03
 
 
-def test_build_is_fast_and_small():
+def test_build_is_fast_and_small(time_limit_s):
     start = time.perf_counter()
     worm = c_elegans(seed=3)
-    assert time.perf_counter() - start < 1.0
+    assert time.perf_counter() - start < time_limit_s(1.0)
     stored_mb = sum(a.nbytes for s in worm.spheres for a in (s.centers_um, s.radii_um, s.fluorophores_per_um3)) / 1e6
     body = worm.layers[0].body
     stored_mb += sum(getattr(body, f).nbytes for f in ("centerline_um", "tangent", "normal", "radius_um")) / 1e6
@@ -212,12 +212,12 @@ def prepared():
     return microscope, settings, _prepare(microscope, settings)
 
 
-def test_thick_engine_in_short_steps_with_a_close_preview(prepared):
+def test_thick_engine_in_short_steps_with_a_close_preview(prepared, time_limit_s):
     microscope, settings, slices = prepared
     low_um, high_um = microscope.focus_range_um(WORM)
     assert low_um < 0.0 and high_um > 2 * HEIGHT_SCALE * 30.0  # focus through the whole (flattened) worm
     assert all(isinstance(microscope.imager(settings, dye), SlabImager) for dye in microscope.visible_dyes(settings))
-    assert max(slices) < 1.5
+    assert max(slices) < time_limit_s(1.5)
     exact = microscope.mean_photon_image(settings)
     assert microscope.mean_photon_image(settings, preview=True).mean() == pytest.approx(exact.mean(), rel=0.03)
     assert microscope.view_memory_mb([settings]) < 400.0

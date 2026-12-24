@@ -244,7 +244,7 @@ def full_size_63x_imager():
     return WidefieldImager(ImagingSetup(OIL_63X, WAVELENGTH_NM), cell_culture(seed=1))
 
 
-def test_focus_drag_step_is_under_100_ms_at_full_size(full_size_63x_imager):
+def test_focus_drag_step_is_under_100_ms_at_full_size(full_size_63x_imager, time_limit_s):
     """Dragging the focus slider by one plane at 63x, 512 x 512 (native Python;
     the browser is slower and is measured separately in Phase 6)."""
     imager = full_size_63x_imager
@@ -255,7 +255,7 @@ def test_focus_drag_step_is_under_100_ms_at_full_size(full_size_63x_imager):
         start = time.perf_counter()
         imager.image_at(3.0 + (step + 0.3) * dz_um)
         durations_s.append(time.perf_counter() - start)
-    assert np.median(durations_s) < 0.100
+    assert np.median(durations_s) < time_limit_s(0.100)
 
 
 # --- Stage movement --------------------------------------------------------
