@@ -70,6 +70,9 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
 - **Environment:** `uv sync --locked --extra dev --extra validation` (without `validation` it removes
   matplotlib). Files mix CRLF and LF: scripted edits keep each file's endings. Never commit `site/`,
   screenshots or scratch files.
+- **Plan table:** after changing optics, PSF, confocal or plan code, or adding a lens, dye, medium or
+  specimen, run `scripts/make_slab_plans.py` (`tests/test_slab_plans.py` fails on a stale or incomplete
+  table).
 - **Benchmarks (browser, computer A):** thick specimens one colour 215-330 MB, heap peak ~1.0 GB;
   three colours at 10x ~530 MB (warning shown); fine focus steps 25-130 ms; preparation steps ≤ ~1 s.
 
@@ -381,6 +384,15 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
     on the longest slice: rejected. Browser slices after A-D: median 446 ms, p95 ~800 ms, max ~1.2 s. Longest
     pieces: `plan_slab` once per new lens and dye (2.1 s native, 3.3 s browser, not sliced) and one
     diffraction-integral block of a depth step's haze table (0.3 s native, 0.9 s browser).
+- **U11** (2026-12-24): a plan search costs ~4x its last defocus (cost ~ d^2), 0.5-0.7 s per dye in
+  widefield and 2.7-3.6 s on the spinning disk (native); batching its defocus values was slower (714 vs
+  659 s over 598 setups). So the plans of every microscope x lens x medium x specimen x channel at default
+  settings are precomputed (`scripts/make_slab_plans.py`, 1954 plans, 20 min on 8 cores) into
+  `slab_plans.py` (a module: marimo's wheel left out a JSON file); other setups are searched live.
+  Browser, disk, zebrafish, 2 colours: the first slice after a lens change 20.4 / 5.2 / 4.7 s (63x / 40x W
+  / 10x) -> 0.5 s. `psf._radial_psf_blocks` caps radii x pupil samples x (planes + 16) at 1.5e8: the
+  longest depth-step piece 0.29 -> 0.13 s native, 0.93 -> 0.28 s browser. Browser focus walk 40-50 um:
+  slices median 452 ms, p95 718 ms, max 786 ms (were 456 / 777 / 1194 ms).
 
 ## 5. Design notes for features not yet built
 
