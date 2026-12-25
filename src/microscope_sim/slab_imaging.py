@@ -93,7 +93,7 @@ import hashlib
 import math
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -113,7 +113,7 @@ from .confocal import (
 from .point_sources import SUBPIXEL_STEPS, CameraGrid, PointSourceLayer, add_half_band, focus_terms, grid_points
 from .psf import PSF_TAIL_RADII, radial_psf
 from .sampling import cubic_weights, linear_weights
-from .specimens import Specimen, add_bead_spectra, rasterize
+from .specimens import PointCloud, Specimen, add_bead_spectra, rasterize
 
 OUT_OF_BAND_CONTRAST = 0.005  # fine-detail contrast a plane may lose when it joins the haze
 DEPTH_DETAIL_BUDGET_MB = 200.0  # near plane spectra of a depth step's window at one focus, per dye at most
@@ -571,6 +571,7 @@ class SlabImager:
         self.focus_range_um, self._plane_lattice, self._focus_lattice = _lattices(setup, specimen, focus_range_um)
         half_um = setup.internal_padded_size_px // 2 * setup.internal_pixel_size_nm / 1000.0
         self._specimen = specimen.translated(-stage_xy_um[0], -stage_xy_um[1], keep_beads_within_um=half_um + 1.0)
+        self._healthy, self._changes = self._specimen, None  # set_changes: the specimen without its changes
         self._exact_beads = self._beads_on_grid(half_um)
         self._focus_weights = focus_weights(specimen)
         self._near_reach = int(math.ceil(plan.reach_um / setup.z_step_um))
@@ -774,16 +775,44 @@ class SlabImager:
         return full
 
     def set_changes(self, changes) -> None:
-        """Only living specimens change (imaging.WidefieldImager.set_changes); they are thin."""
-        if changes is not None:
-            raise NotImplementedError("Thick specimens do not change (no living cells)")
+        """Material added on top of the specimen (a signed PointCloud in specimen coordinates, or None),
+        e.g. the stress signs of living cells under a water lens (imaging.WidefieldImager.set_changes).
+
+        Replaces the previous changes. The image is linear in the specimen, so only the difference (point
+        clouds, quick to draw) is added to the plane spectra drawn so far (near chunks, coarse haze and its
+        glow); chunks drawn later draw the changed specimen. The optics stay.
+        """
+        if changes is self._changes:
+            return
+        parts = [c for c in (changes,) if c is not None]
+        if self._changes is not None:
+            old = self._changes
+            parts.append(PointCloud(old.positions_um, -old.fluorophores, old.label))
+        delta = self._moved(Specimen("changes", clouds=tuple(parts)))
+        self._changes = changes
+        self._specimen = self._healthy if changes is None else replace(
+            self._healthy, clouds=self._healthy.clouds + self._moved(Specimen("changes", clouds=(changes,))).clouds)
+        if not any(len(c.fluorophores) for c in delta.clouds):
+            return
+        for index, (band, packed, scales) in list(self._chunks.items()):
+            total = _unpack(packed, scales) + self._chunk_spectra(delta, index, band, exact_beads=False)
+            self._chunks[index] = (band, *_pack(total))
+        haze, extra = self._haze_spectra, self._coarse_spectra(delta)
+        self._haze_spectra = _pack(_unpack(*haze) + _unpack(*extra))
+        self._image_cache.clear()
+        self._partial = None
+
+    def _moved(self, specimen: Specimen) -> Specimen:
+        """A specimen (specimen coordinates) as this imager holds it: relative to its stage position."""
+        half_um = self.setup.internal_padded_size_px // 2 * self.setup.internal_pixel_size_nm / 1000.0
+        return specimen.translated(-self.stage_xy_um[0], -self.stage_xy_um[1], keep_beads_within_um=half_um + 1.0)
 
     def _beads_on_grid(self, half_um: float) -> list:
         """Beads placed exactly in Fourier space (few beads), as in imaging.py; [] if drawn on the grid."""
         beads = [b for b in self._specimen.beads if max(abs(b.position_um[0]), abs(b.position_um[1])) < half_um]
         return beads if self.setup.exact_beads and len(beads) <= EXACT_BEAD_LIMIT else []
 
-    def _coarse_spectra(self) -> np.ndarray:
+    def _coarse_spectra(self, specimen: Specimen | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Coarse-grid spectra of every plane (the haze source), in the fine grid's frequency rows.
 
         A coarse pixel centered on every q-th fine pixel would cover a window shifted by
@@ -791,12 +820,13 @@ class SlabImager:
         coarse pixels then cover exactly the fine grid's area) and shifted back in
         Fourier space (shift theorem, exact). Drawn COARSE_BLOCK_PLANES planes at a time and
         transformed in single precision, which keeps the temporary arrays small (a deep
-        specimen has ~60 planes at 10x).
+        specimen has ~60 planes at 10x). `specimen`: another specimen than this imager's (set_changes);
+        its scattered light is added to the glow.
         """
         s, q = self.setup, self.plan.coarse_factor
         coarse, pixel_um, dz_um = s.internal_padded_size_px // q, s.internal_pixel_size_nm / 1000.0, s.z_step_um
         shift_um = (q - 1) / 2 * pixel_um
-        shifted = self._specimen.translated(-shift_um, -shift_um)
+        shifted = (self._specimen if specimen is None else specimen).translated(-shift_um, -shift_um)
         fy, fx = sfft.fftfreq(coarse, q * pixel_um), sfft.rfftfreq(coarse, q * pixel_um)
         phase = np.outer(np.exp(-2j * np.pi * fy * shift_um), np.exp(-2j * np.pi * fx * shift_um))
         top = haze_band(s, self.plan)  # keep the band only (Nyquist row and column dropped: ambiguous)
@@ -828,20 +858,25 @@ class SlabImager:
             return self._chunks[index]
         if index in self._chunks:  # widened: leave room for the next few focus steps
             band = min(self._top, max(band, int(math.ceil(self._chunks[index][0] * CHUNK_BAND_GROWTH))))
-        s, dz_um = self.setup, self.setup.z_step_um
-        planes_um = self.z_planes_um[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
-        part = self._specimen.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um)
-        volume = rasterize(part, s.internal_pixel_size_nm, s.internal_padded_size_px, planes_um,
-                           include_beads=not self._exact_beads)
-        spectra = sfft.rfft2(volume)
-        if self._exact_beads:
-            self._add_exact_beads(spectra, index * CHUNK_PLANES)
-        ballistic = self._ballistic[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]  # the glow is in the haze
-        rows = band_row_index(s.internal_padded_size_px, band)
-        self._chunks[index] = (band, *_pack(spectra[:, rows, :band] * ballistic[:, None, None]))
+        self._chunks[index] = (band, *_pack(self._chunk_spectra(self._specimen, index, band, bool(self._exact_beads))))
         self._chunks.move_to_end(index)
         self._evict_chunks(keep=index)
         return self._chunks[index]
+
+    def _chunk_spectra(self, specimen: Specimen, index: int, band: int, exact_beads: bool) -> np.ndarray:
+        """Band-limited fine spectra (complex) of a chunk's planes of `specimen`, times the ballistic
+        fraction (the glow is in the haze); with `exact_beads` this imager's beads are placed exactly."""
+        s, dz_um = self.setup, self.setup.z_step_um
+        planes_um = self.z_planes_um[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
+        part = specimen.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um)
+        volume = rasterize(part, s.internal_pixel_size_nm, s.internal_padded_size_px, planes_um,
+                           include_beads=not self._exact_beads)
+        spectra = sfft.rfft2(volume)
+        if exact_beads:
+            self._add_exact_beads(spectra, index * CHUNK_PLANES)
+        ballistic = self._ballistic[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
+        rows = band_row_index(s.internal_padded_size_px, band)
+        return spectra[:, rows, :band] * ballistic[:, None, None]
 
     def _chunks_for(self, k: int) -> dict[int, int]:
         """Plane chunks (and the band each needs) of the image at focus lattice position k."""

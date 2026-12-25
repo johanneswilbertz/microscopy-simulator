@@ -17,9 +17,10 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-24 on computer B.*
 
-- **`main`:** everything up to PR #145 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test).
-- **Open branch:** `feat/n1a-mrna-engine`: N1a, the engine of the live mRNA specimen (DESIGN §5.1).
+- **`main`:** everything up to PR #146 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1a).
+- **Open branch:** `fix/slab-live-cell-stress`: live cells under the 40x water lens no longer crash
+  once light damage shows.
 - **Next:** N1b (the app: live refresh, defaults per microscope, browser timing), then T1. Guided
   challenges are postponed (user, 2026-12-24).
 - **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
@@ -169,9 +170,6 @@ This is a separate repository now which I use for paper drafting, do not put rel
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
 - **Memory in the full native run** (computer A): the zebrafish conservation test can run out of
   memory late in the suite (passes alone).
-- **Live cells under the 40x/1.20 W lens crash once light damage shows** (found in N1a, also on `main`):
-  the thick-specimen engine used there (`SlabImager.set_changes`) cannot add the stress signs. Fixed on
-  its own branch right after N1a (user, 2026-12-24).
 - **Slow case:** 40x/1.20 W water lens in air on the spinning disk, ~70 s for the first exact frame.
 - Small, unscheduled: the leaf's first 10x view has one ~1.5 s step in the browser; a faint dark ring
   (~1 %) around sharp beads in the thick-specimen quick preview; P4's dye-density scan delays the first
@@ -276,6 +274,10 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
+- **Water-lens crash fix** (2026-12-25): damaged live cells under the 40x/1.20 W lens are imaged (the
+  thick-specimen engine adds the stress signs, ~2-4 s per damage step natively).
+- **N1a mRNA engine** (#146, 2026-12-25): live U2OS cells with single MS2/MCP-GFP mRNAs; moving spots
+  drawn on the cached image.
 - **U15 preview badge + single-precision drawing** (2026-12-22): the live image says when it is a
   preview; a long browser session no longer runs out of memory at 500 MB requests.
 - **Phase 1 step 1 + chunk widening** (#136, 2026-12-22): measurements (DESIGN §4); deep exact images ~2x faster.
