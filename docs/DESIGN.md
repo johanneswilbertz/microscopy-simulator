@@ -427,11 +427,32 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   spots leaving the ~0.6 µm depth of field within ~1 s; step-wise bleaching of single spots.
 - **Numbers to verify in the full texts:** cytoplasm 0.10, nucleus 0.02 µm²/s (RNA 2020); β-actin
   0.35 (Wu, Chao & Singer 2012; the abstract's "mm²/s" is likely µm²/s); an immobile fraction (ER
-  translation, Voigt 2017); bursting transcription sites (one or two per nucleus).
-- **Plan (option B):** 3D random walk confined to the cytoplasm, released from the transcription site;
-  a sparse layer of a few hundred point sources drawn as stored PSF stamps at their own defocus and
-  added to the cached static cell before camera noise; motion blur from a few positions per exposure;
-  time from the live clock. Later (option C): heterogeneity, decay, track export for TrackMate.
+  translation, Voigt 2017); bursting transcription sites (one or two per nucleus). Typical values: PROJECT §5.
+- **Built in N1a (`mrna.py`):** U2OS-like cells at 40 % confluency; free MCP-NLS-GFP as a nuclear glow
+  (cytoplasm ×0.1). Each cell has one or two transcription sites (40 % two), switching on and off
+  (telegraph model) and starting RNAs at a rate set by the cell's expression (log-normal). Nascent RNAs
+  stay ~60 s at the site, then walk in the nucleus; a step across the envelope exports with 5 %. In the
+  cytoplasm they bind and unbind immobile sites and decay (1 h). Walks are confined by rejection (with a
+  sideways retry: the lamella is thin) against the cell's shape sampled on a 0.25 µm grid. GFPs per
+  mRNA are binomial; bleaching is per GFP with the local light (spots bleach in steps).
+- **Only cells near the view are simulated**, each with its own seeded generator (the same story
+  whichever cells were looked at before), created in steady state when first seen. After a pause a
+  cell jumps (decay, new mRNAs, nuclear turnover), walks the last 20 s in 1 s steps and the last 5 s in
+  fine steps (0.1 s at 63x; up to 1 s for coarse pixels, half a pixel per step). The clock is the
+  phototoxicity tracker's.
+- **Motion blur:** each frame walks every spot back from its present position over the exposure, with
+  enough samples (≤ 12) that it moves ≤ 0.08 µm (or half a pixel) between them. A point scan records
+  each spot once, at its line's time.
+- **Spot layer (`point_sources.py`):** the image is linear, so the spots are drawn on top of the cached
+  static image (light ×illumination, not the static survival map). Per specimen plane and focus key a
+  stamp is kept: a sharp core (PSF × a cos² taper, 33×33 internal pixels, at quarter-pixel phases,
+  binned to camera pixels) plus a coarse halo (the rest, 4×4 blocks, FFT-convolved, interpolated onto
+  the camera). Focus blending and depth steps are those of the static image, so spots match beads of
+  the specimen within 1 % of the peak (tests). Quick previews use the nearest pixel and linear focus
+  weights (the coarse grid would ring, cubic weights cut dark holes). Works with both imagers.
+- **Cost (native, B):** ~80 ms per frame at 63x, ~120 ms at 40x and 10x (half walking, half drawing);
+  the browser is measured in N1b.
+- **Later (option C):** heterogeneity, track export for TrackMate.
 - **Sources:** Horvathova et al., *Mol Cell* 2017 (pubmed 29056324); Voigt et al., *Cell Rep* 2017
   (pubmed 29281824); Wilbertz et al., *Mol Cell* 2019 (bioRxiv 332502); Wu, Chao & Singer, *Biophys J*
   2012 (PMC3379624); split-GFP MS2, *RNA* 26:101 (2020); MS2/MCP reviews (PMC8950302).

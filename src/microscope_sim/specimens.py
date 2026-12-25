@@ -398,12 +398,16 @@ class Specimen:
     layers: tuple[TissueLayer, ...] = ()
     # Scattering length of the emitted light at 520 nm (presets.SCATTERING_LENGTH_520NM_UM); None: clear.
     scattering_length_um: float | None = None
+    # Cells whose single mRNAs move (mrna.MrnaCells); the moving mRNAs are not part of the static
+    # specimen: the microscope draws them on top (mrna.MrnaSimulation, point_sources.py). Kept only here,
+    # not by `only`, `within_z` or `translated` (they build the static specimen that is imaged).
+    mrna: "object | None" = None
 
     @cached_property
     def _hash(self) -> int:
         return hash((self.name, self.beads, self.ellipsoids, self.blobs, self.clouds, self.living_cells,
                      self.medium, self.transparent, self.filaments, self.spheres, self.layers,
-                     self.scattering_length_um))
+                     self.scattering_length_um, self.mrna))
 
     def __hash__(self) -> int:
         """Hash computed once: specimens with thousands of beads are cache keys."""

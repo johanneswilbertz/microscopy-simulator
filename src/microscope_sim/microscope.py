@@ -86,6 +86,7 @@ from .spectra import (
 )
 from .specimens import Specimen, bead_block, bead_slide, microsphere_slide, peak_column_density_per_um2
 from .cells import cell_culture, live_cell_culture
+from .mrna import MRNA_LABEL, MrnaSimulation, mrna_cell_culture, walk_step_s
 from .cytoskeleton import cytoskeleton_culture
 from .worm import c_elegans
 from .zebrafish import zebrafish_embryo
@@ -95,10 +96,12 @@ WORM = "C. elegans, live adult (muscle GFP, nuclear mCherry)"
 ZEBRAFISH = "Zebrafish embryo, 48 hpf (vessel GFP, muscle mCherry)"
 ARABIDOPSIS = "Arabidopsis cotyledon, live (membrane GFP, nuclear mCherry)"
 CYTOSKELETON = "Fixed cells, cytoskeleton (DAPI, actin, tubulin)"
+MRNA_CELLS = "Live cells, single mRNAs (MS2 reporter, MCP-GFP)"
 
 SPECIMEN_FACTORIES = {
     "Fixed cells (DAPI, EGFP, mCherry)": lambda: cell_culture(seed=1),
     "Live cells (Hoechst, EGFP, mito-mCherry)": lambda: live_cell_culture(seed=1),
+    MRNA_CELLS: lambda: mrna_cell_culture(seed=1),
     CYTOSKELETON: lambda: cytoskeleton_culture(seed=1),
     "Multi-color beads (sub-resolution)": lambda: bead_slide(
         250, field_um=340.0, seed=1, labels=("DAPI", "EGFP", "mCherry"),
@@ -118,7 +121,7 @@ STAGE_LIMITS_UM = {WORM: WORM_STAGE_LIMIT_UM, ZEBRAFISH: ZEBRAFISH_STAGE_LIMIT_U
 # Most specimens use DAPI, GFP and mCherry (in the worm, fish and leaf the DAPI channel shows their
 # autofluorescence, part of the lesson); the cytoskeleton's microtubules carry Alexa 647 (Cy5 cube).
 DEFAULT_CHANNELS: tuple[str, ...] = ("DAPI", "GFP", "mCherry")
-SPECIMEN_CHANNELS: dict[str, tuple[str, ...]] = {CYTOSKELETON: ("DAPI", "GFP", "Cy5")}
+SPECIMEN_CHANNELS: dict[str, tuple[str, ...]] = {CYTOSKELETON: ("DAPI", "GFP", "Cy5"), MRNA_CELLS: ("GFP",)}
 
 
 def disk_pinhole_au(model: MicroscopeModel, objective_name: str, cube_names) -> dict[float, float]:
@@ -344,6 +347,7 @@ class VirtualMicroscope:
         self._phototoxicity: dict[str, PhototoxicityTracker] = {}  # living specimen -> light dose and stress
         # living specimen -> (shown stress levels, sample time they were set, {dye: changes to the image})
         self._stress: dict[str, tuple[np.ndarray, float, dict]] = {}
+        self._mrna: dict[str, MrnaSimulation] = {}  # specimen with moving mRNAs -> their story (mrna.py)
         self._cell_layers: dict[tuple, CellLayers] = {}  # (specimen, stage, pixel) -> transmitted-light slabs
         self._focus_ranges: dict[str, tuple[float, float]] = {}  # specimen -> focal planes simulated in detail
         self._depth_steps: dict[tuple, np.ndarray] = {}  # (lens, media, wavelength, top) -> depth steps (depth.py)
@@ -1174,24 +1178,85 @@ class VirtualMicroscope:
         image = np.zeros((IMAGE_SIZE_PX, IMAGE_SIZE_PX), dtype=np.float32)
         light = self.light_dyes(settings)
         for label in self.visible_dyes(settings):
-            if preview:
-                half = self._preview_imager(settings, label).image_at(edge_um)
-                dye_image = np.repeat(np.repeat(half, 2, axis=0), 2, axis=1) / 4.0
-            elif label in light:  # faint bleed-through: smooth (bilinear) upsampling, no 2 x 2 blocks
-                half = self._preview_imager(settings, label).image_at(edge_um)
-                dye_image = ndimage.zoom(half, 2, order=1, grid_mode=True, mode="nearest") / 4.0
-            else:
-                dye_image = self.imager(settings, label).image_at(edge_um)
+            dye_image, spots = self._dye_image(settings, label, preview or label in light, preview, edge_um)
             weight = self.illumination(settings)
             survival = self.survival(settings, label)
             if survival is not None:  # bleached molecules emit nothing, at every depth
                 weight = weight * survival
+            if spots is not None:  # moving mRNAs: each carries its own bleaching (mrna.py)
+                dye_image = dye_image * weight + spots * self.illumination(settings)
+                weight = np.float32(1.0)
             image += np.float32(photons[label] * self.qe_weight(settings, label)) * dye_image * weight
         if extra_um == 0.0:
             return image
         objective = OBJECTIVES[settings.objective_name]
         pixel_um = pixel_size_at_sample_nm(self.sensor_pixel_um(settings), objective.magnification) / 1000.0
         return blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / pixel_um)
+
+    def _dye_image(self, settings: AcquisitionSettings, label: str, quick: bool, blocks: bool, edge_um: float):
+        """(image of one dye's molecules at the focus edge, image of its moving mRNAs or None), on the
+        camera pixels. `quick`: the half-resolution preview imager, shared out over 2 x 2 pixels in
+        `blocks`, else upsampled smoothly (faint bleed-through: no 2 x 2 blocks)."""
+        imager = self._preview_imager(settings, label) if quick else self.imager(settings, label)
+        images = [imager.image_at(edge_um)]
+        spots = self._mrna_points(settings, label)
+        if spots is not None:
+            images.append(imager.points_image(*spots, edge_um))
+        if quick:
+            images = [np.repeat(np.repeat(i, 2, axis=0), 2, axis=1) / 4.0 if blocks
+                      else ndimage.zoom(i, 2, order=1, grid_mode=True, mode="nearest") / 4.0 for i in images]
+        return images[0], (images[1] if len(images) > 1 else None)
+
+    # --- Moving mRNAs (mrna.py) ------------------------------------------
+
+    def mrna_simulation(self, specimen_name: str) -> MrnaSimulation | None:
+        """The moving mRNAs of this specimen (None if it has none)."""
+        culture = self.specimen(specimen_name).mrna
+        if culture is None:
+            return None
+        if specimen_name not in self._mrna:
+            self._mrna[specimen_name] = MrnaSimulation(culture)
+        return self._mrna[specimen_name]
+
+    def sample_time_s(self, specimen_name: str) -> float:
+        """The sample's clock (s): real time for living specimens (their phototoxicity tracker)."""
+        tracker = self.phototoxicity(specimen_name)
+        return 0.0 if tracker is None else tracker.clock_s
+
+    def _mrna_view(self, settings: AcquisitionSettings) -> tuple[tuple, tuple, float]:
+        """(cells simulated: the field and half a field around it, lit by the beam's tail and soon in
+        view; mRNAs drawn: the field and 2 um around it; walk step for this pixel), in um."""
+        (cx, cy), pixel_um, width_um = self._field(settings)
+        cx, cy = cx - pixel_um / 2, cy - pixel_um / 2  # the field's center (pixel N/2 is right of it)
+        simulated, drawn = width_um, width_um / 2 + 2.0
+        return ((cx - simulated, cx + simulated, cy - simulated, cy + simulated),
+                (cx - drawn, cx + drawn, cy - drawn, cy + drawn), walk_step_s(pixel_um))
+
+    def _mrna_points(self, settings: AcquisitionSettings, label: str):
+        """(positions, GFPs) of the moving mRNAs this frame sees (ending now on the sample clock), or None.
+        A point scan records each mRNA when its line is scanned (top line first), a camera averages
+        each over the exposure (motion blur)."""
+        simulation = self.mrna_simulation(settings.specimen_name)
+        if simulation is None or label != MRNA_LABEL:
+            return None
+        simulated, drawn, step_s = self._mrna_view(settings)
+        end_s, exposure_s = self.sample_time_s(settings.specimen_name), settings.exposure_ms / 1000.0
+        line_time = None
+        if settings.point_scan:
+            def line_time(positions_um):
+                share = np.clip((positions_um[:, 1] - drawn[2] - 2.0) / (drawn[3] - drawn[2] - 4.0), 0.0, 1.0)
+                return end_s - exposure_s * (1.0 - share)
+        pixel_um = self._field(settings)[1]
+        return simulation.frame_points(end_s, exposure_s, simulated, step_s, line_time, drawn, pixel_um / 2)
+
+    def _bleach_mrnas(self, settings: AcquisitionSettings, depth: float) -> None:
+        """Bleach the moving mRNAs: `depth` (field mean) shaped like the light at each mRNA."""
+        simulation = self.mrna_simulation(settings.specimen_name)
+        if simulation is None or depth <= 0.0:
+            return
+        simulated, _, step_s = self._mrna_view(settings)
+        simulation.bleach(lambda positions_um: depth * self._relative_light_at(settings, positions_um[:, :2]),
+                          simulated, self.sample_time_s(settings.specimen_name), step_s)
 
     # --- Transmitted light (brightfield.py) ------------------------------
 
@@ -1479,6 +1544,7 @@ class VirtualMicroscope:
         """
         trackers = {s.specimen_name: self.phototoxicity(s.specimen_name) for s, _ in schedule}
         doses_before = {name: t.cell_doses_j_per_cm2() for name, t in trackers.items() if t is not None}
+        moving = []  # (settings, bleaching depth) of the moving mRNAs, applied at the end of the time
         for settings, duty in schedule:
             if duty <= 0.0:
                 continue
@@ -1486,12 +1552,16 @@ class VirtualMicroscope:
             for label, rate_per_s in (self.bleach_rates_per_s(settings) if bleach else {}).items():
                 if rate_per_s > 0.0:
                     add_light(self._bleach_map(settings.specimen_name, label), rate_per_s * duty * seconds)
+                    if label == MRNA_LABEL:
+                        moving.append((settings, rate_per_s * duty * seconds))
             tracker = trackers[settings.specimen_name]
             if tracker is not None:
                 add_light(tracker.dose_map, self.phototoxic_dose_rate(settings) * duty * seconds)
         for name, dose_before in doses_before.items():
             trackers[name].advance(seconds, dose_before)
         self.let_time_pass(seconds, skip=set(doses_before))
+        for settings, depth in moving:
+            self._bleach_mrnas(settings, depth)
 
     def _light_adder(self, settings: AcquisitionSettings):
         """f(map, field-mean amount): adds the light of this frame to a BleachMap, centered on the
@@ -1570,17 +1640,19 @@ class VirtualMicroscope:
         each light path's field-mean rate x duty, shaped by the Gaussian beam or the even field."""
         rates = np.zeros(len(centers_um))
         for settings, duty in schedule:
-            center_um, pixel_um, width_um = self._field(settings)
-            r2 = np.sum((centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)) ** 2, axis=1)
-            field = self._flat_field(settings)
-            offsets_um = centers_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
-            if field is not None:
-                profile = field.relative_xy(offsets_um[:, 0], offsets_um[:, 1]) * field.peak_per_mean
-            else:
-                radius_um = beam_radius_um(width_um)
-                profile = np.exp(-2.0 * r2 / radius_um**2) / field_mean(width_um, radius_um)
-            rates += duty * self.phototoxic_dose_rate(settings) * profile
+            rates += duty * self.phototoxic_dose_rate(settings) * self._relative_light_at(settings, centers_um)
         return rates
+
+    def _relative_light_at(self, settings: AcquisitionSettings, points_um: np.ndarray) -> np.ndarray:
+        """Excitation at these (x, y) points relative to the field's mean: the Gaussian beam or the even
+        field (LEDs, spinning disk, point scan), centered on the field."""
+        center_um, pixel_um, width_um = self._field(settings)
+        offsets_um = points_um - (center_um[0] - pixel_um / 2, center_um[1] - pixel_um / 2)
+        field = self._flat_field(settings)
+        if field is not None:
+            return field.relative_xy(offsets_um[:, 0], offsets_um[:, 1]) * field.peak_per_mean
+        radius_um = beam_radius_um(width_um)
+        return np.exp(-2.0 * np.sum(offsets_um**2, axis=1) / radius_um**2) / field_mean(width_um, radius_um)
 
     def phototoxicity_status(self, schedule: list[tuple[AcquisitionSettings, float]]) -> PhototoxicityStatus | None:
         """Light damage of the living cells in view under this live light schedule (None: no living cells)."""

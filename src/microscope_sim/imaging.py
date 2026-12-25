@@ -74,12 +74,15 @@ from microscope_sim.aberrations import (
 )
 from microscope_sim.confocal import ConfocalOptics, confocal_profile_steps, gaussian_confocal
 from microscope_sim.depth import add_scattered_glow, blend, detected_ballistic_fraction
+from microscope_sim.point_sources import (
+    SUBPIXEL_STEPS, CameraGrid, PointSourceLayer, focus_terms, full_otf_row, grid_points,
+)
 from microscope_sim.presets import CAMERA_PIXEL_SIZE_UM, IMAGE_SIZE_PX, ImmersionMedium, Objective
 from microscope_sim.psf import (
     PIXEL_QUADRATURE_NODES, PixelIntegrator, ProfileRequest, ScaledProfiles, max_grid_radius_nm,
     scaled_profile_steps, table_wavelength_nm,
 )
-from microscope_sim.sampling import cubic_weights
+from microscope_sim.sampling import cubic_weights, linear_weights
 from microscope_sim.specimens import PointCloud, Specimen, add_bead_spectra, rasterize
 
 _CUBIC_MARGIN = 2  # extra lattice planes on each side for 4-point cubic weights
@@ -604,6 +607,7 @@ class WidefieldImager:
         self._steps: dict[int, tuple[np.ndarray, np.ndarray, int]] = {}  # step -> (OTFs, ready, min offset)
         # step -> (OTFs, ready, focal planes) computed now: for an image at a focus whose steps are missing
         self.step_provider = None
+        self._points: PointSourceLayer | None = None  # moving point sources (points_image), made on first use
 
     def _take_spectra(self, in_view: Specimen, donor: "WidefieldImager | None") -> None:
         """Compute the specimen spectra (and glow), or share the donor's with its changes so far."""
@@ -623,18 +627,22 @@ class WidefieldImager:
         if self._depth is None or not (np.array_equal(depth[0], self._depth[0]) and depth[1] == self._depth[1]):
             self._depth, self._steps = depth, {}
             self._image_cache.clear()
+            self._forget_point_stamps()
 
     def attach_step(self, step: int, otfs: np.ndarray, ready: np.ndarray, focus_range_um: tuple[float, float]) -> None:
         """OTFs of depth step `step` (>= 1, every signed defocus, non-negative rows only: OtfBuilder
         half_rows) for the focal planes `focus_range_um`; `ready` marks the finished ones (shared with
         the builder still at work)."""
         focus = _lattice(*focus_range_um, self.setup.z_step_um, _CUBIC_MARGIN)
+        if step in self._steps and self._steps[step][0] is not otfs:
+            self._forget_point_stamps(step)
         self._steps[step] = (otfs, ready, int(self._plane_lattice[0] - focus[-1]))
 
     def keep_steps(self, steps: set[int]) -> None:
         """Forget the attached optics of all other depth steps (frees their memory once built elsewhere)."""
         for step in [s for s in self._steps if s not in steps]:
             del self._steps[step]
+            self._forget_point_stamps(step)
 
     def steps_at(self, z_focus_um: float) -> set[int]:
         """Depth steps an image at this focus needs (its 4 cubic lattice neighbours, see `image_at`)."""
@@ -680,6 +688,41 @@ class WidefieldImager:
             self._image_cache.clear()
         self._changes = changes
 
+    def _forget_point_stamps(self, step: int | None = None) -> None:
+        """A depth step's OTF table (all if None) changed: its point sources' PSF pieces are out of date."""
+        if self._points is not None:
+            self._points.forget(step)
+
+    def points_image(self, positions_um: np.ndarray, amounts: np.ndarray, z_focus_um: float) -> np.ndarray:
+        """Image (camera pixels) of point sources at `positions_um` ((n, 3), specimen coordinates) with
+        `amounts` molecules each, focused at z_focus_um, with this imager's optics (point_sources.py):
+        e.g. moving mRNAs added to the cached image of the static specimen. Call `image_at` at this
+        focus first (it attaches the depth steps the focus needs)."""
+        s = self.setup
+        if self._points is None:
+            camera = CameraGrid(s.subpixels_per_axis, s.padding_px, s.image_size_px, s.line_scan,
+                                steps=SUBPIXEL_STEPS if s.exact_beads else 1)  # quick previews: nearest pixel
+            self._points = PointSourceLayer(s.internal_padded_size_px, camera)
+        points = grid_points(s, self._plane_lattice, self.stage_xy_um, positions_um, amounts)
+        # quick previews (coarse planes): linear focus weights, as the cubic ones' small negative lobes
+        # would cut a dark pixel into a blurred spot from a sharp one two planes away
+        focus = focus_terms(z_focus_um / s.z_step_um, cubic_weights if s.exact_beads else linear_weights)
+        key = tuple((k, v, tuple(self._pairs(k))) for k, v in focus)
+        return self._points.draw(points, lambda p: self._point_terms(p, focus), key)
+
+    def _point_terms(self, plane: int, focus: list[tuple[int, float]]) -> list:
+        """(weight, PSF pieces) whose sum images a molecule in `plane` at this focus: the OTF rows of
+        the focus lattice positions around it and of the depth steps each blends (as `image_at`)."""
+        terms = []
+        for k, v in focus:
+            for step, w in self._pairs(k):
+                otfs, _, min_offset, mirrored = self._table(step)
+                row = abs(plane - k) if mirrored else plane - k - min_offset
+                size = self.setup.internal_padded_size_px
+                make = lambda otfs=otfs, row=row: full_otf_row(otfs, row, size)  # noqa: E731
+                terms.append((v * w, self._points.stamps((step, id(otfs), row), make)))
+        return terms
+
     @property
     def z_planes_um(self) -> np.ndarray:
         """Centers of the specimen planes."""
@@ -697,8 +740,9 @@ class WidefieldImager:
 
     @property
     def image_memory_mb(self) -> float:
-        """Memory of the cached focus images only."""
-        return sum(image.nbytes for image in self._image_cache.values()) / 1e6
+        """Memory of the cached focus images (and the point sources' PSF pieces)."""
+        points = 0 if self._points is None else self._points.nbytes
+        return (sum(image.nbytes for image in self._image_cache.values()) + points) / 1e6
 
     def spectra_memory(self) -> tuple[int, int]:
         """(identity, bytes) of the specimen spectra (and glow), which imagers may share."""
