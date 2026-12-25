@@ -740,6 +740,14 @@ MEMORY_HEAVY_NOTE = (
 # Notes on single specimens, shown under the specimen menu while didactic hints are on.
 # Keys are specimen names (microscope.SPECIMEN_FACTORIES).
 SPECIMEN_NOTES: dict[str, str] = {
+    "Live cells, single mRNAs (MS2 reporter, MCP-GFP)": (
+        "**Live U2OS cells** with a reporter gene whose mRNA carries 24 MS2 stem-loops; each loop binds a "
+        "dimer of **MCP-GFP**, so one mRNA carries ~34 GFPs: a diffraction-limited spot. Unbound MCP-GFP has "
+        "a nuclear signal (NLS) and fills the nucleus with a dim glow, the background every spot must beat. "
+        "**Transcription sites** flicker on and off in bursts (bright spots in the nucleus); released mRNAs "
+        "diffuse, leave through the nuclear pores and wander the cytoplasm (~0.1 µm²/s), some held still for "
+        "a while. Long exposures smear moving spots, short ones are noisy; each spot bleaches in steps."
+    ),
     "C. elegans, live adult (muscle GFP, nuclear mCherry)": (
         "**Live worm, ~50 µm thick.** Levamisole paralyses it (its muscles contract), so it lies still on an "
         "agarose pad without fixation; the coverslip flattens it a little, so more of the muscle next to the "

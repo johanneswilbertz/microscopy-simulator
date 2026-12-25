@@ -17,10 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-24 on computer B.*
 
-- **`main`:** everything up to PR #144 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2).
-- **Open branch:** `docs/full-browser-speed-test`: results of the full browser speed test (DESIGN §4).
-- **Next:** Phase 3 or the §3.2 candidates (ask).
+- **`main`:** everything up to PR #145 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test).
+- **Open branch:** `feat/n1a-mrna-engine`: N1a, the engine of the live mRNA specimen (DESIGN §5.1).
+- **Next:** N1b (the app: live refresh, defaults per microscope, browser timing), then T1. Guided
+  challenges are postponed (user, 2026-12-24).
 - **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -109,10 +110,11 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **C1c** — line-time skew of moving samples (after T1/N1).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
+- [ ] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1. **N1a** engine
+  (this branch); **N1b** app: the live view refreshes on the sample clock, exposure defaults that show
+  spots on every microscope (the spinning disk is noise-dominated at 100 ms), browser timing.
 - [ ] **T1** — time-lapse acquisition: N frames every Δt into Results, frame slider, TIFF with the
-  interval. Prerequisite for N1 and C1c. (S-M)
-- [ ] **N1** — live cell with single MS2-labelled mRNAs (MCP-GFP): 3D diffusion, transcription site,
-  nuclear background; teaches motion blur vs exposure. (M, after T1; DESIGN §5.1)
+  interval (after N1, user 2026-12-24). Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
@@ -167,6 +169,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
 - **Memory in the full native run** (computer A): the zebrafish conservation test can run out of
   memory late in the suite (passes alone).
+- **Live cells under the 40x/1.20 W lens crash once light damage shows** (found in N1a, also on `main`):
+  the thick-specimen engine used there (`SlabImager.set_changes`) cannot add the stress signs. Fixed on
+  its own branch right after N1a (user, 2026-12-24).
 - **Slow case:** 40x/1.20 W water lens in air on the spinning disk, ~70 s for the first exact frame.
 - Small, unscheduled: the leaf's first 10x view has one ~1.5 s step in the browser; a faint dark ring
   (~1 %) around sharp beads in the thick-specimen quick preview; P4's dye-density scan delays the first
@@ -187,6 +192,10 @@ This is a separate repository now which I use for paper drafting, do not put rel
 | Photon counter dead time | 10 ns | `PointDetector.dead_time_ns` |
 | Scattering lengths at 520 nm (agarose, worm, zebrafish, leaf) | 1.5 mm, 200, 150, 50 µm | `presets.py` (K2: kept as assumptions) |
 | Bleaching half-lives, Colibri 7 irradiance, LED switch time | see Q7 | `presets.py` |
+| mRNA diffusion: nucleus / cytoplasm / bound | 0.02 / 0.1 / 0.001 µm²/s | `mrna.py` (N1) |
+| Bursting: on / off / initiation; nascent RNA residence | 1/300 s, 1/60 s, 0.2/s; 60 s | `mrna.py` |
+| Immobile fraction (30 s); export per try; mRNA lifetime | 20 %; 5 %; 1 h | `mrna.py` |
+| MCP-GFP per mRNA; free MCP-GFP in the nucleus / cytoplasm | 24 loops x 2 x 70 % = 34; 30 / 3 per µm³ | `mrna.py` |
 
 ## 6. Decisions the user has made (do not re-ask)
 
@@ -222,6 +231,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - Photobleaching: toggle default off, live shutter doses in real time, no reset button.
 - Phototoxicity: live EGFP / mito-mCherry / Hoechst cells; dose × wavelength; mitochondrial
   fragmentation, then blebbing; ~1 min onset.
+- N1 (2026-12-24): before T1 and the guided challenges (a sample for the spinning disk); an MS2
+  reporter in U2OS cells, MCP-GFP only (one colour); bleaching and phototoxicity both on. Light damage
+  keeps the existing signs (faint blebs here): no stress granules or transcription shut-down.
 
 **Acquisition, layout, export**
 - One Acquire button above the tabs; "Acquire as Z-stack" decides frame or stack; live view goes on
@@ -256,8 +268,6 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 ## 7. Open questions for the user
 
-- N1: which transcript and cell type (e.g. a reporter in U2OS or HeLa)? One colour, or also
-  translation/decay in a second colour?
 - C3: is one app with a chooser acceptable (DESIGN §5.3)?
 - Specimen refractive indices: cells in medium 1.36? bead slide in mountant 1.52 or water 1.33?
 - D3 (Cy5 colour), U7 (objective name next to the image), P10 (retune default power).

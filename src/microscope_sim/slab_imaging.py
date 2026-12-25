@@ -110,6 +110,7 @@ from .presets import THICK_SPECIMEN_UM
 from .confocal import (
     diffraction_confocal_transfer, diffraction_confocal_transfers, far_confocal_transfer, pinhole_radius_nm,
 )
+from .point_sources import SUBPIXEL_STEPS, CameraGrid, PointSourceLayer, add_half_band, focus_terms, grid_points
 from .psf import PSF_TAIL_RADII, radial_psf
 from .sampling import cubic_weights, linear_weights
 from .specimens import Specimen, add_bead_spectra, rasterize
@@ -597,6 +598,7 @@ class SlabImager:
         self._steps: dict = {}  # depth step -> its depth_slab.StepWindow (the part of its window drawn here)
         self.detail_limit_mb = DEPTH_DETAIL_BUDGET_MB  # plane spectra a step's window may need (set_detail_limit)
         self.step_provider = None  # step -> (its finished SlabStepOptics,), computed now (an image at a new focus)
+        self._points: PointSourceLayer | None = None  # moving point sources (points_image), made on first use
 
     def set_depth(self, steps_waves: np.ndarray, um_per_wave: float) -> None:
         """Depth steps (depth.py): the two steps around each focus are blended, each with its own near
@@ -606,11 +608,18 @@ class SlabImager:
             self._depth, self._steps = depth, {}
             self._image_cache.clear()
             self._partial = None
+            self._forget_point_stamps()
+
+    def _forget_point_stamps(self, step: int | None = None) -> None:
+        """A depth step's optics (all if None) changed: its point sources' PSF pieces are out of date."""
+        if self._points is not None:
+            self._points.forget(step)
 
     def attach_step(self, step: int, optics) -> None:
         """The finished optics (depth_slab.SlabStepOptics) of depth step `step` (>= 1); this imager draws
         the part of its window that fits `detail_limit_mb`."""
         self._steps[step] = optics.trim(self.detail_limit_mb)
+        self._forget_point_stamps(step)
 
     def set_detail_limit(self, limit_mb: float) -> None:
         """Memory the plane spectra of one depth step's window may take here (the microscope's share per dye
@@ -620,6 +629,7 @@ class SlabImager:
             self._steps = {step: w.optics.trim(limit_mb) for step, w in self._steps.items()}
             self._image_cache.clear()
             self._partial = None
+            self._forget_point_stamps()
 
     @property
     def depth_detail_lost(self) -> float:
@@ -632,6 +642,7 @@ class SlabImager:
         """Forget the near OTFs of all other depth steps."""
         for step in [s for s in self._steps if s not in steps]:
             del self._steps[step]
+            self._forget_point_stamps(step)
 
     def has_step(self, step: int) -> bool:
         return step in self._steps
@@ -731,6 +742,36 @@ class SlabImager:
         return self.own_memory_mb + self.otfs.nbytes / 1e6
 
     cache_memory_mb = memory_mb
+
+    def points_image(self, positions_um: np.ndarray, amounts: np.ndarray, z_focus_um: float) -> np.ndarray:
+        """Image (camera pixels) of point sources with this imager's optics, as
+        imaging.WidefieldImager.points_image: each plane offset's PSF is its near OTF x near weight plus
+        its haze OTF x (1 - near weight), summed over the depth steps (thin living specimens: no
+        scattering). Call `image_at` at this focus first."""
+        s = self.setup
+        if self._points is None:
+            camera = CameraGrid(s.subpixels_per_axis, s.padding_px, s.image_size_px, s.line_scan,
+                                steps=SUBPIXEL_STEPS if s.exact_beads else 1)  # quick previews: nearest pixel
+            self._points = PointSourceLayer(s.internal_padded_size_px, camera)
+        points = grid_points(s, self._plane_lattice, self.stage_xy_um, positions_um, amounts)
+        focus = focus_terms(z_focus_um / s.z_step_um, self._focus_weights)
+        key = tuple((k, v, tuple(self._pairs(k))) for k, v in focus)
+        return self._points.draw(points, lambda p: [(v * w, self._points.stamps(
+            (step, id(self._steps.get(step)), p - k), lambda step=step, m=p - k: self._point_otf(step, m)))
+            for k, v in focus for step, w in self._pairs(k)], key)
+
+    def _point_otf(self, step: int, m: int) -> np.ndarray:
+        """OTF (whole rfft2 grid) of a plane m z steps from focus in one depth step: near + haze parts."""
+        size = self.setup.internal_padded_size_px
+        full = np.zeros((size, size // 2 + 1), dtype=np.complex64)
+        start, weights, _ = self._step_window(step)
+        if 0 <= m - start < weights.size and weights[m - start] > 0:
+            add_half_band(full, self._blended_near_otf([(step, 1.0)], m, self._top))
+        defocus_um = np.array([m * self.setup.z_step_um])
+        near = near_weight(defocus_um, self.plan) if step == 0 else self._steps[step].weight(defocus_um)
+        if near[0] < 1.0:
+            add_half_band(full, (1.0 - float(near[0])) * self._step_haze_otfs(step, np.array([m]))[0])
+        return full
 
     def set_changes(self, changes) -> None:
         """Only living specimens change (imaging.WidefieldImager.set_changes); they are thin."""
