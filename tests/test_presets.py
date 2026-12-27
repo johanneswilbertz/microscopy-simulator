@@ -65,8 +65,18 @@ def test_camera_rejects_invalid_values():
 
 
 def test_default_laser_power_is_one_of_the_slider_steps():
-    from microscope_sim.presets import DEFAULT_LASER_POWER_MW, LASER_POWER_STEPS_MW
+    from microscope_sim.presets import DEFAULT_LASER_POWER_MW, LASER_POWER_STEPS_MW, MICROSCOPES
     assert DEFAULT_LASER_POWER_MW in LASER_POWER_STEPS_MW
+    for model in MICROSCOPES.values():
+        steps = model.laser_power_steps_mw
+        assert model.default_laser_power_mw in steps and list(steps) == sorted(set(steps))
+
+
+def test_the_spinning_disk_reaches_single_molecule_light():
+    """N1b: its large lit field needs tens of mW for single mRNAs (~40 W/cm^2); the others keep 10 mW."""
+    from microscope_sim.presets import MICROSCOPES, SPINNING_DISK_MICROSCOPE, TEACHING_MICROSCOPE
+    assert max(MICROSCOPES[SPINNING_DISK_MICROSCOPE].laser_power_steps_mw) == 50.0
+    assert max(MICROSCOPES[TEACHING_MICROSCOPE].laser_power_steps_mw) == 10.0
 
 
 def test_hoechst_is_a_blue_dna_stain_excited_at_405():

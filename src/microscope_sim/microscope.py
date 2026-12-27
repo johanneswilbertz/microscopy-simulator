@@ -224,6 +224,7 @@ class PhototoxicityStatus:
     seconds_to_damage: float | None  # until the next cell in view reaches the first threshold (None: never)
     fragmenting_cells: int  # first sign developing or done
     blebbing_cells: int
+    mitochondria_labelled: bool = True  # False: the first sign happens but is not visible (mRNA cells)
 
 
 @dataclass(frozen=True)
@@ -1660,10 +1661,11 @@ class VirtualMicroscope:
         tracker = self.phototoxicity(settings.specimen_name)
         if tracker is None:
             return None
+        labelled = self.specimen(settings.specimen_name).clouds[0].fluorophores.size > 0
         center_um, _, width_um = self._field(settings)
         in_view = np.all(np.abs(tracker.cell_centers_um - center_um) <= width_um / 2, axis=1)
         if not in_view.any():
-            return PhototoxicityStatus(0, 0.0, 0.0, None, 0, 0)
+            return PhototoxicityStatus(0, 0.0, 0.0, None, 0, 0, labelled)
         doses = tracker.cell_doses_j_per_cm2()[in_view]
         rates = self._cell_dose_rates(schedule, tracker.cell_centers_um[in_view])
         progress = tracker.progress()[in_view]
@@ -1672,7 +1674,7 @@ class VirtualMicroscope:
         return PhototoxicityStatus(
             int(in_view.sum()), float(rates.max()), float(doses.max()),
             float(to_damage_s.min()) if to_damage_s.size else None,
-            int((progress[:, 0] > 0).sum()), int((progress[:, 1] > 0).sum()),
+            int((progress[:, 0] > 0).sum()), int((progress[:, 1] > 0).sum()), labelled,
         )
 
     def let_time_pass(self, seconds: float, skip: set[str] = frozenset()) -> None:

@@ -807,9 +807,12 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mic
     # Not a student control: an invisible timer that lets the app precompute
     # focus positions while the student is idle (browsers have no threads here).
     idle_timer = mo.ui.refresh(options=["0.5s"], default_interval="0.5s")
+    # A faster one for samples that move by themselves (single mRNAs): each tick asks for a new live
+    # frame. It is on the page (and ticks) only while such a sample is shown with the shutter open.
+    live_timer = mo.ui.refresh(options=[0.25], default_interval=0.25)
     return (
-        current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, manual_range_label, stage_box,
-        stage_view,
+        current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, live_timer,
+        manual_range_label, stage_box, stage_view,
     )
 
 
@@ -866,6 +869,7 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
     # in Cy5), and a new microscope starts from its defaults (B9), while every other control stays.
     _on = default_channels(specimen_menu.value)
     _laser_mw = presets.MICROSCOPES[microscope_menu.value].default_laser_power_mw
+    _laser_steps = list(presets.MICROSCOPES[microscope_menu.value].laser_power_steps_mw)
     channel_controls = mo.ui.dictionary({
         # One row per channel: on/off, laser power and exposure (presets.CHANNELS).
         "channels": mo.ui.dictionary({
@@ -875,7 +879,7 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
                     label=HELP["channel_on"].label.format(channel=channel.name, laser_nm=channel.laser_nm),
                 ),
                 "laser_power_mw": mo.ui.slider(
-                    steps=list(presets.LASER_POWER_STEPS_MW), value=_laser_mw, show_value=True, full_width=True,
+                    steps=_laser_steps, value=_laser_mw, show_value=True, full_width=True,
                     label=HELP["channel_laser_power_mw"].label,
                 ),
                 "exposure_ms": mo.ui.slider(
@@ -966,7 +970,7 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, SCAN_MODES, microscope_menu, mo, po
         # Single-channel mode: every laser line has its own power slider.
         "laser_power_mw": mo.ui.dictionary({
             f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(presets.LASER_POWER_STEPS_MW), value=_model.default_laser_power_mw, show_value=True,
+                steps=list(_model.laser_power_steps_mw), value=_model.default_laser_power_mw, show_value=True,
                 full_width=True,
                 label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
             )
@@ -1428,7 +1432,7 @@ def _(
     shutter_open, stage_view,
 ):
     get_optics_version()  # re-run when the exact optics of a preview are done
-    get_bleach_version()  # re-run when live light has visibly bleached the sample
+    get_bleach_version()  # re-run when live light has visibly bleached the sample, or its mRNAs moved
     microscope.set_view(list(acquisitions.values()))  # keep all channels' optics cached together
     # Frames whose exact optics are not computed yet are shown as a quick
     # preview; a background cell computes the optics in short slices.
@@ -1458,6 +1462,7 @@ def _(
         with mo.status.spinner(title=_title.format(**_names), subtitle=_explanation.format(**_names)):
             frames_adu = _record()
     live_clock["shown"] = {name: microscope.fluorescence_remaining(s) for name, s in acquisitions.items()}
+    live_clock["live_frame"] = live_clock.pop("live_request", False)  # asked by the live timer, or by the student
     return frames_adu, preview_reasons, stage_dragging
 
 
@@ -1645,12 +1650,13 @@ def _(
     _remaining_text = " · ".join(f"{dye} {100 * r:.0f} %" for dye, r in _remaining.items()) or "-"
     # Live cells: light dose and damage of the cells in view (phototoxicity.py).
     phototox_status = microscope.phototoxicity_status(light_schedule) if light_schedule else None
+    _mito = phototox_status is None or phototox_status.mitochondria_labelled  # else: mRNA cells, no label
     _phototox_rows = "" if phototox_status is None else (
         f"| Light dose rate, most exposed cell in view | {phototox_status.dose_rate_j_per_cm2_s:.3g} J/cm²/s "
         f"(488 nm equivalent; live view) |\n"
         f"| Light dose received, most exposed cell in view | {phototox_status.max_dose_j_per_cm2:,.1f} J/cm² "
-        f"(mitochondria fragment above 60, blebbing above 600) |\n"
-        f"| Stressed cells in view | {phototox_status.fragmenting_cells} fragmenting · "
+        f"({'mitochondria fragment' if _mito else 'damage'} above 60, blebbing above 600) |\n"
+        f"| Stressed cells in view | {phototox_status.fragmenting_cells} {'fragmenting' if _mito else 'damaged'} · "
         f"{phototox_status.blebbing_cells} blebbing (of {phototox_status.cells_in_view}) |\n"
     )
     # Spinning disk: the pinhole in Airy units that each recorded dye's PSF uses (its detected color).
@@ -2023,15 +2029,17 @@ def _(
         _warning += mo.callout(mo.md("Switch on at least one channel."), kind="info").text
     # Live cells (hints only: with hints off, students must spot damaged cells in the image).
     _tox = phototox_status if hints_on else None
+    _suffix = "" if _tox is None or _tox.mitochondria_labelled else "_unlabelled"
     if _tox is not None and _tox.fragmenting_cells:
         _blebbing = PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=_tox.blebbing_cells) if _tox.blebbing_cells else ""
         _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["damaged"].format(
-            fragmenting=_tox.fragmenting_cells, cells=_tox.cells_in_view, blebbing=_blebbing,
+            fragmenting=_tox.fragmenting_cells, cells=_tox.cells_in_view, blebbing=_blebbing, sign=PHOTOTOXICITY_WARNINGS['sign' + _suffix],
             dose=_tox.max_dose_j_per_cm2,
         )), kind="danger").text
     elif (_tox is not None and shutter_open and _tox.seconds_to_damage is not None
           and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
-        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage)),
+        _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage,
+                                                                       onset=PHOTOTOXICITY_WARNINGS["onset" + _suffix])),
                                kind="warn").text
     # Always shown: the browser tab may crash. In the browser its real memory decides (Phase 1 step 2).
     if microscope.memory_heavy(list(acquisitions.values()), browser_heap_mb()):
@@ -2632,6 +2640,33 @@ def _(idle_timer, mo):
 
 
 @app.cell
+def _(live_timer, microscope, mo, settings, shutter_open):
+    _moving = shutter_open and microscope.mrna_simulation(settings.specimen_name) is not None
+    mo.Html(f'<div style="display:none">{live_timer.text if _moving else ""}</div>')
+    return
+
+
+@app.cell
+def _(acquire_job, live_clock, live_timer, microscope, set_bleach_version, settings, shutter_open, stage_view, time):
+    # A sample that moves by itself (single mRNAs, N1) gets a new live frame on every tick of the live
+    # timer (4 per s) while the shutter is open: the spots move on the sample's clock. Not while the
+    # stage is dragged (its own frames) or a Z-stack is recorded. Marimo merges ticks that arrive while
+    # Python is busy, so a slow computer gets fewer frames, not a queue of them. Right after a frame the
+    # student asked for (a focus step, a slider), one tick is left out: a tick that waited behind that
+    # frame would start the next one at once, and the student's next click would wait for both (~1 s).
+    _tick = live_clock.setdefault("live_tick", live_timer.value) != live_timer.value
+    live_clock["live_tick"] = live_timer.value
+    _moving = shutter_open and microscope.mrna_simulation(settings.specimen_name) is not None
+    _after_click = (not live_clock.get("live_frame", True)
+                    and time.monotonic() - live_clock.get("frame_done", 0.0) < 0.25)
+    if (_tick and _moving and not _after_click and not stage_view.widget.dragging
+            and acquire_job["recorder"] is None):
+        live_clock["live_request"] = True
+        set_bleach_version(lambda v: v + 1)  # a new live frame: the mRNAs have moved
+    return
+
+
+@app.cell
 def _(
     acquire_job, acquisitions, bleaching_on, display_limits, idle_timer, light_schedule, live_clock, microscope,
     preview_reasons, set_bleach_version, set_optics_version, settings, shutter_open, stage_dragging, time,
@@ -2658,6 +2693,9 @@ def _(
     # for positions the stage is just passing through would be wasted work
     # that delays the next frame. While a Z-stack is recorded (the cell above), nothing here runs:
     # the recorder gives the light and runs the sample's clock, and it gets the whole slice.
+    # A sample that moves by itself (single mRNAs, N1) gets its live frames from the live timer (the cell
+    # above). Then the focus prefetch waits (it would delay those frames by its slice); the exact optics
+    # behind a preview are still built.
     idle_timer.value, display_limits  # dependencies only
     _now_s = time.monotonic()
     _elapsed_s = 0.0 if live_clock["t"] is None else _now_s - live_clock["t"]
@@ -2665,6 +2703,8 @@ def _(
     _recording = acquire_job["recorder"] is not None
     _tick = idle_timer.value != live_clock["tick"]
     live_clock["tick"] = idle_timer.value
+    if not _tick:
+        live_clock["frame_done"] = _now_s  # this run follows a new frame (or a change)
     if _recording:
         pass
     elif shutter_open and light_schedule:
@@ -2680,6 +2720,7 @@ def _(
         microscope.let_time_pass(_elapsed_s)
     if not _recording and microscope.update_stress(settings.specimen_name):
         set_bleach_version(lambda v: v + 1)
+    _moving = shutter_open and microscope.mrna_simulation(settings.specimen_name) is not None
     if stage_dragging or _recording or not _tick:
         pass
     elif preview_reasons:
@@ -2687,6 +2728,8 @@ def _(
         microscope.build_optics(_waiting, time_budget_ms=_SLICE_MS)
         if any(microscope.frame_ready(_s) for _s in _waiting):
             set_optics_version(lambda v: v + 1)
+    elif _moving:
+        pass
     else:
         # Cell textures first get half of each slice (once per specimen, a few seconds).
         _textures_done = microscope.prepare_textures(settings.specimen_name, time_budget_ms=_SLICE_MS / 2)

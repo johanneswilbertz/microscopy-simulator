@@ -744,6 +744,7 @@ class MicroscopeModel:
     disk_unit: CsuDisk | None = None
     laser_default_mw: float | None = None  # None: DEFAULT_LASER_POWER_MW
     scan_head: ScanHead | None = None
+    extra_laser_steps_mw: tuple[float, ...] = ()  # power steps above LASER_POWER_STEPS_MW (stronger lasers)
 
     def __post_init__(self) -> None:
         if self.default_objective not in OBJECTIVES:
@@ -769,6 +770,11 @@ class MicroscopeModel:
         return DEFAULT_LASER_POWER_MW if self.laser_default_mw is None else self.laser_default_mw
 
     @property
+    def laser_power_steps_mw(self) -> tuple[float, ...]:
+        """The laser power slider's steps on this microscope."""
+        return LASER_POWER_STEPS_MW + self.extra_laser_steps_mw
+
+    @property
     def objective_names(self) -> tuple[str, ...]:
         return tuple(OBJECTIVES)
 
@@ -781,6 +787,9 @@ LED_MICROSCOPE = "LED widefield microscope"
 # the laser over its whole lit field (CsuDisk), so 1 mW gives the camera field about the irradiance of
 # the widefield default (1 mW x 0.5 x 11.1 / 272 mm^2 = 0.02 mW there): the same light dose at start.
 DISK_DEFAULT_LASER_POWER_MW: float = 1.0
+# Typical value (PROJECT §5): CSU-W1 systems bring tens of mW to the sample; single mRNAs need ~40 W/cm^2
+# (N1b): 50 mW gives the camera field ~37 W/cm^2, as 1 mW does on the teaching microscope.
+DISK_EXTRA_LASER_STEPS_MW: tuple[float, ...] = (20.0, 50.0)
 SPINNING_DISK_MICROSCOPE = "Spinning disk (CSU-W1 type)"
 # The point-scanning confocal (C1a, LSM 990-inspired): the teaching lasers (power at the sample) and its
 # scan head's detection windows. Its scan field is the camera field (same pixel grid). Default 5 uW at
@@ -795,7 +804,8 @@ MICROSCOPES: dict[str, MicroscopeModel] = {
     for model in (
         MicroscopeModel(TEACHING_MICROSCOPE),
         MicroscopeModel(LED_MICROSCOPE, led_source=COLIBRI_7, filter_cube_names=(SET_90_HE.name,)),
-        MicroscopeModel(SPINNING_DISK_MICROSCOPE, disk_unit=CSU_W1, laser_default_mw=DISK_DEFAULT_LASER_POWER_MW),
+        MicroscopeModel(SPINNING_DISK_MICROSCOPE, disk_unit=CSU_W1, laser_default_mw=DISK_DEFAULT_LASER_POWER_MW,
+                        extra_laser_steps_mw=DISK_EXTRA_LASER_STEPS_MW),
         MicroscopeModel(LSCM_MICROSCOPE, filter_cube_names=tuple(SCAN_WINDOW_PATHS[c].name for c in CHANNELS),
                         scan_head=LSM_SCAN_HEAD, laser_default_mw=LSCM_DEFAULT_LASER_POWER_MW),
     )

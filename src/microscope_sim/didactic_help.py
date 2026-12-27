@@ -741,12 +741,13 @@ MEMORY_HEAVY_NOTE = (
 # Keys are specimen names (microscope.SPECIMEN_FACTORIES).
 SPECIMEN_NOTES: dict[str, str] = {
     "Live cells, single mRNAs (MS2 reporter, MCP-GFP)": (
-        "**Live U2OS cells** with a reporter gene whose mRNA carries 24 MS2 stem-loops; each loop binds a "
-        "dimer of **MCP-GFP**, so one mRNA carries ~34 GFPs: a diffraction-limited spot. Unbound MCP-GFP has "
-        "a nuclear signal (NLS) and fills the nucleus with a dim glow, the background every spot must beat. "
-        "**Transcription sites** flicker on and off in bursts (bright spots in the nucleus); released mRNAs "
-        "diffuse, leave through the nuclear pores and wander the cytoplasm (~0.1 µm²/s), some held still for "
-        "a while. Long exposures smear moving spots, short ones are noisy; each spot bleaches in steps."
+        "**Live U2OS cells** with a reporter mRNA carrying 24 MS2 stem-loops, each bound by two **MCP-GFP**: "
+        "~34 GFPs per mRNA, a diffraction-limited spot. Free MCP-GFP (with an NLS) gives the nucleus a dim "
+        "glow. **Transcription sites** burst on and off; mRNAs leave the nucleus and wander the cytoplasm "
+        "(~0.1 µm²/s), some held still for a while. **Single molecules need far more light** than the start "
+        "values (try ~1 mW, 50 ms; on the spinning disk tens of mW), which bleaches and harms faster. Long "
+        "exposures smear moving spots, short ones are noisy; each spot bleaches in steps. The live view "
+        "here shows ~3-4 frames/s; a real camera at 20 ms takes 50."
     ),
     "C. elegans, live adult (muscle GFP, nuclear mCherry)": (
         "**Live worm, ~50 µm thick.** Levamisole paralyses it (its muscles contract), so it lies still on an "
@@ -975,15 +976,20 @@ ZSTACK_WARNINGS: dict[str, str] = {
 PHOTOTOXICITY_WARNING_LEAD_S = 120.0  # warn when cells in view are this close to damage
 PHOTOTOXICITY_WARNINGS: dict[str, str] = {
     "soon": "**The light is harming these live cells.** At these settings the most exposed cell in view "
-    "reaches a damaging light dose in **~{seconds:.0f} s**; its mitochondria then fragment over the "
+    "reaches a damaging light dose in **~{seconds:.0f} s**; {onset} over the "
     "following minute, even with the shutter closed. Lower the laser power, prefer longer wavelengths "
     "(per joule, 405 nm is ~40x more harmful than 488 nm), find and focus at lower magnification, and "
     "close the shutter while you think.",
-    "damaged": "**Light damage:** {fragmenting} of {cells} cells in view have fragmenting mitochondria"
-    "{blebbing}. The imaging light did this (dose up to {dose:,.0f} J/cm², 488 nm equivalent), and it is "
+    "damaged": "**Light damage:** {fragmenting} of {cells} cells in view {sign}{blebbing}. The imaging light did this (dose up to {dose:,.0f} J/cm², 488 nm equivalent), and it is "
     "permanent: these cells no longer behave normally, so data from them would be wrong. Move to a "
     "fresh area and image more gently.",
     "blebbing": ", and {blebbing} are blebbing (membrane bulges at the edge)",
+    # {onset} and {sign}: cells with labelled mitochondria show the first sign; the others (the mRNA
+    # cells) only hear that they are damaged.
+    "onset": "its mitochondria then fragment",
+    "sign": "have fragmenting mitochondria",
+    "onset_unlabelled": "the damage then develops",
+    "sign_unlabelled": "are light-damaged",
 }
 
 

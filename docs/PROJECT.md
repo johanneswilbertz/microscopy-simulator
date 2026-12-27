@@ -17,12 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-24 on computer B.*
 
-- **`main`:** everything up to PR #146 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1a).
-- **Open branch:** `fix/slab-live-cell-stress`: live cells under the 40x water lens no longer crash
-  once light damage shows.
-- **Next:** N1b (the app: live refresh, defaults per microscope, browser timing), then T1. Guided
-  challenges are postponed (user, 2026-12-24).
+- **`main`:** everything up to PR #147 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1a,
+  the water-lens crash fix).
+- **Open branch:** `feat/n1b-mrna-app`: N1b, the mRNA cells in the app (live refresh, disk power, hint).
+- **Next:** the user tries the browser version; then T1. Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -111,9 +110,10 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **C1c** — line-time skew of moving samples (after T1/N1).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
-- [ ] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1. **N1a** engine
-  (this branch); **N1b** app: the live view refreshes on the sample clock, exposure defaults that show
-  spots on every microscope (the spinning disk is noise-dominated at 100 ms), browser timing.
+- [ ] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1. N1a engine done
+  (#146); **N1b** (this branch): the live view refreshes on the sample clock (~3-4 frames/s), 20 and
+  50 mW on the spinning disk, a light hint in the specimen note, damage notes without mitochondria for
+  these cells, browser test and timing.
 - [ ] **T1** — time-lapse acquisition: N frames every Δt into Results, frame slider, TIFF with the
   interval (after N1, user 2026-12-24). Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
@@ -194,6 +194,7 @@ This is a separate repository now which I use for paper drafting, do not put rel
 | Bursting: on / off / initiation; nascent RNA residence | 1/300 s, 1/60 s, 0.2/s; 60 s | `mrna.py` |
 | Immobile fraction (30 s); export per try; mRNA lifetime | 20 %; 5 %; 1 h | `mrna.py` |
 | MCP-GFP per mRNA; free MCP-GFP in the nucleus / cytoplasm | 24 loops x 2 x 70 % = 34; 30 / 3 per µm³ | `mrna.py` |
+| Spinning disk: highest laser power at the sample | 50 mW (steps 20, 50 above 10) | `DISK_EXTRA_LASER_STEPS_MW` |
 
 ## 6. Decisions the user has made (do not re-ask)
 
@@ -232,6 +233,10 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - N1 (2026-12-24): before T1 and the guided challenges (a sample for the spinning disk); an MS2
   reporter in U2OS cells, MCP-GFP only (one colour); bleaching and phototoxicity both on. Light damage
   keeps the existing signs (faint blebs here): no stress granules or transcription shut-down.
+- N1b (2026-12-25): the mRNA cells start from each microscope's usual light; the specimen note says single
+  molecules need far more (finding it is the lesson). The spinning disk gets 20 and 50 mW steps.
+  After trying it (2026-12-26): 2 frames/s is too slow, hence a 0.25 s live timer (~3-4 frames/s, the
+  note says so); the light-damage notes of cells without a mitochondrial label do not mention mitochondria.
 
 **Acquisition, layout, export**
 - One Acquire button above the tabs; "Acquire as Z-stack" decides frame or stack; live view goes on

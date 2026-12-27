@@ -450,8 +450,18 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   the camera). Focus blending and depth steps are those of the static image, so spots match beads of
   the specimen within 1 % of the peak (tests). Quick previews use the nearest pixel and linear focus
   weights (the coarse grid would ring, cubic weights cut dark holes). Works with both imagers.
-- **Cost (native, B):** ~80 ms per frame at 63x, ~120 ms at 40x and 10x (half walking, half drawing);
-  the browser is measured in N1b.
+- **Cost (native, B):** ~80 ms per frame at 63x, ~120 ms at 40x and 10x (half walking, half drawing).
+- **In the app (N1b):** with the shutter open a moving specimen gets a new live frame on every tick of
+  its own 0.25 s live timer (on the page only then; marimo merges ticks that arrive while Python is
+  busy, so a slow computer gets fewer frames, not a queue); the focus prefetch waits meanwhile. Browser,
+  computer B, 63x: 3.3-3.6 frames per s at the start light, 4 at 2 mW / 20 ms on the disk (was 2 with
+  the 0.5 s idle tick). Python is then busy ~0.25-0.4 s per frame, so a click waits one frame at most
+  (≤ 0.4 s), once ~1.2 s just after a microscope change (the spots' PSF pieces for its optics). Of a
+  frame, the image itself is ~25 ms and camera noise ~25 ms; the rest is marimo running ~9 cells and
+  sending ~90 messages (a profile in the browser; the readout table's Markdown is only ~2.5 ms native).
+- **Light (N1b):** at the usual start light (~0.7 W/cm²) an in-focus spot has ~7 photons at its peak
+  (SNR ~2.6 at 100 ms); ~1 mW / 50 ms on the teaching microscope (36 W/cm²) gives ~280 (SNR ~15). The
+  disk's large field needs tens of mW: at 10 mW only ~7 W/cm² (SNR ~5.5), hence its 20 and 50 mW steps.
 - **Later (option C):** heterogeneity, track export for TrackMate.
 - **Sources:** Horvathova et al., *Mol Cell* 2017 (pubmed 29056324); Voigt et al., *Cell Rep* 2017
   (pubmed 29281824); Wilbertz et al., *Mol Cell* 2019 (bioRxiv 332502); Wu, Chao & Singer, *Biophys J*
