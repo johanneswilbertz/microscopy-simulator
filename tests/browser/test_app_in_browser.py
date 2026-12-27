@@ -27,7 +27,7 @@ from microscope_sim.didactic_help import (
     DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS, MEMORY_HEAVY_NOTE,
     PREVIEW_BADGE,
 )
-from microscope_sim.microscope import CYTOSKELETON, SPECIMEN_FACTORIES
+from microscope_sim.microscope import CYTOSKELETON, MRNA_CELLS, SPECIMEN_FACTORIES
 
 pytestmark = pytest.mark.browser
 
@@ -291,6 +291,54 @@ def test_the_spinning_disk_images_with_every_objective_and_shows_its_pinhole(app
     app.tab("Settings")
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
     app.wait(lambda: reason not in app.text(), CHANGE_S, "the disk's reason to disappear")
+
+
+def _live_frames(app, seconds: float) -> int:
+    """New live images shown within `seconds`, without touching a control."""
+    shown, start = [app.image_signature()], time.monotonic()
+    while time.monotonic() - start < seconds:
+        signature = app.image_signature()
+        if signature and signature != shown[-1]:
+            shown.append(signature)
+        time.sleep(0.05)
+    return len(shown) - 1
+
+
+def test_single_mrnas_move_in_the_live_view(app, time_limit_s):
+    """N1b: with the shutter open the live view of the mRNA cells refreshes by itself (the spots move on
+    the sample's clock, one frame per 0.25 s live-timer tick at most), on the teaching microscope and the
+    spinning disk, and a click never waits long behind it, also while focusing; with the shutter closed
+    the image stays still. Computer B: 3.3-3.6 frames per s (2 with the old 0.5 s tick), waits <= 0.4 s
+    (one frame), once ~1.2 s just after a microscope change (the spots' PSF pieces for its optics), hence
+    the 3 s before measuring."""
+    app.tab("Settings")
+    _choose(app, "Specimen", MRNA_CELLS, PREPARE_S)
+    for microscope in (presets.TEACHING_MICROSCOPE, presets.SPINNING_DISK_MICROSCOPE):
+        _choose(app, "Microscope", microscope, PREPARE_S)
+        app.settle(None, PREPARE_S, f"the mRNA cells on the {microscope}")
+        _live_frames(app, 3.0)
+        app.watch_stalls()
+        frames = _live_frames(app, 10.0)
+        stalls_ms = sorted(app.stalls_ms())
+        print(f"{microscope}: {frames} live frames in 10 s; waits over 250 ms: {[round(s) for s in stalls_ms]}")
+        assert frames >= 25 / time_limit_s(1.0), f"{frames} frames in 10 s on the {microscope}"
+        assert not stalls_ms or stalls_ms[-1] < 1000 * time_limit_s(1.0), f"longest wait {stalls_ms[-1]:.0f} ms"
+    app.watch_stalls()
+    for _ in range(4):
+        app.fine_focus(+1)
+        time.sleep(0.5)
+    app.settle(None, PREPARE_S, "the mRNA cells after focusing")
+    stalls_ms = sorted(app.stalls_ms())
+    print(f"focusing: waits over 250 ms: {[round(s) for s in stalls_ms]}")
+    assert not stalls_ms or stalls_ms[-1] < 1000 * time_limit_s(1.5), f"longest wait {stalls_ms[-1]:.0f} ms"
+    app.radio("Shutter", "Closed")
+    app.wait(lambda: "Shutter closed" in app.text(), CHANGE_S, "the closed-shutter note")
+    time.sleep(1.0)  # the dark frame
+    assert _live_frames(app, 3.0) == 0
+    app.radio("Shutter", "Open (live)")
+    app.wait(lambda: "Shutter closed" not in app.text(), CHANGE_S, "the note to go")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
 def test_the_point_scanning_confocal_has_a_detector_tab_and_its_pinhole(app):

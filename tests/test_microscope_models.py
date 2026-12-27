@@ -56,10 +56,10 @@ def test_both_widefield_microscopes_share_lenses_and_camera_and_differ_only_in_t
 
 def test_the_spinning_disk_is_the_teaching_microscope_with_a_disk_unit():
     """C2a: the same lenses, camera, lasers and cubes as the teaching microscope; only the disk unit, its
-    default laser power and the missing transmitted-light path differ."""
+    default laser power, its stronger top power steps (N1b) and the missing transmitted-light path differ."""
     teaching, disk = MICROSCOPES[TEACHING_MICROSCOPE], MICROSCOPES[SPINNING_DISK_MICROSCOPE]
     differing = {f.name for f in fields(MicroscopeModel) if getattr(teaching, f.name) != getattr(disk, f.name)}
-    assert differing == {"name", "disk_unit", "laser_default_mw"}
+    assert differing == {"name", "disk_unit", "laser_default_mw", "extra_laser_steps_mw"}
     assert (teaching.modality, disk.modality) == ("widefield", "spinning_disk")
     assert teaching.has_transmitted_light and not disk.has_transmitted_light
     assert disk.disk_unit is presets.CSU_W1 and disk.disk_unit.disk is presets.CSU_W1_DISK

@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
+from microscope_sim.microscope import MRNA_CELLS, AcquisitionSettings, VirtualMicroscope
 from microscope_sim.cells import MITO_POINT_SPACING_UM
 from microscope_sim.didactic_help import PHOTOTOXICITY_WARNINGS
 from microscope_sim.phototoxicity import (
@@ -224,6 +224,18 @@ def test_status_counts_stressed_cells_and_warnings_can_be_filled_in():
     text = PHOTOTOXICITY_WARNINGS["damaged"].format(
         fragmenting=status.fragmenting_cells, cells=status.cells_in_view, dose=status.max_dose_j_per_cm2,
         blebbing=PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=status.blebbing_cells),
+        sign=PHOTOTOXICITY_WARNINGS["sign"],
     )
-    assert "blebbing" in text and "{" not in text
-    assert "{" not in PHOTOTOXICITY_WARNINGS["soon"].format(seconds=12.3)
+    assert "blebbing" in text and "{" not in text and status.mitochondria_labelled
+    assert "{" not in PHOTOTOXICITY_WARNINGS["soon"].format(seconds=12.3, onset=PHOTOTOXICITY_WARNINGS["onset"])
+
+
+def test_mrna_cells_report_that_their_mitochondria_are_not_labelled():
+    microscope = VirtualMicroscope()
+    settings = replace(_settings(), specimen_name=MRNA_CELLS)
+    status = microscope.phototoxicity_status([(settings, 1.0)])
+    assert status is not None and not status.mitochondria_labelled
+    texts = (PHOTOTOXICITY_WARNINGS["damaged"].format(fragmenting=1, cells=1, dose=1.0, blebbing="",
+                                                      sign=PHOTOTOXICITY_WARNINGS["sign_unlabelled"]),
+             PHOTOTOXICITY_WARNINGS["soon"].format(seconds=9.0, onset=PHOTOTOXICITY_WARNINGS["onset_unlabelled"]))
+    assert all("mitochondria" not in text and "{" not in text for text in texts)
