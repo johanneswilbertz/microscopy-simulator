@@ -514,21 +514,22 @@ HELP: dict[str, HelpEntry] = {
     ),
     "acquire": HelpEntry(
         label="Acquire",
-        physics="Takes a real exposure with the current settings: one frame of every active channel, or the "
-        "Z-stack when Acquire as Z-stack is on. The line below says what it will record.",
+        physics="Takes a real exposure with the current settings: one frame of every active channel, the "
+        "Z-stack (Acquire as Z-stack on) or the time-lapse (Acquire as time-lapse on). The line below says "
+        "what it will record.",
         image="The result goes to the Results tab, where you inspect it and choose what to download. "
-        "After a frame, live view goes on; after a stack it stops.",
+        "After a frame, live view goes on; after a stack or a time-lapse it stops.",
         trade_offs="Every acquisition costs light: it bleaches the dyes and doses live cells like live "
         "viewing. With the shutter closed you record dark frames (camera noise only).",
     ),
     "acquire_cancel": HelpEntry(
         label="Cancel",
-        physics="Stops the Z-stack being recorded; it shows only while a stack runs. As in acquisition "
-        "software, the shutter closes at once.",
-        image="Nothing goes to the Results tab: a stack with planes missing at the top would look complete "
-        "but is not. The line under Acquire says how many planes were done.",
-        trade_offs="The light the recorded planes gave the sample is not undone: the dyes stay bleached and "
-        "live cells keep their dose. Check the stack's cost in the Z-stack tab before you start.",
+        physics="Stops the Z-stack or time-lapse being recorded; it shows only while one runs. As in "
+        "acquisition software, the shutter closes at once.",
+        image="A cancelled stack is not saved: with planes missing at the top it would look complete but is "
+        "not. A stopped time-lapse keeps the frames recorded so far (shorter, but each frame is real).",
+        trade_offs="The light the recorded frames gave the sample is not undone: the dyes stay bleached and "
+        "live cells keep their dose. Check the cost table in its tab before you start.",
     ),
     "snapshot_download": HelpEntry(
         label="Download frame (.zip)",
@@ -548,7 +549,7 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Start with it off. A setting changed and then hidden still applies; a note says so.",
     ),
     "control_tabs": HelpEntry(
-        label="Settings / Objective / Light / Camera / Z-stack",
+        label="Settings / Objective / Light / Camera / Z & time",
         physics="The controls, grouped in the order of an experiment: choose the sample, the lens, set "
         "up the light and the camera, then Acquire. Focus, shutter, light path and Acquire stay above the tabs.",
         image="Switching tabs changes nothing in the image; only the settings inside them do.",
@@ -556,7 +557,7 @@ HELP: dict[str, HelpEntry] = {
     ),
     "view_tabs": HelpEntry(
         label="Live / Results",
-        physics="Live shows what the camera sees now. Results keeps every frame and Z-stack you acquired, "
+        physics="Live shows what the camera sees now. Results keeps every frame, Z-stack and time-lapse you acquired, "
         "with the settings they were acquired with, and is where you download them.",
         image="Results never changes when you change the microscope: acquired data stay as acquired.",
         trade_offs="Only the 20 most recent acquisitions are kept (fewer for large stacks), and all are "
@@ -636,6 +637,67 @@ HELP: dict[str, HelpEntry] = {
         "numbers below the image describe the plane shown.",
         trade_offs="Later planes can be dimmer because earlier ones bleached the sample. Compare "
         "planes with fixed (Manual) display levels: Auto contrast hides the fading.",
+    ),
+    "timelapse_mode": HelpEntry(
+        label="Acquire as time-lapse",
+        physics="On: Acquire records the same field again and again, every channel at each time point, at the "
+        "interval below, in real time. The light is on only during the exposures, never in between.",
+        image="Each new frame appears in the live image. Afterwards live view stops and the series opens in "
+        "the Results tab, with a frame slider, a projection over time and a kymograph.",
+        trade_offs="Every frame bleaches and doses the cells: frames x light is the budget. Check the cost "
+        "table first. Live cells keep changing between frames, and light damage keeps developing.",
+    ),
+    "timelapse_interval_s": HelpEntry(
+        label="Interval",
+        physics="Time from the start of one frame to the next. As fast as possible: one frame right after "
+        "the other (the interval is then one exposure of every channel).",
+        image="Short intervals follow moving mRNAs from frame to frame; at long intervals they jump so far "
+        "that you cannot tell which spot is which. Slow changes need long intervals, not many frames.",
+        trade_offs="Match the interval to the speed of the biology: shorter than needed only adds light. "
+        "The browser computes ~3-4 frames per second: shorter intervals record slower than real time, "
+        "but each frame still shows the sample at its own time.",
+    ),
+    "timelapse_frames": HelpEntry(
+        label="Frames",
+        physics="How many time points to record. Duration = (frames - 1) x interval + one exposure.",
+        image="More frames give a longer movie, each one a real exposure with its own noise.",
+        trade_offs="Bleaching adds up over the frames: later frames are dimmer. With several channels "
+        "each time point costs one frame per channel (at most 600 frames in all).",
+    ),
+    "timelapse_frame": HelpEntry(
+        label="Frame",
+        physics="Chooses which time point of the recorded series is shown; its time is in the caption. No "
+        "light reaches the sample while you browse.",
+        image="Step through the frames to follow single spots; the numbers below describe the frame shown.",
+        trade_offs="Later frames can be dimmer because earlier ones bleached the sample. Compare frames with "
+        "fixed (Manual) display levels: Auto contrast hides the fading.",
+    ),
+    "results_series_view": HelpEntry(
+        label="View",
+        physics="Single frame: one time point. Max intensity projection: every pixel takes its brightest value "
+        "over all frames. Kymograph: one image row (the yellow line) through time, time downwards.",
+        image="In the projection a moving spot draws its track, a still one stays a dot. In the kymograph a "
+        "still spot is a vertical line, a moving one a slanted or wandering line, a bleaching one fades.",
+        trade_offs="A projection mixes all times: crossing tracks look joined. A kymograph shows only what "
+        "crosses its row: move the line to follow other spots.",
+    ),
+    "results_kymograph_row": HelpEntry(
+        label="Kymograph line (image row)",
+        physics="Chooses the image row the kymograph follows through time, marked by the yellow line on the "
+        "frame above. It starts at the row with the most signal.",
+        image="Each frame is one band of the kymograph, the first at the top. The slope of a line is the "
+        "spot's speed along the row.",
+        trade_offs="Spots moving across the row cross it only briefly: a short dash, not a track. Short "
+        "intervals give smooth lines; long ones break them into steps you cannot connect.",
+    ),
+    "timelapse_download": HelpEntry(
+        label="Download time-lapse (.zip)",
+        physics=("Saves the chosen time-lapse as one ZIP: the picture shown here (with scale bar), one multi-page "
+                 "16-bit TIFF per channel with every frame in raw camera values (ADU), calibrated for Fiji in X, Y "
+                 "and time, and metadata.json and metadata.csv with settings, interval, frame times and dose."),
+        image="Nothing changes on screen. Fiji opens each TIFF as a time series (Plugins > Tracking for spots).",
+        trade_offs=("Frame times are sample times: if the recording was slower than real time, they are still "
+                    "correct. Large series take seconds to pack."),
     ),
 }
 
@@ -817,12 +879,20 @@ SHUTTER_CLOSED_NOTE = (
 # are filled by the app.
 RESULTS_EMPTY_NOTE = (
     "Nothing acquired yet. Set up the microscope and press **Acquire** (above the control tabs): a "
-    "frame, or a Z-stack with **Acquire as Z-stack** on, appears here to inspect and download."
+    "frame, a Z-stack (**Acquire as Z-stack**) or a time-lapse (**Acquire as time-lapse**) appears here to "
+    "inspect and download."
 )
 RESULTS_NOTE = (
     "Recorded in **{duration_s:.1f} s** of microscope time *(computed in {compute_s:.1f} s on this "
     "computer)*. Live view stopped after recording: open the shutter on the Live tab to continue."
 )
+# Results tab, a time-lapse; {slower}: TIMELAPSE_SLOWER_NOTE when the recording took longer than real time.
+RESULTS_TIMELAPSE_NOTE = (
+    "**{frames} frames** over **{duration}** of sample time, one every {interval}; recorded in {wall}.{slower} "
+    "Live view stopped after recording: open the shutter on the Live tab to continue."
+)
+TIMELAPSE_SLOWER_NOTE = (" *The browser was slower than the interval, so the recording took longer than real "
+                         "time; each frame still shows the sample at its own time.*")
 # Results tab, a single frame (live view went on after it).
 RESULTS_FRAME_NOTE = (
     "One exposure of **{duration_s:.2f} s** at focus {focus_um:+.2f} µm, acquired at {time}. "
@@ -840,14 +910,24 @@ ACQUIRE_PLAN: dict[str, str] = {
     "zstack": "Acquire records a **Z-stack**: {planes} planes x {channels} ({time_s:.1f} s).",
     "dark": " **Shutter closed:** dark frames only (camera noise).",
     "no_channel": "Switch on at least one channel to acquire.",
-    "zstack_not_set": "Acquire as Z-stack is on: set the bottom and top of the stack first (Z-stack tab).",
-    "zstack_refused": "This Z-stack cannot be recorded: see the Z-stack tab.",
+    "zstack_not_set": "Acquire as Z-stack is on: set the bottom and top of the stack first (Z & time tab).",
+    "zstack_refused": "This Z-stack cannot be recorded: see the Z & time tab.",
+    "timelapse": "Acquire records a **time-lapse**: {frames} frames x {channels}, one every {interval} "
+    "(**{duration}** in real time).",
+    "timelapse_refused": "This time-lapse cannot be recorded: see the Z & time tab.",
+    "both_modes": "**Acquire as Z-stack and Acquire as time-lapse are both on:** switch one off.",
+    "recording_timelapse": "**Recording the time-lapse:** frame {done} of {total}{next}{left}. The live image "
+    "shows each new frame.",
+    "next_frame": ", next in {time_s:.0f} s",
+    "time_left_long": ", about {duration} left",
+    "stopped": "**Time-lapse stopped** after {done} of {total} frames: those are in the Results tab.",
+    "stopped_empty": "**Time-lapse cancelled** before its first frame: nothing was saved.",
     "saved_frame": "Frame {number} is in the Results tab.",
     "recording": "**Recording the Z-stack:** plane {done} of {total}{left}. The live image waits until it is done.",
     "time_left": ", about {time_s:.0f} s left",
     "cancelled": "**Z-stack cancelled** after {done} of {total} planes: nothing was saved. The light those planes "
     "gave the sample stays (bleaching, dose).",
-    "busy": "**A Z-stack is still being recorded:** wait for it, or press Cancel.",
+    "busy": "**A Z-stack or time-lapse is still being recorded:** wait for it, or press Cancel.",
     "refused": "**Nothing was acquired:** see the reason above.",
 }
 # Under the live image when the manual display range turns most of a frame into one flat color.
@@ -967,6 +1047,24 @@ ZSTACK_WARNINGS: dict[str, str] = {
     "the planes is lost and cannot be recovered later.",
     "oversampled": "**Step much finer than needed** (Nyquist step {nyquist_um:.2f} µm): more planes, "
     "light and bleaching without more information.",
+}
+# Warnings under the time-lapse cost table. "shutter_closed", "frame_limit", "too_many_frames" and "long"
+# are always shown; "streaming" and "slower" follow the didactic-hints switch.
+TIMELAPSE_WARNINGS: dict[str, str] = {
+    "mode_off": "**Acquire as time-lapse** is off: Acquire takes a single frame. Turn it on to record this series.",
+    "no_channel": "Switch on at least one channel.",
+    "shutter_closed": "**Shutter closed: the time-lapse will contain dark frames only** (camera noise, no "
+    "light on the sample). Open the shutter to record the specimen.",
+    "frame_limit": "**{frames} frames: too many to record** (at most {limit} in the browser). Use fewer "
+    "frames or fewer channels.",
+    "too_many_frames": "**{frames} frames:** more than {limit} frames take a lot of browser memory. Use fewer "
+    "frames or fewer channels.",
+    "long": "**This time-lapse takes {duration} in real time.** Keep this page open and the computer awake "
+    "until it is done.",
+    "streaming": "**As fast as possible:** one image every {cycle_s:.2f} s (the exposures of all channels), "
+    "with no pause in between.",
+    "slower": "**Shorter than the browser can keep up with** (~3-4 frames per second): the recording takes "
+    "longer than real time, but each frame shows the sample at its own time.",
 }
 
 

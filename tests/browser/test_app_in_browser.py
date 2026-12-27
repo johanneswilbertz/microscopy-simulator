@@ -627,7 +627,7 @@ def test_focusing_deep_in_thick_tissue_keeps_the_app_responsive(app, time_limit_
 
 
 def test_a_z_stack_is_acquired_and_shown_in_results(app):
-    app.tab("Z-stack")
+    app.tab("Z & time")
     app.checkbox("Acquire as Z-stack", True)
     count = app.results_count()
     app.wait(lambda: "set the bottom and top of the stack first" in app.text(), CHANGE_S, "the reason under Acquire")
@@ -647,7 +647,7 @@ def test_a_z_stack_is_acquired_and_shown_in_results(app):
         app.radio("View", view)
         app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, f"the {view}")
     assert app.has_text_button("Download Z-stack")
-    app.tab("Z-stack")
+    app.tab("Z & time")
     app.checkbox("Acquire as Z-stack", False)  # back to single frames for the next tests
     app.tab("Live")
     app.radio("Shutter", "Open (live)")  # a stack closes the shutter
@@ -666,7 +666,7 @@ def test_a_z_stack_is_recorded_in_slices_and_can_be_cancelled(app):
     """Phase 1 step 3: a stack is recorded in short slices; the line under Acquire counts the planes and
     the time left, and Cancel shows only meanwhile. A cancelled stack is discarded (nothing in Results)
     and the shutter closes, as after a finished stack."""
-    app.tab("Z-stack")
+    app.tab("Z & time")
     app.checkbox("Acquire as Z-stack", True)
     steps_down = list(presets.Z_STEP_OPTIONS_UM).index(0.5)  # the default step, down to the finest (0.1 um)
     app.slider_keys("Z step (µm)", -steps_down)
@@ -685,12 +685,65 @@ def test_a_z_stack_is_recorded_in_slices_and_can_be_cancelled(app):
     time.sleep(1.0)
     assert app.results_count() == count
     assert "Shutter closed" in app.text()
-    app.tab("Z-stack")
+    app.tab("Z & time")
     app.slider_keys("Z step (µm)", steps_down)
     app.checkbox("Acquire as Z-stack", False)
     app.tab("Live")
     app.radio("Shutter", "Open (live)")
     _focus_by(app, -10.0)
+
+
+def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopped(app):
+    """T1b: with Acquire as time-lapse on, the Z & time tab shows the cost first; Acquire records the
+    frames in real time (5 frames 1 s apart take ~4 s), showing each new frame live; the series opens in
+    Results with a frame slider, a projection over time and a kymograph. Stopped early, the frames so far
+    are kept. Both acquisition modes at once are refused with a reason."""
+    app.tab("Settings")
+    _choose(app, "Specimen", MRNA_CELLS, PREPARE_S)
+    app.settle(None, PREPARE_S, "the mRNA cells")
+    app.tab("Z & time")
+    app.checkbox("Acquire as time-lapse", True)
+    app.slider_keys("Frames", -list(presets.TIMELAPSE_FRAME_STEPS).index(20))  # 20 -> 5 frames
+    app.wait(lambda: "Planned time-lapse" in app.text() and "Acquire records a time-lapse: 5 frames" in app.text(),
+             CHANGE_S, "the time-lapse cost and plan")
+    start = time.monotonic()
+    app.acquire()
+    app.wait(lambda: "Recording the time-lapse" in app.text(), CHANGE_S, "the progress under Acquire")
+    app.wait(lambda: app.selected("Acquisition").startswith("Time-lapse"), PREPARE_S, "the time-lapse in Results")
+    elapsed_s = time.monotonic() - start
+    assert elapsed_s > 3.5, f"5 frames 1 s apart recorded in {elapsed_s:.1f} s: not real time"
+    assert "5 frames" in app.selected("Acquisition")
+    app.wait(lambda: "Frame 1 of 5" in app.text(), CHANGE_S, "the first frame")
+    for view in ("Max intensity projection", "Kymograph", "Single frame"):
+        before = app.image_signature()
+        app.radio("View", view)
+        app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, f"the {view}")
+    assert app.has_text_button("Download time-lapse")
+    # Stopped early: the frames recorded so far go to Results.
+    app.tab("Live")
+    app.radio("Shutter", "Open (live)")
+    app.tab("Z & time")
+    app.select("Interval", "2 s")
+    app.wait(lambda: "one every 2 s" in app.text(), CHANGE_S, "the new interval under Acquire")
+    app.acquire()
+    app.wait(lambda: "frame 2 of 5" in app.text(), 3 * PREPARE_S, "two recorded frames")
+    app.click_text("Cancel")
+    app.wait(lambda: "Time-lapse stopped" in app.text(), CHANGE_S, "the stopped time-lapse")
+    app.wait(lambda: app.selected("Acquisition").startswith("Time-lapse 2"), PREPARE_S, "the stopped series")
+    assert "2 frames" in app.selected("Acquisition") or "3 frames" in app.selected("Acquisition")
+    # Both modes on: refused with the reason.
+    app.tab("Z & time")
+    app.checkbox("Acquire as Z-stack", True)
+    app.wait(lambda: "both on" in app.text(), CHANGE_S, "the both-modes reason")
+    app.checkbox("Acquire as Z-stack", False)
+    app.tab("Z & time")
+    app.checkbox("Acquire as time-lapse", False)
+    app.select("Interval", "1 s")
+    app.slider_keys("Frames", list(presets.TIMELAPSE_FRAME_STEPS).index(20))
+    app.tab("Live")
+    app.radio("Shutter", "Open (live)")
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
 def test_a_frame_is_acquired_kept_in_results_and_downloaded_there(app, browser, tmp_path):
