@@ -709,11 +709,13 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
     start = time.monotonic()
     app.acquire()
     app.wait(lambda: "Recording the time-lapse" in app.text(), CHANGE_S, "the progress under Acquire")
-    app.wait(lambda: app.selected("Acquisition").startswith("Time-lapse"), PREPARE_S, "the time-lapse in Results")
+    # The caption first: reading the Acquisition dropdown before Results exists fails after 15 s on a
+    # slow computer (the driver's own wait), whatever the timeout here (CI, 2026-12-27).
+    app.wait(lambda: "Frame 1 of 5" in app.text(), PREPARE_S, "the time-lapse in Results")
     elapsed_s = time.monotonic() - start
+    assert app.selected("Acquisition").startswith("Time-lapse")
     assert elapsed_s > 3.5, f"5 frames 1 s apart recorded in {elapsed_s:.1f} s: not real time"
     assert "5 frames" in app.selected("Acquisition")
-    app.wait(lambda: "Frame 1 of 5" in app.text(), CHANGE_S, "the first frame")
     for view in ("Max intensity projection", "Kymograph", "Single frame"):
         before = app.image_signature()
         app.radio("View", view)
@@ -729,7 +731,7 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
     app.wait(lambda: "frame 2 of 5" in app.text(), 3 * PREPARE_S, "two recorded frames")
     app.click_text("Cancel")
     app.wait(lambda: "Time-lapse stopped" in app.text(), CHANGE_S, "the stopped time-lapse")
-    app.wait(lambda: app.selected("Acquisition").startswith("Time-lapse 2"), PREPARE_S, "the stopped series")
+    app.wait(lambda: "Time-lapse 2" in app.selected("Acquisition"), PREPARE_S, "the stopped series")
     assert "2 frames" in app.selected("Acquisition") or "3 frames" in app.selected("Acquisition")
     # Both modes on: refused with the reason.
     app.tab("Z & time")
