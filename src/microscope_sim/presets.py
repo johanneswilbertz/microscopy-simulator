@@ -953,6 +953,10 @@ Z_STEP_OPTIONS_UM: tuple[float, ...] = (0.1, 0.2, 0.25, 0.3, 0.5, 0.75, 1.0, 1.5
 ZSTACK_FRAME_WARNING: int = 200
 ZSTACK_FRAME_LIMIT: int = 600  # larger stacks are not recorded
 ZSTACK_OVERSAMPLING_FACTOR: float = 3.0  # warn when the step is this many times finer than Nyquist
+# Time-lapses (T1): interval choices in s (0: as fast as possible, one frame after the other) and frame
+# counts. Frames x channels share the Z-stack limit above (time and memory are the same per frame).
+TIMELAPSE_INTERVAL_STEPS_S: tuple[float, ...] = (0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0)
+TIMELAPSE_FRAME_STEPS: tuple[int, ...] = (5, 10, 20, 30, 50, 100, 200, 300, 600)
 # Acquisitions (frames and Z-stacks) kept in the Results tab, newest first. A frame holds
 # 0.5 MB per channel, so the count matters for frames and the memory limit for stacks.
 RESULTS_KEPT: int = 20

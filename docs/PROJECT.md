@@ -15,13 +15,13 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-24 on computer B.*
+*Last updated: 2026-12-27 on computer B.*
 
-- **`main`:** everything up to PR #147 merged (confocal engines, spinning disk, point-scanning confocal
-  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1a,
+- **`main`:** everything up to PR #148 merged (confocal engines, spinning disk, point-scanning confocal
+  C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
   the water-lens crash fix).
-- **Open branch:** `feat/n1b-mrna-app`: N1b, the mRNA cells in the app (live refresh, disk power, hint).
-- **Next:** the user tries the browser version; then T1. Guided challenges are postponed (user, 2026-12-24).
+- **Open branch:** `feat/t1-time-lapse`: T1a, the time-lapse engine (recorder, cost, kymograph, export).
+- **Next:** T1b, the time-lapse in the app. Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -110,12 +110,10 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **C1c** — line-time skew of moving samples (after T1/N1).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
-- [ ] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1. N1a engine done
-  (#146); **N1b** (this branch): the live view refreshes on the sample clock (~3-4 frames/s), 20 and
-  50 mW on the spinning disk, a light hint in the specimen note, damage notes without mitochondria for
-  these cells, browser test and timing.
-- [ ] **T1** — time-lapse acquisition: N frames every Δt into Results, frame slider, TIFF with the
-  interval (after N1, user 2026-12-24). Prerequisite for C1c. (S-M)
+- [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
+- [ ] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
+  projection over time, kymograph, TIFF with the interval. **T1a** (this branch): engine
+  (`timelapse.py`, export); **T1b**: the app. Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
@@ -237,6 +235,11 @@ This is a separate repository now which I use for paper drafting, do not put rel
   molecules need far more (finding it is the lesson). The spinning disk gets 20 and 50 mW steps.
   After trying it (2026-12-26): 2 frames/s is too slow, hence a 0.25 s live timer (~3-4 frames/s, the
   note says so); the light-damage notes of cells without a mitochondrial label do not mention mitochondria.
+- T1 (2026-12-27): real time (a 10 min time-lapse takes 10 min); intervals the browser cannot keep
+  still show each frame at its own sample time, the recording runs slower and says so. Light only during
+  the exposures, never between frames. Controls: an interval slider (as fast as possible, 0.1 s to
+  5 min) and a frame count, sharing the Z-stack frame limit. Results: frame slider with the time, max
+  projection over time (tracks), kymograph.
 
 **Acquisition, layout, export**
 - One Acquire button above the tabs; "Acquire as Z-stack" decides frame or stack; live view goes on
