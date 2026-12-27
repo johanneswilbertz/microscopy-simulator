@@ -16,7 +16,8 @@ A snapshot holds three kinds of files, because they answer different questions:
 
 A recorded Z-stack is exported the same way, with one multi-page TIFF per channel that
 ImageJ / Fiji opens as a calibrated stack (pixel size and Z step), the Results picture as
-shown, and the stack's plan and cost in the metadata.
+shown, and the stack's plan and cost in the metadata. A time-lapse (T1) likewise: one multi-page
+TIFF per channel that ImageJ / Fiji opens as a time series with its frame interval.
 """
 
 from __future__ import annotations
@@ -37,12 +38,13 @@ from .microscope import AcquisitionSettings, PhototoxicityStatus, VirtualMicrosc
 from .optics import field_of_view_um
 from .photon_budget import per_line
 from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVE_TYPICAL_VALUES, OBJECTIVES, Camera
+from .timelapse import TimeLapse, TimeLapseCost
 from .zstack import ZStack, ZStackCost
 
 # Version of the metadata's layout (its keys, not their values): raise it whenever a key is added, removed or
 # renamed, so scripts that read metadata.json can tell. tests/metadata_schema.json holds every key of this
-# version and the test fails until both are updated. 2: `typical_values` lists replace the `*_verified` flags.
-METADATA_SCHEMA_VERSION = 2
+# version and the test fails until both are updated. 2: `typical_values` lists replace the `*_verified` flags. 3: time-lapse metadata (T1).
+METADATA_SCHEMA_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -429,14 +431,36 @@ def stack_tiff_bytes(frames_adu: np.ndarray, pixel_size_um: float, z_step_um: fl
     return buffer.getvalue()
 
 
+def timelapse_tiff_name(channel_name: str) -> str:
+    """"GFP" -> "GFP_timelapse.tif"."""
+    return tiff_name(channel_name).removesuffix(".tif") + "_timelapse.tif"
+
+
+def timelapse_tiff_bytes(frames_adu: np.ndarray, pixel_size_um: float, interval_s: float) -> bytes:
+    """A multi-page 16-bit TIFF (first frame first) that ImageJ / Fiji opens as a time series: it reads
+    the frame count ("images", "frames"), the frame interval ("finterval", seconds) and the unit from
+    its ImageDescription header, and the pixel size from X/YResolution."""
+    n_frames = frames_adu.shape[0]
+    pages = [Image.fromarray(np.ascontiguousarray(frame, dtype=np.uint16)) for frame in frames_adu]
+    description = (f"ImageJ=1.54f\nimages={n_frames}\nframes={n_frames}\nunit=micron\n"
+                   f"finterval={interval_s:g}\ntunit=sec\nloop=false\n")
+    pixels_per_um = 1.0 / pixel_size_um
+    buffer = io.BytesIO()
+    pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:], tiffinfo={
+        270: description, 282: pixels_per_um, 283: pixels_per_um, 296: 1,
+    })
+    return buffer.getvalue()
+
+
 def _stack_channel_info(
     microscope: VirtualMicroscope, name: str, settings: AcquisitionSettings, frames_adu: np.ndarray,
-    pixel_size_um: float,
+    pixel_size_um: float, file_name: str | None = None,
 ) -> dict:
-    """One channel of a stack: its light and exposure, and the brightest / saturated pixels of all planes."""
+    """One channel of a stack or time-lapse: its light and exposure, and the brightest / saturated
+    pixels of all frames."""
     camera = microscope.camera_for(settings)
     return {
-        "file": stack_tiff_name(name),
+        "file": file_name or stack_tiff_name(name),
         "light": light_source_info(microscope, settings),
         "exposure_ms": settings.exposure_ms,
         "binning": settings.binning,
@@ -490,19 +514,69 @@ def zstack_metadata(
     }
 
 
-def zstack_zip(png: bytes, stack: ZStack, metadata: dict) -> bytes:
-    """One ZIP: image.png, one multi-page TIFF per channel, metadata.json and metadata.csv.
-
-    The TIFFs are stored uncompressed: camera noise barely compresses, and deflating
-    tens of megabytes would take seconds in the browser.
-    """
+def _series_zip(png: bytes, tiffs, metadata: dict) -> bytes:
+    """One ZIP: image.png, one multi-page TIFF per channel (`tiffs`: (name, function giving its bytes)),
+    metadata.json and metadata.csv. The TIFFs are stored uncompressed: camera noise barely compresses,
+    and deflating tens of megabytes would take seconds in the browser."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("image.png", png)
-        for name, frames in stack.frames_adu.items():
-            data = stack_tiff_bytes(frames, stack.pixel_size_um, stack.z_step_um)
+        for name, make_tiff in tiffs:
+            data = make_tiff()
             archive.writestr(metadata["channels"][name]["file"], data, compress_type=zipfile.ZIP_STORED)
             del data  # one channel's TIFF in memory at a time
         archive.writestr("metadata.json", json.dumps(metadata, indent=2, ensure_ascii=False))
         archive.writestr("metadata.csv", metadata_csv(metadata))
     return buffer.getvalue()
+
+
+def zstack_zip(png: bytes, stack: ZStack, metadata: dict) -> bytes:
+    """A stack's ZIP (_series_zip), one Z-stack TIFF per channel."""
+    return _series_zip(png, [
+        (name, lambda frames=frames: stack_tiff_bytes(frames, stack.pixel_size_um, stack.z_step_um))
+        for name, frames in stack.frames_adu.items()], metadata)
+
+
+def timelapse_metadata(
+    microscope: VirtualMicroscope, acquisitions: dict[str, AcquisitionSettings], series: TimeLapse,
+    cost: TimeLapseCost, context: StackContext,
+) -> dict:
+    """A recorded time-lapse's settings, timing and cost as JSON-ready plain data. `recorded_in_s` is
+    the wall-clock time the recording took: longer than the duration means slower than real time
+    (each frame still shows the sample at its own time)."""
+    first = next(iter(acquisitions.values()))
+    return {
+        **_setup_info(microscope, first, "Time-lapse", context.created),
+        "stage_xy_um": [round(v, 2) for v in first.stage_xy_um],
+        "timelapse": {
+            "frames": len(series.times_s),
+            "interval_s": round(series.interval_s, 4),
+            "frame_times_s": [round(float(t), 4) for t in series.times_s],
+            "focus_um": round(series.focus_um, 3),
+            "duration_s": round(series.duration_s, 2),
+            "recorded_in_s": round(series.wall_s, 2),
+            "light_on_s": round(cost.light_on_s, 2),
+            "light_between_frames": "off (on only during the exposures)",
+            "mode": "Multi-channel" if context.multi_channel else "Single channel",
+            "illumination": first.illumination,
+            "excitation_mode": context.excitation_mode if context.multi_channel else None,
+            "shutter": "open" if series.shutter_open else "closed (dark frames: camera noise only)",
+            "photobleaching_simulated": context.photobleaching_on,
+            "fluorescence_remaining_after_percent": {
+                dye: round(100.0 * r, 1) for dye, r in context.fluorescence_remaining_after.items()},
+            "light_dose_added_j_per_cm2_488nm_equivalent": (
+                None if cost.dose_j_per_cm2 is None else round(cost.dose_j_per_cm2, 2)),
+        },
+        "image_png_shows": context.view,
+        "image_png_lut": png_lut_info(context.hilo_lut),
+        "channels": {name: _stack_channel_info(microscope, name, acquisitions[name], adu, series.pixel_size_um,
+                                               timelapse_tiff_name(name))
+                     for name, adu in series.frames_adu.items()},
+    }
+
+
+def timelapse_zip(png: bytes, series: TimeLapse, metadata: dict) -> bytes:
+    """A time-lapse's ZIP (_series_zip), one time-series TIFF per channel."""
+    return _series_zip(png, [
+        (name, lambda frames=frames: timelapse_tiff_bytes(frames, series.pixel_size_um, series.interval_s))
+        for name, frames in series.frames_adu.items()], metadata)

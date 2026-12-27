@@ -124,7 +124,7 @@ def axial_nyquist_step_for(microscope: VirtualMicroscope, acquisitions: dict[str
     return min(steps)
 
 
-def _remaining_after(microscope: VirtualMicroscope, schedule: Schedule, lit_s: float) -> dict[str, float]:
+def remaining_after(microscope: VirtualMicroscope, schedule: Schedule, lit_s: float) -> dict[str, float]:
     """Estimated mean surviving fraction per dye after `lit_s` seconds of the schedule.
 
     Field-mean bleaching depth (rate x duty x time), applied to what is left
@@ -156,7 +156,7 @@ def stack_cost(
     lit_s = plan.n_planes * light_on_per_cycle_s(schedule, cycle_s)
     status = microscope.phototoxicity_status(schedule) if schedule else None
     dose = None if status is None else status.dose_rate_j_per_cm2_s * plan.n_planes * cycle_s
-    remaining = _remaining_after(microscope, schedule, lit_s if bleach else 0.0)
+    remaining = remaining_after(microscope, schedule, lit_s if bleach else 0.0)
     if not schedule:  # shutter closed: what is left now stays (dyes of the live frames)
         remaining = {label: fraction for settings in acquisitions.values()
                      for label, fraction in microscope.fluorescence_remaining(settings).items()}

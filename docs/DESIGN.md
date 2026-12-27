@@ -473,6 +473,24 @@ Acquire records N frames every Δt into Results, with a frame slider, a time rea
 TIFF with the interval; cost shown first as for stacks; an "Acquire as time-lapse" switch next to
 "Acquire as Z-stack" (both = 4D, later). Reuses the stack recording, viewer and export.
 
+- **Engine (T1a, `timelapse.py`):** a `TimeLapsePlan` (frames, interval; 0 = as fast as possible, the
+  interval is never shorter than one image cycle). Per frame: every channel, that frame's light
+  (`illuminate` for one cycle), then the dark gap on the sample's clock (`let_time_pass`): the light is
+  on only during the exposures, so the same frames bleach the same at any interval, while living cells
+  and moving mRNAs get the real time in between.
+- **Real time:** the recorder records frame i once i × interval of wall-clock time has passed since the
+  first, never earlier; between frames `step` does nothing (the browser is free). If a frame takes
+  longer than the interval to compute, the next one follows at once: the sample times stay exact and
+  the recording is slower than real time (`TimeLapse.wall_s` > `duration_s`). `record_timelapse` skips
+  the waiting for tests and scripts.
+- **Cost:** duration, light-on time (frames × cycle), bleaching estimate and dose as for stacks
+  (`zstack.remaining_after`). Frames × channels share `ZSTACK_FRAME_LIMIT`.
+- **Kymograph:** one image row through time (`xz_section` along time); a still spot draws a vertical
+  line, a moving one a slanted or wandering line, a bleaching one fades, a single molecule in one step.
+- **Export:** one multi-page TIFF per channel with `frames`, `finterval` (s) and the pixel size, so
+  Fiji opens it as a calibrated time series; metadata (schema 3) with the frame times and the
+  recording's wall-clock time.
+
 ### 5.3 C3: microscope choice at start-up
 
 Measured 2026-12-15: the browser build is 25 MB, almost all marimo's own JavaScript; the simulator's
