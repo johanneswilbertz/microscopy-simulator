@@ -174,3 +174,21 @@ def test_the_zip_holds_the_series_and_its_timing():
     archive = zipfile.ZipFile(io.BytesIO(timelapse_zip(b"png", series, metadata)))
     assert set(archive.namelist()) == {"image.png", "Camera_timelapse.tif", "metadata.json", "metadata.csv"}
     assert json.loads(archive.read("metadata.json"))["timelapse"]["frames"] == 3
+
+
+def test_a_stopped_time_lapse_keeps_its_frames_and_the_live_view_gets_the_latest():
+    microscope, clock = VirtualMicroscope(seed=0), _Clock()
+    settings = _settings()
+    recorder = TimeLapseRecorder(microscope, TimeLapsePlan(5, 10.0), {"Camera": settings}, [(settings, 1.0)],
+                                 CYCLE_S, clock=clock)
+    assert recorder.latest_frames() == {}
+    with pytest.raises(RuntimeError):
+        recorder.result(stopped=True)  # nothing recorded yet
+    recorder.step()
+    clock.now_s += 10.0
+    recorder.step()
+    assert np.array_equal(recorder.latest_frames()["Camera"], recorder._series["Camera"][1])
+    clock.now_s += 3.0
+    series = recorder.result(stopped=True)
+    assert series.frames_adu["Camera"].shape[0] == 2 and np.allclose(series.times_s, [0.0, 10.0])
+    assert series.duration_s == pytest.approx(10.0 + CYCLE_S) and series.wall_s == pytest.approx(13.0 + CYCLE_S)

@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-27 on computer B.*
 
-- **`main`:** everything up to PR #148 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #149 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix).
-- **Open branch:** `feat/t1-time-lapse`: T1a, the time-lapse engine (recorder, cost, kymograph, export).
-- **Next:** T1b, the time-lapse in the app. Guided challenges are postponed (user, 2026-12-24).
+  the water-lens crash fix, T1a).
+- **Open branch:** `feat/t1b-time-lapse-app`: T1b, the time-lapse in the app.
+- **Next:** the user tries time-lapses in the browser. Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
   computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -112,8 +112,8 @@ Phase 3 (education, guided challenges) comes last.
   2026-12-18). Design notes: DESIGN §5.3.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
 - [ ] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
-  projection over time, kymograph, TIFF with the interval. **T1a** (this branch): engine
-  (`timelapse.py`, export); **T1b**: the app. Prerequisite for C1c. (S-M)
+  projection over time, kymograph, TIFF with the interval. T1a engine done (#149); **T1b** (this
+  branch): the app (Z & time tab, recording, Results views, download). Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
@@ -239,7 +239,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
   still show each frame at its own sample time, the recording runs slower and says so. Light only during
   the exposures, never between frames. Controls: an interval slider (as fast as possible, 0.1 s to
   5 min) and a frame count, sharing the Z-stack frame limit. Results: frame slider with the time, max
-  projection over time (tracks), kymograph.
+  projection over time (tracks), kymograph. Z-stack and time-lapse share one control tab, *Z & time*
+  (six tabs did not fit the panel); Cancel keeps a time-lapse's frames so far (a stack's are dropped).
 
 **Acquisition, layout, export**
 - One Acquire button above the tabs; "Acquire as Z-stack" decides frame or stack; live view goes on

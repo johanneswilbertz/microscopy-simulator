@@ -178,17 +178,25 @@ class TimeLapseRecorder:
         pace_s = max(self.interval_s, elapsed_s / self.frames_done)
         return max(0.0, self._started_s + pace_s * (self.plan.n_frames - 1) - self._clock()) + self.cycle_s
 
-    def result(self) -> TimeLapse:
-        """The finished time-lapse (call once `finished`)."""
-        if not self.finished:
+    def latest_frames(self) -> dict[str, np.ndarray]:
+        """The frames of the last time point recorded, per frame name (empty before the first)."""
+        return {name: series[self.frames_done - 1] for name, series in self._series.items()} if self.frames_done else {}
+
+    def result(self, stopped: bool = False) -> TimeLapse:
+        """The finished time-lapse (call once `finished`), or with `stopped` the frames recorded so far
+        (the student stopped it early; at least one frame)."""
+        if not (self.finished or (stopped and self.frames_done)):
             raise RuntimeError("the time-lapse is not finished")
+        done = self.frames_done
         first = next(iter(self.acquisitions.values()))
         magnification = OBJECTIVES[first.objective_name].magnification
         pixel_um = pixel_size_at_sample_nm(self.microscope.camera.pixel_size_um, magnification) / 1000.0 * first.binning
+        ended_s = self._ended_s if self.finished else self._clock()
+        plan = replace(self.plan, n_frames=done)
         return TimeLapse(
-            frame_times_s(self.plan, self.cycle_s), self._series, self.interval_s, first.focus_um, pixel_um,
-            timelapse_duration_s(self.plan, self.cycle_s), self._ended_s - self._started_s + self.cycle_s,
-            shutter_open=self.shutter_open,
+            frame_times_s(plan, self.cycle_s), {name: series[:done] for name, series in self._series.items()},
+            self.interval_s, first.focus_um, pixel_um, timelapse_duration_s(plan, self.cycle_s),
+            ended_s - self._started_s + self.cycle_s, shutter_open=self.shutter_open,
         )
 
 

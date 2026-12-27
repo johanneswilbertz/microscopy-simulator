@@ -133,8 +133,6 @@ Status, the full roadmap and open issues are in [docs/PROJECT.md](docs/PROJECT.m
 **Later** (not scheduled):
 
 - [ ] Guided challenges (concrete goals with pass checks)
-- [ ] Time-lapse acquisition
-- [ ] A live cell with single mRNA molecules (MS2 / MCP-GFP)
 - [ ] A microscope choice at start-up
 - [ ] Slide mini-map (paused)
 
@@ -148,7 +146,8 @@ Status, the full roadmap and open issues are in [docs/PROJECT.md](docs/PROJECT.m
 - [x] **Camera and display:** photon budget, shot and read noise, 16-bit, binning, Hi/Lo LUT, logarithmic histogram
 - [x] **Light damage:** photobleaching (live shutter, light dose from power and field size, round bleached spots; off for practice) and phototoxicity in live cells
 - [x] **Transmitted light:** brightfield, phase contrast, DIC, condenser aperture; transmitted channel in multi-channel images and Z-stacks
-- [x] **Acquisition and export:** Z-stacks (Nyquist guidance, light dose, plane browser, maximum projection, XZ side view); Acquire and Results; frames and stacks as raw 16-bit TIFF for Fiji, PNG and metadata (JSON and CSV)
+- [x] **Acquisition and export:** Z-stacks (Nyquist guidance, light dose, plane browser, maximum projection, XZ side view); time-lapses in real time (frame browser, projection over time, kymograph); Acquire and Results; frames, stacks and time-lapses as raw 16-bit TIFF for Fiji, PNG and metadata (JSON and CSV)
+- [x] **Live cells with single mRNAs** (MS2 / MCP-GFP): moving spots in the live view, bleaching and light damage
 - [x] **Specimens:** fixed and live cultured cells, cytoskeleton, bead slide and microspheres, a 100 µm bead block, *C. elegans*, zebrafish embryo, *Arabidopsis* cotyledon (with a depth engine for thick samples)
 - [x] **App:** Marimo UI with didactic tooltips and a mouse-drag stage; workflow tabs, *Show all*, greyed-out controls with their physical reason; zero-install browser version (WebAssembly, GitHub Pages); *Report a problem* button; end-to-end browser tests
 
@@ -366,12 +365,20 @@ The fourth *Microscope* choice scans one focused laser spot across the field, pi
 
 ### $Z$-stacks *(implemented)*
 
-- **Acquire as Z-stack:** a switch in the $Z$-stack tab (like ZEN's *Z-Stack* checkbox). On, the *Acquire* button records the stack; off, it takes a single frame.
+- **Acquire as Z-stack:** a switch in the *Z & time* tab (like ZEN's *Z-Stack* checkbox). On, the *Acquire* button records the stack; off, it takes a single frame.
 - **Range:** students focus to the bottom and the top of the sample and press *Set bottom* / *Set top*, so they must first explore where the information lies. The step is checked against the axial Nyquist step $\lambda / \left(2\,(n - \sqrt{n^2 - \text{NA}^2})\right)$: coarser steps miss detail, much finer ones (> 3x) cost light without adding information. Both are focus-drive travel, with $n$ the index of the liquid actually under the lens (paraxially the drive then moves the focus as in that liquid); with an index mismatch the table also shows both steps in the sample (times `axial_scale`).
 - **Cost before recording:** time (all exposures, filter and light-path changes, 0.05 s focus settling per plane), the light on the sample, and the fluorescence left after the stack. Widefield light passes through the whole sample at every plane, so bleaching accumulates and the last planes are dimmer. Live cells collect the stack's dose (phototoxicity).
-- **Shutter:** with the shutter closed a stack records dark frames (camera noise only, no light on the sample); the $Z$-stack tab warns before recording.
+- **Shutter:** with the shutter closed a stack records dark frames (camera noise only, no light on the sample); the *Z & time* tab warns before recording.
 - **Limits:** a warning above 200 frames (planes x channels) and no recording above 600, to keep school laptops responsive.
 - **Results tab:** live view stops after recording (as in ZEN), so stacks can be studied without more light. Plane browser, maximum intensity projection, XZ side view, and a table of the settings used. A note explains why a maximum projection does not suit transmitted light.
+
+### Time-lapses *(implemented)*
+
+- **Acquire as time-lapse:** a second switch in the *Z & time* tab, with an interval (*As fast as possible*, 0.1 s to 5 min) and a frame count. Both switches on at once are refused (4D comes later).
+- **Real time:** a time-lapse of 60 frames every 10 s takes 10 minutes. The light is on only during the exposures, never between frames, so the same frames bleach the same at any interval; live cells and moving mRNAs keep changing in between. The browser computes ~3-4 frames per second: shorter intervals still show each frame at its own sample time, but the recording takes longer than real time (the Results note says so).
+- **Cost before recording:** frames, interval, duration, light-on time, fluorescence left and light dose. The same frame limits as for stacks (frames x channels).
+- **While recording:** the live image shows each new frame; the line under *Acquire* counts the frames, the time to the next one and the time left. *Cancel* stops it and keeps the frames recorded so far.
+- **Results tab:** frame browser with each frame's time, maximum projection over time (moving spots draw their tracks) and a kymograph along one image row (a still spot is a vertical line, a moving one a wandering line, a bleaching one fades). *Download time-lapse* saves one multi-page TIFF per channel (`GFP_timelapse.tif`) that Fiji opens as a time series with its frame interval, plus the metadata with every frame's time.
 
 ### Acquire and Results *(implemented)*
 

@@ -490,6 +490,13 @@ TIFF with the interval; cost shown first as for stacks; an "Acquire as time-laps
 - **Export:** one multi-page TIFF per channel with `frames`, `finterval` (s) and the pixel size, so
   Fiji opens it as a calibrated time series; metadata (schema 3) with the frame times and the
   recording's wall-clock time.
+- **App (T1b):** the *Z & time* tab holds both acquisition modes (both on is refused). The recording
+  cell steps the recorder on the 0.5 s idle tick with a 0.4 s slice; between due frames a step does
+  nothing, so the page stays responsive. Each new frame is shown live (the image cell shows the
+  recorder's latest frames instead of a new exposure). Cancel keeps the frames so far
+  (`result(stopped=True)`). Results: frame slider, max projection over time, kymograph (each frame a
+  band of `kymograph_rows_per_frame` display rows). Browser, computer B: 30 frames at 0.5 s took 15 s
+  (real time); 5 frames at 1 s ~4 s.
 
 ### 5.3 C3: microscope choice at start-up
 

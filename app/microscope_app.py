@@ -88,6 +88,7 @@ def _():
         LED_SEQUENTIAL_NOTE, DISK_GREYED_OUT_REASONS, PINHOLE_READOUT,
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_PINHOLE_READOUT, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING,
+        RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS,
     )
     from microscope_sim import point_detector, scan
     from microscope_sim.spectra import excitation_band_edges_nm
@@ -104,7 +105,10 @@ def _():
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
         SnapshotContext, StackContext, png_with_scale_bar, snapshot_filename, snapshot_metadata, snapshot_zip,
-        with_display, zstack_metadata, zstack_zip,
+        timelapse_metadata, timelapse_zip, with_display, zstack_metadata, zstack_zip,
+    )
+    from microscope_sim.timelapse import (
+        TimeLapsePlan, TimeLapseRecorder, kymograph, kymograph_rows_per_frame, timelapse_cost,
     )
     from microscope_sim.zstack import (
         ZStackPlan, ZStackRecorder, brightest_row_px, frame_plan, max_intensity_projection, record_frame, stack_cost,
@@ -135,7 +139,30 @@ def _():
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_MODES, SCAN_PINHOLE_READOUT, ScanSettings, point_detector, scan, scan_pinhole_um,
         COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING, scan_sampling,
+        RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
+        kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
     )
+
+
+@app.cell
+def _():
+    def duration_text(seconds):
+        """A duration as students read it: '0.25 s', '45 s', '2.5 min', '1 h 5 min'."""
+        if seconds < 10:
+            return f"{seconds:.2g} s" if seconds < 1 else f"{seconds:.1f} s"
+        if seconds < 60:
+            return f"{seconds:.0f} s"
+        if seconds < 3600:
+            return f"{seconds / 60:.1f} min".replace(".0 min", " min")
+        return f"{int(seconds // 3600)} h {round(seconds % 3600 / 60)} min"
+
+    def interval_text(seconds):
+        """A time-lapse interval choice: 'As fast as possible' (0), '0.5 s', '30 s', '2 min'."""
+        if seconds == 0:
+            return "As fast as possible"
+        return f"{seconds:g} s" if seconds < 60 else f"{seconds / 60:g} min"
+
+    return duration_text, interval_text
 
 
 @app.cell
@@ -175,11 +202,12 @@ def _(VirtualMicroscope, in_browser, mo):
     get_results, set_results = mo.state([])
     get_live_stops, set_live_stops = mo.state(0)
     # Acquire clicks handled (each acquires once), frames and stacks so far (their numbers in Results).
-    acquire_clicks = {"handled": 0, "frames": 0, "stacks": 0}
+    acquire_clicks = {"handled": 0, "frames": 0, "stacks": 0, "timelapses": 0}
     # The line under Acquire: what a click records now ("plan") and the outcome of the last click.
     acquire_status = {"plan": "", "feedback": "", "sticky": False}
-    # The Z-stack being recorded in slices (zstack.ZStackRecorder; None when idle), the setup as of its
-    # click, and the Cancel clicks seen when it started (a later click cancels it).
+    # The Z-stack or time-lapse being recorded in slices (zstack.ZStackRecorder, timelapse.TimeLapseRecorder;
+    # None when idle), the setup as of its click, and the Cancel clicks seen when it started (a later click
+    # cancels it).
     acquire_job = {"recorder": None, "job": None, "cancels": 0}
     # The open tab (Live / Results), kept across page rebuilds; bumping
     # tab_switch rebuilds the page with the tab in `view_tab` open.
@@ -537,10 +565,14 @@ def _(anywidget, mo, traitlets):
     live_details = mo.ui.anywidget(LiveHtml())
     live_readout = mo.ui.anywidget(LiveHtml())
     live_zstack = mo.ui.anywidget(LiveHtml())  # Z-stack cost table and warnings
+    live_timelapse = mo.ui.anywidget(LiveHtml())  # time-lapse cost table and warnings
     live_results = mo.ui.anywidget(LiveHtml())  # Results tab: picture, histogram, metadata
     live_acquire = mo.ui.anywidget(LiveHtml())  # under Acquire: what a click records now, or why not
     live_results_info = mo.ui.anywidget(LiveHtml())  # Results tab: histogram, notes, settings table
-    return live_acquire, live_details, live_notes, live_readout, live_results, live_results_info, live_zstack
+    return (
+        live_acquire, live_details, live_notes, live_readout, live_results, live_results_info, live_timelapse,
+        live_zstack,
+    )
 
 
 @app.cell
@@ -764,7 +796,7 @@ def _(microscope_menu, mo, open_control_page, presets):
     # clicks that came while Python was still busy: the click went to the replaced
     # widget, and the panel stayed on, or later jumped to, another tab. The point-scanning
     # confocal calls its camera page "Detector" (C1a); the page keys stay CONTROL_TABS.
-    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z-stack")
+    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z & time")  # six tabs did not fit the panel
     _point_scan = presets.MICROSCOPES[microscope_menu.value].scan_head is not None
     control_tab_labels = {name: "Detector" if name == "Camera" and _point_scan else name for name in CONTROL_TABS}
     control_tabs = mo.ui.tabs({label: mo.Html("") for label in control_tab_labels.values()},
@@ -1148,6 +1180,21 @@ def _(HELP, current_focus_um, mo, presets, set_z_bottom, set_z_top):
 
 
 @app.cell
+def _(HELP, interval_text, mo, presets):
+    # Time-lapse controls (T1): whether Acquire records a time-lapse, the interval and the frame count.
+    timelapse_interval_s = mo.ui.dropdown(
+        options={interval_text(s): s for s in presets.TIMELAPSE_INTERVAL_STEPS_S}, value=interval_text(1.0),
+        label=HELP["timelapse_interval_s"].label,
+    )
+    timelapse_frames = mo.ui.slider(
+        steps=list(presets.TIMELAPSE_FRAME_STEPS), value=20, show_value=True, full_width=True,
+        label=HELP["timelapse_frames"].label,
+    )
+    timelapse_mode = mo.ui.switch(value=False, label=HELP["timelapse_mode"].label)
+    return timelapse_frames, timelapse_interval_s, timelapse_mode
+
+
+@app.cell
 def _(HELP, mo):
     # The one Acquire button, made once and never rebuilt (a rebuilt widget loses clicks that come
     # while Python is busy, see the control tab bar). A click counter, not a run button: the
@@ -1195,7 +1242,11 @@ def _(HELP, get_results, mo):
         options=["Single plane", "Max intensity projection", "XZ side view"], value="Single plane", inline=True,
         label=HELP["results_view"].label,
     )
-    return results_item, results_view
+    results_series_view = mo.ui.radio(  # the same for a time-lapse (T1)
+        options=["Single frame", "Max intensity projection", "Kymograph"], value="Single frame", inline=True,
+        label=HELP["results_series_view"].label,
+    )
+    return results_item, results_series_view, results_view
 
 
 @app.cell
@@ -1214,35 +1265,39 @@ def _(HELP, mo):
 @app.cell
 def _(
     HELP, auto_contrast_limits, brightest_row_px, get_results, manual_range_steps_adu, max_intensity_projection,
-    microscope, mo, results_item, results_view, snap_range_to_steps,
+    microscope, mo, results_item, results_view, snap_range_to_steps, results_series_view,
 ):
     # The chosen acquisition, its plane slider (stacks: starting in the middle, the
     # ends are usually blur) and manual levels. The levels start from the auto
     # contrast of the view (projection, or the middle plane) and stay fixed while
     # the student browses the planes, so bleaching between planes stays visible.
-    # A frame is a one-plane stack: no plane slider, projection or side view.
+    # A frame is a one-plane stack: no plane slider, projection or side view. A time-lapse (T1) has a
+    # frame slider starting at the first frame, a projection over time and a kymograph.
     selected_result = next((r for r in get_results() if r["title"] == results_item.value), None)
-    _n = 1 if selected_result is None else len(selected_result["stack"].planes_um)
+    _series = selected_result is not None and selected_result["kind"] == "timelapse"
+    _n = (1 if selected_result is None else len(selected_result["stack"].times_s) if _series
+          else len(selected_result["stack"].planes_um))
+    _first_shown = 1 if _series else (_n + 1) // 2
     results_plane = mo.ui.slider(
-        steps=list(range(1, _n + 1)), value=(_n + 1) // 2, show_value=True, full_width=True,
-        label=HELP["zstack_plane"].label,
+        steps=list(range(1, _n + 1)), value=_first_shown, show_value=True, full_width=True,
+        label=HELP["timelapse_frame"].label if _series else HELP["zstack_plane"].label,
     )
     _steps = manual_range_steps_adu(microscope.camera.max_adu)
     _reference, _rows, _start_row = {}, 1, 0
     if selected_result is not None:
-        _is_stack = selected_result["kind"] == "zstack"
-        if _is_stack and "mip" not in selected_result:  # computed once per stack
+        _is_stack = selected_result["kind"] != "frame"
+        if _is_stack and "mip" not in selected_result:  # computed once per stack or time-lapse
             selected_result["mip"] = {n: max_intensity_projection(f) for n, f in selected_result["stack"].frames_adu.items()}
             selected_result["xz_row"] = brightest_row_px(sum(f.astype(float) for f in selected_result["mip"].values())[None])
         _rows = next(iter(selected_result["stack"].frames_adu.values())).shape[1]
         _start_row = selected_result.get("xz_row", 0)
-        _mip = _is_stack and results_view.value == "Max intensity projection"
-        _reference = {n: selected_result["mip"][n] if _mip else f[(_n + 1) // 2 - 1]
+        _mip = _is_stack and (results_series_view if _series else results_view).value == "Max intensity projection"
+        _reference = {n: selected_result["mip"][n] if _mip else f[_first_shown - 1]
                       for n, f in selected_result["stack"].frames_adu.items()}
-    # The side view's row (1 = top row of the picture), starting where the signal is.
+    # The side view's or kymograph's row (1 = top row of the picture), starting where the signal is.
     results_xz_row = mo.ui.slider(
         steps=list(range(1, _rows + 1)), value=_start_row + 1, show_value=True, full_width=True,
-        label=HELP["results_xz_row"].label,
+        label=HELP["results_kymograph_row"].label if _series else HELP["results_xz_row"].label,
     )
     results_levels = mo.ui.dictionary({
         name: mo.ui.range_slider(
@@ -1259,10 +1314,12 @@ def _(
 def _(
     HELP, StackContext, datetime, download_link, microscope, mo, png_with_scale_bar, selected_result,
     shown_frames, snapshot_filename, snapshot_zip, with_display, zstack_metadata, zstack_zip,
+    timelapse_metadata, timelapse_zip,
 ):
     # Download of the chosen acquisition: built only on click, with the Results picture shown at that
     # moment. The only place to download: what to keep is decided here, on acquired data.
     _frame = selected_result is not None and selected_result["kind"] == "frame"
+    _series = selected_result is not None and selected_result["kind"] == "timelapse"
 
     def _now():
         return datetime.datetime.now().isoformat(timespec="seconds")
@@ -1283,20 +1340,22 @@ def _(
             photobleaching_on=record["bleaching_on"], fluorescence_remaining_after=record["remaining_after"],
             view=picture["view"], hilo_lut=picture["hilo_lut"],
         )
-        metadata = zstack_metadata(microscope, record["acquisitions"], record["stack"], record["cost"], context)
+        make_metadata, make_zip = (timelapse_metadata, timelapse_zip) if _series else (zstack_metadata, zstack_zip)
+        metadata = make_metadata(microscope, record["acquisitions"], record["stack"], record["cost"], context)
         png = png_with_scale_bar(picture["rgb"], picture["bar_um"], picture["fov_um"], picture["label"])
-        return download_link(zstack_zip(png, record["stack"], metadata), "application/zip")
+        return download_link(make_zip(png, record["stack"], metadata), "application/zip")
 
     def _name():
         specimen = next(iter(selected_result["acquisitions"].values())).specimen_name
-        return snapshot_filename(specimen, _now(), "snapshot" if _frame else "zstack")
+        return snapshot_filename(specimen, _now(), "snapshot" if _frame else "timelapse" if _series else "zstack")
 
+    download_help = "snapshot_download" if _frame else "timelapse_download" if _series else "zstack_download"
     results_download = mo.download(
         data=_zip, filename=_name, mimetype="application/zip",
-        label=HELP["snapshot_download"].label if _frame else HELP["zstack_download"].label,
+        label=(HELP["snapshot_download"].label if _frame else HELP["timelapse_download"].label if _series
+               else HELP["zstack_download"].label),
         disabled=selected_result is None,
     )
-    download_help = "snapshot_download" if _frame else "zstack_download"
     return download_help, results_download
 
 
@@ -1429,7 +1488,7 @@ def _(
 @app.cell
 def _(
     WAIT_MESSAGES, acquisitions, get_bleach_version, get_optics_version, live_clock, microscope, mo, settings,
-    shutter_open, stage_view,
+    shutter_open, stage_view, acquire_job,
 ):
     get_optics_version()  # re-run when the exact optics of a preview are done
     get_bleach_version()  # re-run when live light has visibly bleached the sample, or its mRNAs moved
@@ -1446,6 +1505,11 @@ def _(
     stage_dragging = bool(stage_view.widget.dragging)
 
     def _record():
+        # While a time-lapse is recorded, the live image shows its newest frame (not a new exposure).
+        _recorder = acquire_job["recorder"]
+        _latest = _recorder.latest_frames() if hasattr(_recorder, "latest_frames") else {}
+        if _latest and set(_latest) == set(acquisitions):
+            return dict(_latest)
         if not shutter_open:  # no light on the sample: the camera records only its dark noise
             return {name: microscope.dark_frame(s) for name, s in acquisitions.items()}
         return {name: microscope.acquire(s, preview=stage_dragging or name in preview_reasons)
@@ -1727,7 +1791,7 @@ def _(
     DISPLAY_BLEACHING_NOTE, acquire_button, acquire_cancel, display_controls, display_range, focus_drive, html, live_acquire,
     live_zstack, manual_display_from_image, manual_display_range, manual_range_label, microscope,
     mo, photobleaching, presets, shutter, show_all, zstack_mode, zstack_set_bottom, zstack_set_top,
-    zstack_step_um,
+    zstack_step_um, live_timelapse, timelapse_frames, timelapse_interval_s, timelapse_mode,
 ):
     # Compact hover cards: appear after a short pause over a control, never
     # block clicks (pointer-events: none) and use a small font.
@@ -1843,7 +1907,7 @@ def _(
                     if _multi else ["Camera"])
 
     # Layout (GUI research, docs/PROJECT.md §2): an always-visible strip (focus, shutter, light path) above
-    # workflow tabs (Settings / Objective / Light / Camera / Z-stack), like the Locate / Acquisition tabs of ZEN.
+    # workflow tabs (Settings / Objective / Light / Camera / Z & time), like the Locate / Acquisition tabs of ZEN.
     # The panel structure never changes: every control is always rendered and controls of the other
     # mode are only hidden. Inserting or removing a control makes the marimo frontend wire sliders to
     # their neighbours (dragging one moves both) or render them blank.
@@ -1954,11 +2018,20 @@ def _(
             _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
         ], gap=1.1), not _scan)], gap=0),
         # Whether Acquire records a stack, range from two focus positions, step, cost table (live_zstack).
-        "Z-stack": mo.vstack([with_help("zstack_mode", zstack_mode, hints_on),
-                              mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
-                                         with_help("zstack_set_top", zstack_set_top, hints_on)],
-                                        justify="start", gap=0.6),
-                              with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack], gap=1.1),
+        # The two ways Acquire can record a series, each with its switch and cost table: a Z-stack (range
+        # from two focus positions, step; live_zstack) and a time-lapse (interval, frames; live_timelapse).
+        "Z & time": mo.vstack([
+            mo.md("**Z-stack**"),
+            with_help("zstack_mode", zstack_mode, hints_on),
+            mo.hstack([with_help("zstack_set_bottom", zstack_set_bottom, hints_on),
+                       with_help("zstack_set_top", zstack_set_top, hints_on)], justify="start", gap=0.6),
+            with_help("zstack_step_um", zstack_step_um, hints_on), live_zstack,
+            mo.Html('<div style="border-top:1px solid #e5e7eb;padding-top:10px">'
+                    + mo.md("**Time-lapse**").text + "</div>"),
+            with_help("timelapse_mode", timelapse_mode, hints_on),
+            with_help("timelapse_interval_s", timelapse_interval_s, hints_on),
+            with_help("timelapse_frames", timelapse_frames, hints_on), live_timelapse,
+        ], gap=1.1),
     }
     # The pages of the control tabs; the tab bar itself (control_tabs) is never rebuilt, see its cell.
     panel_pages = {name: mo.Html(help_css + content.text) for name, content in _tab_contents.items()}
@@ -2099,7 +2172,7 @@ def _(
 def _(
     download_help, hints_on, live_results, live_results_info, mo, presets, results_channels, results_display,
     results_download, results_item, results_levels, results_plane, results_view, results_xz_row,
-    selected_result, thumbnails_box, with_help,
+    selected_result, thumbnails_box, with_help, results_series_view,
 ):
     # Results tab controls around the picture (live_results). Stacks get the view choice, plane
     # and side-view sliders; a frame is shown as it is. Downloads happen only here.
@@ -2111,6 +2184,12 @@ def _(
             _items.append(with_help("zstack_plane", results_plane, hints_on))
         if results_view.value == "XZ side view":
             _items.append(with_help("results_xz_row", results_xz_row, hints_on))
+    elif selected_result is not None and selected_result["kind"] == "timelapse":
+        _items.append(with_help("results_series_view", results_series_view, hints_on))
+        if results_series_view.value != "Max intensity projection":
+            _items.append(with_help("timelapse_frame", results_plane, hints_on))
+        if results_series_view.value == "Kymograph":
+            _items.append(with_help("results_kymograph_row", results_xz_row, hints_on))
     _items.append(live_results)
     _review = [with_help("results_thumbnails", thumbnails_box["results"], hints_on), live_results_info]
     if selected_result is not None:
@@ -2151,6 +2230,8 @@ def _(
     results_levels, results_thumbnails,
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, shown_frames, side_view_html,
+    RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, duration_text, interval_text, kymograph, kymograph_html,
+    results_series_view,
 ):
     # The Results picture: a frame, one plane or the projection, with its own contrast,
     # a scale bar, the histogram and what it was acquired with. A plain
@@ -2161,8 +2242,9 @@ def _(
         results_thumbnails.widget.tiles = []
     else:
         _stack, _first = selected_result["stack"], next(iter(selected_result["acquisitions"].values()))
-        _is_stack = selected_result["kind"] == "zstack"
-        _mip = _is_stack and results_view.value == "Max intensity projection"
+        _is_stack, _series = selected_result["kind"] == "zstack", selected_result["kind"] == "timelapse"
+        _view = results_series_view.value if _series else results_view.value
+        _mip = (_is_stack or _series) and _view == "Max intensity projection"
         _k = results_plane.value - 1
         _frames = selected_result["mip"] if _mip else {n: f[_k] for n, f in _stack.frames_adu.items()}
         _manual = results_display["display_range"].value == "Manual"
@@ -2188,17 +2270,23 @@ def _(
             'background:#fff;box-shadow:0 0 3px #000;margin-top:2px"></div></div></div>'
         )
         _picture = '<div style="container-type:inline-size;max-width:800px">' + _picture + "</div>"
-        _planes = _stack.planes_um
-        _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
-                    if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm" if _is_stack
-                    else f"{selected_result['title'].split(' · ')[0]} · focus {_planes[0]:+.2f} µm")
+        if _series:
+            _times = _stack.times_s
+            _caption = (f"Maximum intensity projection of {len(_times)} frames (0 to {duration_text(_times[-1])})"
+                        if _mip else f"Frame {_k + 1} of {len(_times)} · t = "
+                        + (duration_text(float(_times[_k])) if _k else "0 s"))
+        else:
+            _planes = _stack.planes_um
+            _caption = (f"Maximum intensity projection of {len(_planes)} planes ({_planes[0]:+.2f} to {_planes[-1]:+.2f} µm)"
+                        if _mip else f"Plane {_k + 1} of {len(_planes)} · focus {_planes[_k]:+.2f} µm" if _is_stack
+                        else f"{selected_result['title'].split(' · ')[0]} · focus {_planes[0]:+.2f} µm")
         _caption += f" · {_solo} alone" if _solo else ""
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
         shown_frames["results_picture"] = {  # for the download button
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
             "hilo_lut": bool(_hilo), "limits": _limits, "solo": _solo,
         }
-        if _is_stack and results_view.value == "XZ side view":
+        if (_is_stack and _view == "XZ side view") or (_series and _view == "Kymograph"):
             _row = results_xz_row.value - 1
             _rows = next(iter(_frames.values())).shape[0]
             _line_top_pct = 100 * (_row + 0.5) / _rows
@@ -2206,10 +2294,19 @@ def _(
                 _picture[: -len("</div></div>")] + f'<div style="position:absolute;left:0;right:0;top:{_line_top_pct:.2f}%;'
                 'height:2px;margin-top:-1px;background:#facc15;box-shadow:0 0 2px #000"></div></div></div>'
             )
-            _side = {n: xz_section(f, _row) for n, f in _stack.frames_adu.items()
+            _side = {n: (kymograph if _series else xz_section)(f, _row) for n, f in _stack.frames_adu.items()
                      if results_channels.value.get(n, True)}
-            _caption_html += side_view_html(_side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um, _camera)
-        _note = mo.md(
+            _caption_html += (kymograph_html if _series else side_view_html)(
+                _side, _limits, _hilo, _multi, _stack, _k, _row, _fov_um, _bar_um, _camera)
+        if _series:
+            _slower = _stack.wall_s > 1.05 * _stack.duration_s + 0.5
+            _note = mo.md(RESULTS_TIMELAPSE_NOTE.format(
+                frames=len(_stack.times_s), duration=duration_text(_stack.duration_s),
+                interval=(interval_text(_stack.interval_s) if _stack.interval_s >= 1 else f"{_stack.interval_s:.2g} s"),
+                wall=duration_text(_stack.wall_s), slower=TIMELAPSE_SLOWER_NOTE if _slower else "")).text
+        else:
+            _note = ""
+        _note = _note or mo.md(
             RESULTS_NOTE.format(duration_s=_stack.duration_s, compute_s=selected_result["compute_s"]) if _is_stack
             else RESULTS_FRAME_NOTE.format(duration_s=_stack.duration_s, focus_um=float(_planes[0]),
                                            time=selected_result["time"])).text
@@ -2226,6 +2323,42 @@ def _(
             + f'<div style="font-size:12px;color:#374151">{_note}</div>' + _meta
         )
     return
+
+
+@app.cell
+def _(compose_image, duration_text, kymograph_rows_per_frame, np, png_src, scale_bar_label):
+    def kymograph_html(rows_adu, limits, hilo, multi_channel, series, frame_index, row_px, fov_um, bar_um, camera):
+        """Kymograph: one image row through time, time downwards (first frame at the top). Each frame is a
+        band of a few display rows (timelapse.kymograph_rows_per_frame), so short series stay readable."""
+        n_frames, width_px = len(series.times_s), series.frames_adu[next(iter(series.frames_adu))].shape[2]
+        band = kymograph_rows_per_frame(n_frames, width_px)
+        if rows_adu:
+            rgb = compose_image({n: np.repeat(a, band, axis=0) for n, a in rows_adu.items()}, limits, multi_channel,
+                                hilo, camera)[0]
+        else:  # no channel shown
+            rgb = np.zeros((n_frames * band, width_px, 3), dtype=np.uint8)
+        small = "font:12px sans-serif;color:#374151"
+        tick = (f"position:absolute;top:{100 * (frame_index + 0.5) / n_frames:.2f}%;margin-top:-1px;width:12px;"
+                "height:3px;background:#f59e0b;box-shadow:0 0 2px #000")
+        return (
+            '<div style="container-type:inline-size;max-width:800px">'
+            f'<div style="font:600 13px sans-serif;color:#374151;margin:12px 0 2px 0">Kymograph along the yellow '
+            f"line (row {row_px + 1}) · time downwards</div>"
+            f'<div style="{small}">t = 0 s</div>'
+            f'<div style="position:relative;width:100%;max-width:800px;aspect-ratio:{width_px}/{n_frames * band};flex:none">'
+            f'<img src="{png_src(rgb)}" style="display:block;width:100%;height:100%;'
+            'border-radius:2px;image-rendering:pixelated">'
+            f'<div style="{tick};left:0"></div><div style="{tick};right:0"></div></div>'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;max-width:800px;{small}">'
+            f'<span>t = {duration_text(float(series.times_s[-1]))} · <span style="color:#b45309;font-weight:600">'
+            f"orange ticks: frame {frame_index + 1}</span></span>"
+            f'<span style="text-align:center;font-weight:600">{scale_bar_label(bar_um)}<div style="width:'
+            f'{100 * bar_um / fov_um:.2f}cqw;height:4px;background:#374151;margin-top:2px"></div></span></div>'
+            f'<div style="font:12px sans-serif;color:#6b7280;margin-top:4px">{n_frames} frames across '
+            f"{fov_um:.0f} µm: a still spot draws a vertical line, a moving one a slanted or wandering line.</div></div>"
+        )
+
+    return (kymograph_html,)
 
 
 @app.cell
@@ -2274,7 +2407,7 @@ def _(compose_image, np, png_src, scale_bar_label, xz_aspect_ratio):
 
 
 @app.cell
-def _(mo):
+def _(duration_text, interval_text, mo):
     def transmitted_light_summary(settings):
         """Lamp, turret position, aperture and (DIC) bias, e.g. 'Lamp 30 % · DIC, bias +70 nm · aperture NA 0.4'."""
         turret = settings.condenser + (f", bias {settings.dic_bias_nm:+g} nm" if settings.condenser == "DIC" else "")
@@ -2308,14 +2441,21 @@ def _(mo):
                      f"{first.exposure_ms:g} ms")
         left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in record["remaining_after"].items()) or "-"
         lamp_only = all(s.transmitted for s in record["acquisitions"].values())
+        if record["kind"] == "zstack":
+            where = ("Z range", f"{stack.planes_um[0]:+.2f} to {stack.planes_um[-1]:+.2f} µm · step {stack.z_step_um:g} "
+                                f"µm · {len(stack.planes_um)} planes (Nyquist step {cost.nyquist_step_um:.2f} µm)")
+        elif record["kind"] == "timelapse":
+            interval = interval_text(stack.interval_s) if stack.interval_s >= 1 else f"{stack.interval_s:.2g} s"
+            where = ("Time-lapse", f"{len(stack.times_s)} frames, one every {interval} · focus {stack.focus_um:+.2f} µm "
+                                   f"· recorded in {duration_text(stack.wall_s)}")
+        else:
+            where = ("Focus", f"{stack.planes_um[0]:+.2f} µm")
         rows = [
             ("Specimen", first.specimen_name),
             ("Objective", f"{first.objective_name} · immersion {first.immersion_name or 'as designed'}"),
             ("Light and exposure", light),
             ("Camera", f"binning {first.binning} x {first.binning} · pixel {1000 * stack.pixel_size_um:.0f} nm at the sample"),
-            ("Z range", f"{stack.planes_um[0]:+.2f} to {stack.planes_um[-1]:+.2f} µm · step {stack.z_step_um:g} µm · "
-                        f"{len(stack.planes_um)} planes (Nyquist step {cost.nyquist_step_um:.2f} µm)")
-            if record["kind"] == "zstack" else ("Focus", f"{stack.planes_um[0]:+.2f} µm"),
+            where,
             ("Acquisition time", f"{stack.duration_s:.2f} s (light on {cost.light_on_s:.2f} s)"),
             ("Shutter", "open" if stack.shutter_open else "closed (dark frames: camera noise only)"),
             ("Fluorescence left after", "unchanged (lamp light does not bleach)" if lamp_only
@@ -2405,9 +2545,65 @@ def _(
 
 @app.cell
 def _(
+    ACQUIRE_PLAN, TIMELAPSE_WARNINGS, TimeLapsePlan, bleaching_on, duration_text, hints_on, interval_text,
+    live_setup, live_timelapse, microscope, mo, presets, shutter_open, timelapse_cost, timelapse_frames,
+    timelapse_interval_s, timelapse_mode,
+):
+    # The cost of the planned time-lapse, shown before recording (T1): frames, interval, real-time duration,
+    # light, bleaching and dose. `timelapse_blocker`: why Acquire cannot record it (None: it can).
+    _acquisitions = live_setup["acquisitions"]
+    timelapse_plan = TimeLapsePlan(int(timelapse_frames.value), float(timelapse_interval_s.value))
+    planned_timelapse_cost, _rows, _warnings = None, "", []
+    _frames = timelapse_plan.n_frames * len(_acquisitions)
+    if not _acquisitions:
+        _warnings.append(("info", TIMELAPSE_WARNINGS["no_channel"]))
+    else:
+        _c = planned_timelapse_cost = timelapse_cost(microscope, timelapse_plan, live_setup["schedule"],
+                                                     live_setup["cycle_s"], bleach=bleaching_on,
+                                                     shutter_open=shutter_open)
+        _lamp_only = all(s.transmitted for s in _acquisitions.values())
+        _left = " · ".join(f"{dye} {100 * f:.0f} %" for dye, f in _c.fluorescence_remaining.items()) or "-"
+        _left += "" if bleaching_on else " (photobleaching off)"
+        _left = "unchanged (lamp light does not bleach)" if _lamp_only else _left
+        _left = _left if shutter_open else "unchanged (shutter closed: no light on the sample)"
+        _rows = (
+            f"| Frames | **{_c.n_frames}** x {len(_acquisitions)} channel{'s' if len(_acquisitions) > 1 else ''} |\n"
+            f"| Interval | {interval_text(timelapse_plan.interval_s)}"
+            + (f" (one image every {_c.interval_s:.2f} s)" if _c.interval_s > timelapse_plan.interval_s else "")
+            + f" |\n| Duration | **{duration_text(_c.duration_s)}** in real time (light on {_c.light_on_s:.1f} s) |\n"
+            f"| Fluorescence left after | {_left} |\n"
+            + ("" if _c.dose_j_per_cm2 is None or _lamp_only else
+               f"| Light dose, most exposed live cell | **{_c.dose_j_per_cm2:.1f} J/cm²** |\n")
+        )
+        if not shutter_open:  # always: otherwise the student records a series of noise by mistake
+            _warnings.append(("warn", TIMELAPSE_WARNINGS["shutter_closed"]))
+        if _frames > presets.ZSTACK_FRAME_LIMIT:  # always: such a series is not recorded
+            _warnings.append(("danger", TIMELAPSE_WARNINGS["frame_limit"].format(
+                frames=_frames, limit=presets.ZSTACK_FRAME_LIMIT)))
+        elif _frames > presets.ZSTACK_FRAME_WARNING:  # always: browser memory
+            _warnings.append(("warn", TIMELAPSE_WARNINGS["too_many_frames"].format(
+                frames=_frames, limit=presets.ZSTACK_FRAME_WARNING)))
+        if _c.duration_s > 600.0:  # always: the page must stay open that long
+            _warnings.append(("warn", TIMELAPSE_WARNINGS["long"].format(duration=duration_text(_c.duration_s))))
+        if hints_on and _c.interval_s > timelapse_plan.interval_s:
+            _warnings.append(("info", TIMELAPSE_WARNINGS["streaming"].format(cycle_s=_c.interval_s)))
+        if hints_on and _c.n_frames > 1 and _c.interval_s < 0.5:
+            _warnings.append(("info", TIMELAPSE_WARNINGS["slower"]))
+    if not timelapse_mode.value:  # always: otherwise the student gets a frame by mistake
+        _warnings.insert(0, ("info", TIMELAPSE_WARNINGS["mode_off"]))
+    _table = mo.md("| Planned time-lapse | |\n|---|---|\n" + _rows).text if _rows else ""
+    live_timelapse.widget.html = '<div style="font-size:12px">' + _table + "".join(
+        mo.callout(mo.md(text), kind=kind).text for kind, text in _warnings) + "</div>"
+    timelapse_blocker = ACQUIRE_PLAN["timelapse_refused"] if _frames > presets.ZSTACK_FRAME_LIMIT else None
+    return planned_timelapse_cost, timelapse_blocker, timelapse_plan
+
+
+@app.cell
+def _(
     ACQUIRE_PLAN, ZSTACK_WARNINGS, ZStackPlan, acquire_status, bleaching_on, get_z_bottom, get_z_top, hints_on,
     live_acquire, live_setup, live_zstack, microscope, mo, presets, shutter_open, stack_cost, zstack_mode,
-    zstack_step_um,
+    zstack_step_um, duration_text, interval_text, planned_timelapse_cost, timelapse_blocker, timelapse_mode,
+    timelapse_plan,
 ):
     # The cost of the planned stack, shown before recording (PROJECT.md §2: time and light dose).
     _bottom_um, _top_um = get_z_bottom(), get_z_top()
@@ -2466,6 +2662,10 @@ def _(
     acquire_blocker = None
     if not _acquisitions:
         acquire_blocker = ACQUIRE_PLAN["no_channel"]
+    elif zstack_mode.value and timelapse_mode.value:
+        acquire_blocker = ACQUIRE_PLAN["both_modes"]
+    elif timelapse_mode.value:
+        acquire_blocker = timelapse_blocker
     elif zstack_mode.value and zstack_plan is None:
         acquire_blocker = ACQUIRE_PLAN["zstack_not_set"]
     elif zstack_mode.value and (zstack_cost.lens_touches_coverslip
@@ -2473,6 +2673,13 @@ def _(
         acquire_blocker = ACQUIRE_PLAN["zstack_refused"]
     if acquire_blocker is not None:
         _plan = acquire_blocker
+    elif timelapse_mode.value:
+        _plan = ACQUIRE_PLAN["timelapse"].format(
+            frames=timelapse_plan.n_frames, channels=f"{_n_channels} channel{'s' if _n_channels > 1 else ''}",
+            interval=(interval_text(timelapse_plan.interval_s)
+                      if timelapse_plan.interval_s >= planned_timelapse_cost.interval_s
+                      else f"{planned_timelapse_cost.interval_s:.2f} s (as fast as possible)"),
+            duration=duration_text(planned_timelapse_cost.duration_s))
     elif zstack_mode.value:
         _plan = ACQUIRE_PLAN["zstack"].format(planes=zstack_plan.n_planes, time_s=zstack_cost.duration_s,
                                               channels=f"{_n_channels} channel{'s' if _n_channels > 1 else ''}")
@@ -2496,29 +2703,35 @@ def _(
 def _(
     ACQUIRE_PLAN, SnapshotContext, acquire_clicks, acquire_status, auto_contrast_limits, datetime, live_acquire,
     live_clock, microscope, mo, presets, set_live_stops, set_results, set_tab_switch, snapshot_metadata,
-    stacks_to_keep, time, view_tab,
+    stacks_to_keep, time, view_tab, interval_text,
 ):
     def save_acquisition(stack, job):
-        """Put a finished frame or stack in the Results tab (the newest that fit its limits). After a
-        stack live view stops and the Results tab opens; after a frame live view goes on and the line
-        under Acquire says where the frame went. `job`: the setup as of the click (acquire cell)."""
-        setup, is_stack, plan = job["setup"], job["is_stack"], job["plan"]
+        """Put a finished frame, stack or time-lapse in the Results tab (the newest that fit its limits).
+        After a stack or time-lapse live view stops and the Results tab opens; after a frame live view goes
+        on and the line under Acquire says where the frame went. `job`: the setup as of the click (acquire
+        cell); `stack`: a zstack.ZStack (a frame is a one-plane stack) or a timelapse.TimeLapse."""
+        setup, kind, plan = job["setup"], job["kind"], job["plan"]
+        is_stack = kind != "frame"  # a stack or a time-lapse: live view stops afterwards
         acquisitions = setup["acquisitions"]
         first = next(iter(acquisitions.values()))
-        acquire_clicks["stacks" if is_stack else "frames"] += 1
-        number = acquire_clicks["stacks" if is_stack else "frames"]
+        counter = {"frame": "frames", "zstack": "stacks", "timelapse": "timelapses"}[kind]
+        acquire_clicks[counter] += 1
+        number = acquire_clicks[counter]
+        detail = (f" · {plan.n_planes} planes" if kind == "zstack" else
+                  f" · {len(stack.times_s)} frames every {interval_text(stack.interval_s) if stack.interval_s >= 1 else f'{stack.interval_s:.2g} s'}"
+                  if kind == "timelapse" else "")
         channels = ("/".join(acquisitions) if setup["multi_channel"]
                     else "Transmitted" if first.transmitted else first.filter_cube_name.split(" (")[0])
         now = datetime.datetime.now()
         record = {
-            **setup, "kind": "zstack" if is_stack else "frame", "stack": stack,
+            **setup, "kind": kind, "stack": stack,
             "compute_s": time.perf_counter() - job["t0"], "cost": job["cost"],
             "bleaching_on": job["bleaching_on"], "time": now.strftime("%H:%M:%S"),
             "remaining_after": {k: v for s in acquisitions.values()
                                 for k, v in microscope.fluorescence_remaining(s).items()},
-            "title": (f"{'Z-stack' if is_stack else 'Frame'} {number} · {first.specimen_name.split(' (')[0]} · "
-                      f"{first.objective_name.split(' /')[0]} · {channels}"
-                      + (f" · {plan.n_planes} planes" if is_stack else "")
+            "title": (f"{ {'frame': 'Frame', 'zstack': 'Z-stack', 'timelapse': 'Time-lapse'}[kind]} {number} · "
+                      f"{first.specimen_name.split(' (')[0]} · {first.objective_name.split(' /')[0]} · {channels}"
+                      + detail
                       + ("" if job["shutter_open"] else " · shutter closed (dark frames)")),
         }
         if not is_stack:  # a frame's settings and readouts as of now (dye left, photons, dose), for its download
@@ -2557,6 +2770,7 @@ def _(
     ACQUIRE_PLAN, ZStackRecorder, acquire_blocker, acquire_button, acquire_cancel, acquire_clicks, acquire_job,
     acquire_status, bleaching_on, frame_plan, live_acquire, live_clock, live_setup, microscope, mo, record_frame,
     save_acquisition, shutter_open, stack_cost, time, zstack_cost, zstack_mode, zstack_plan,
+    TimeLapseRecorder, planned_timelapse_cost, timelapse_mode, timelapse_plan,
 ):
     # Acquires once per click of Acquire (the counter is ahead of the clicks handled): one frame of
     # every active channel, or the planned stack with "Acquire as Z-stack" on. Every acquisition goes
@@ -2572,14 +2786,25 @@ def _(
         acquire_status["feedback"] = mo.callout(mo.md(_refusal), kind="warn").text
         live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
     elif _clicked:
-        _acquisitions, _is_stack = live_setup["acquisitions"], zstack_mode.value
-        _plan = zstack_plan if _is_stack else frame_plan(next(iter(_acquisitions.values())).focus_um)
-        _cost = zstack_cost if _is_stack else stack_cost(
+        _acquisitions = live_setup["acquisitions"]
+        _kind = "timelapse" if timelapse_mode.value else "zstack" if zstack_mode.value else "frame"
+        _plan = {"zstack": zstack_plan, "timelapse": timelapse_plan}.get(_kind) or frame_plan(
+            next(iter(_acquisitions.values())).focus_um)
+        _cost = {"zstack": zstack_cost, "timelapse": planned_timelapse_cost}.get(_kind) or stack_cost(
             microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
             bleach=bleaching_on, shutter_open=shutter_open)
-        _job = {"setup": live_setup, "is_stack": _is_stack, "plan": _plan, "cost": _cost,
+        _job = {"setup": live_setup, "kind": _kind, "plan": _plan, "cost": _cost,
                 "bleaching_on": bleaching_on, "shutter_open": shutter_open, "t0": time.perf_counter()}
-        if _is_stack:
+        if _kind == "timelapse":  # recorded in real time by the cell below
+            acquire_job.update(job=_job, cancels=acquire_cancel.widget.clicks, recorder=TimeLapseRecorder(
+                microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
+                bleach=bleaching_on, shutter_open=shutter_open), shown=0)
+            acquire_cancel.widget.shown = True
+            acquire_status["feedback"] = mo.md(ACQUIRE_PLAN["recording_timelapse"].format(
+                done=0, total=_plan.n_frames, next="", left="")).text
+            live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+            live_clock["t"] = time.monotonic()
+        elif _kind == "zstack":
             acquire_job.update(job=_job, cancels=acquire_cancel.widget.clicks, recorder=ZStackRecorder(
                 microscope, _plan, _acquisitions, live_setup["schedule"], live_setup["cycle_s"],
                 bleach=bleaching_on, shutter_open=shutter_open))
@@ -2599,15 +2824,52 @@ def _(
 @app.cell
 def _(
     ACQUIRE_PLAN, acquire_cancel, acquire_job, acquire_status, idle_timer, live_acquire, live_clock, mo,
-    save_acquisition, set_live_stops, time,
+    save_acquisition, set_live_stops, time, duration_text, set_bleach_version,
 ):
-    # Records the running Z-stack in slices: one of ~0.4 s per timer tick (twice a second), so clicks
-    # (Cancel, tabs, controls) get through between slices; the line under Acquire shows the progress.
-    # Cancel drops the stack (nothing goes to Results); the light it already gave stays, and the
-    # shutter closes as after a finished stack. Re-runs on a Cancel click too, which then acts at once.
+    # Records the running Z-stack or time-lapse in slices: one of ~0.4 s per timer tick (twice a second),
+    # so clicks (Cancel, tabs, controls) get through between slices; the line under Acquire shows the
+    # progress. Cancel drops a stack (nothing goes to Results); a time-lapse keeps the frames recorded so
+    # far. The light already given stays, and the shutter closes as after a finished acquisition. Re-runs
+    # on a Cancel click too, which then acts at once. A time-lapse waits for each frame's real time
+    # (timelapse.TimeLapseRecorder); each new frame is shown in the live image (the image cell).
     idle_timer.value  # dependency only
     _recorder = acquire_job["recorder"]
-    if _recorder is not None:
+    _series = _recorder is not None and hasattr(_recorder, "frames_done")
+    if _series and acquire_cancel.widget.clicks <= acquire_job["cancels"]:
+        _finished = _recorder.step(time_budget_ms=400.0)
+        if _recorder.frames_done > acquire_job.get("shown", 0) and not _finished:
+            acquire_job["shown"] = _recorder.frames_done
+            set_bleach_version(lambda v: v + 1)  # the live image shows the new frame
+        if _finished:
+            _job = acquire_job["job"]
+            acquire_job.update(recorder=None, job=None)
+            acquire_cancel.widget.shown = False
+            acquire_status["feedback"] = ""
+            save_acquisition(_recorder.result(), _job)
+        else:
+            _total, _due_s, _left_s = _recorder.plan.n_frames, _recorder.due_in_s(), _recorder.seconds_left()
+            acquire_status["feedback"] = mo.md(ACQUIRE_PLAN["recording_timelapse"].format(
+                done=_recorder.frames_done, total=_total,
+                next=ACQUIRE_PLAN["next_frame"].format(time_s=_due_s) if _due_s >= 1.0 else "",
+                left="" if _left_s is None else ACQUIRE_PLAN["time_left_long"].format(
+                    duration=duration_text(_left_s)))).text
+            live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+        live_clock["t"] = time.monotonic()  # the recorder runs the sample's clock itself
+    elif _series:  # stopped: the frames so far go to Results
+        _job, _done, _total = acquire_job["job"], _recorder.frames_done, _recorder.plan.n_frames
+        acquire_job.update(recorder=None, job=None)
+        acquire_cancel.widget.shown = False
+        if _done:
+            save_acquisition(_recorder.result(stopped=True), _job)
+            _text = ACQUIRE_PLAN["stopped"].format(done=_done, total=_total)
+        else:
+            set_live_stops(lambda n: n + 1)
+            _text = ACQUIRE_PLAN["stopped_empty"]
+        acquire_status["feedback"] = mo.callout(mo.md(_text), kind="warn").text
+        acquire_status["sticky"] = True  # survives the plan change of the closing shutter
+        live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
+        live_clock["t"] = time.monotonic()
+    elif _recorder is not None:
         _total = _recorder.plan.n_planes
         if acquire_cancel.widget.clicks > acquire_job["cancels"]:
             acquire_job.update(recorder=None, job=None)
