@@ -18,6 +18,10 @@ The physics a stack teaches:
 - Axial Nyquist sampling: steps larger than lambda / (2 (n - sqrt(n^2 - NA^2)))
   miss axial detail (optics.axial_nyquist_step_um); smaller steps cost light
   and time without adding information.
+
+Computing a stack of a thick specimen (issue #153): the images of all its planes are summed in one pass
+over the specimen (stack_sums.py) before the planes are recorded; light, bleaching and camera noise then
+follow plane by plane as on a real microscope.
 """
 
 import math
@@ -28,11 +32,14 @@ from typing import Callable
 import numpy as np
 
 from .microscope import AcquisitionSettings, VirtualMicroscope
+from .stack_sums import StackSums
 from .optics import axial_nyquist_step_um, pixel_size_at_sample_nm
 from .presets import OBJECTIVES, TRANSMITTED_WAVELENGTH_NM, Z_STEP_SETTLE_S, ZSTACK_FRAME_LIMIT
 from .scan import PIEZO_SETTLE_S
 
 Schedule = list[tuple[AcquisitionSettings, float]]  # (light path, duty), see channels.illumination_schedule
+SUMS_SHARE = 0.9  # share of a thick stack's computing time in the one-pass sums (the rest: recording the planes)
+SUMS_BLOCK_PLANES = 32  # planes summed together: per dye ~50 MB of running sums and 32 MB of images (browser memory)
 
 
 @dataclass(frozen=True)
@@ -180,6 +187,11 @@ class ZStackRecorder:
     the shutter closed every frame is a dark frame and the sample gets no light; its clock still runs.
     A plane whose exact optics are not ready is built in short steps first (microscope.build_optics).
     Stacks of more than ZSTACK_FRAME_LIMIT frames (planes x channels) are refused.
+
+    With the shutter open, the planes go in blocks of SUMS_BLOCK_PLANES: the optics of the block's planes,
+    the one-pass sums of their thick-specimen images (microscope.stack_sums), channel after channel, then
+    the block's planes are recorded. The summed images stay with the imagers until the block is recorded
+    or `cancel` is called. The sample gets no light while the images are summed.
     """
 
     def __init__(self, microscope: VirtualMicroscope, plan: ZStackPlan, acquisitions: dict[str, AcquisitionSettings],
@@ -194,6 +206,14 @@ class ZStackRecorder:
         self.planes_done = 0
         self._stacks: dict[str, np.ndarray] = {}  # allocated at the first plane, written in place (no 2x copy)
         self._started_s: float | None = None  # wall clock at the first step, for `seconds_left`
+        self._lit = [name for name, s in acquisitions.items() if shutter_open and not s.transmitted]
+        self._block = (0, 0)  # planes [start, stop) summed together (`_block_summed`)
+        self._optics_planes = 0  # planes of the block whose optics and engines are built
+        self._sum_channels: list[str] = []  # channels whose one-pass sums of the block are still to start
+        self._jobs: list[StackSums] = []  # the running sums (one channel's dyes)
+        self._summed: list[StackSums] = []  # finished sums: their images stay with the imagers until recorded
+        self._sums_used = False  # True once any thick-specimen image was summed in one pass
+        self._channel_jobs = 0  # jobs of the channel being summed (for `fraction_done`)
 
     @property
     def finished(self) -> bool:
@@ -206,17 +226,100 @@ class ZStackRecorder:
         self._started_s = now_s if self._started_s is None else self._started_s
         deadline_s, stop_at = now_s + time_budget_ms / 1000.0, self.planes_done + (max_planes or self.plan.n_planes)
         while not self.finished and self.planes_done < stop_at:
+            if not self._block_summed(deadline_s):
+                break
             z_um = float(self.plan.planes_um[self.planes_done])
             planes = {name: replace(s, focus_um=z_um) for name, s in self.acquisitions.items()}
-            lit = [s for s in planes.values() if self.shutter_open and not s.transmitted]
+            lit = self._lit_planes(self.planes_done)
             if lit and not all(map(self.microscope.frame_ready, lit)):
                 left_ms = max(1.0, (deadline_s - time.monotonic()) * 1000.0)
-                if not self.microscope.build_optics(lit, time_budget_ms=left_ms):
+                self.microscope.build_optics(self._frames_of(self.planes_done, self._block[1]), time_budget_ms=left_ms)
+                if not all(map(self.microscope.frame_ready, lit)):
                     break  # optics still being built: the next slice goes on
             self._record_plane(planes)
             if time.monotonic() >= deadline_s:
                 break
         return self.finished
+
+    @property
+    def computing(self) -> bool:
+        """True while the images of a block of a thick specimen's planes are summed (none of them recorded)."""
+        return self._sums_used and self.planes_done == self._block[0] and bool(self._sum_channels or self._jobs)
+
+    @property
+    def summing_planes(self) -> tuple[int, int]:
+        """(first, last) plane of the block being summed, counted from 1."""
+        return self._block[0] + 1, self._block[1]
+
+    def _lit_planes(self, i: int) -> list[AcquisitionSettings]:
+        return [replace(self.acquisitions[name], focus_um=float(self.plan.planes_um[i])) for name in self._lit]
+
+    def _frames_of(self, start: int, stop: int) -> list[AcquisitionSettings]:
+        """The lit frames of planes start ... stop - 1, in order: building them together keeps their optics
+        (build_optics drops the optics of frames it is not given, even finished ones)."""
+        return [frame for plane in range(start, stop) for frame in self._lit_planes(plane)]
+
+    def _start_block(self) -> None:
+        """The next SUMS_BLOCK_PLANES planes: their optics and sums are still to do."""
+        self._release()
+        start = self.planes_done
+        self._block = (start, min(start + SUMS_BLOCK_PLANES, self.plan.n_planes))
+        self._optics_planes, self._sum_channels = start, list(self._lit)
+
+    def _block_summed(self, deadline_s: float) -> bool:
+        """The block holding the next plane: the optics of its planes, then the one-pass sums of every lit
+        channel, until `deadline_s` (monotonic clock); True when both are done."""
+        if self.planes_done >= self._block[1]:
+            self._start_block()
+        start, stop = self._block
+        while self._optics_planes < stop:
+            if not all(map(self.microscope.engines_ready, self._lit_planes(self._optics_planes))):
+                left_ms = max(1.0, (deadline_s - time.monotonic()) * 1000.0)
+                self.microscope.build_optics(self._frames_of(start, stop), time_budget_ms=left_ms, images=False)
+                if not all(map(self.microscope.engines_ready, self._lit_planes(self._optics_planes))):
+                    return False
+            self._optics_planes += 1
+        while self._jobs or self._sum_channels:
+            if not self._jobs:
+                name = self._sum_channels.pop(0)
+                planes = [replace(self.acquisitions[name], focus_um=float(z)) for z in self.plan.planes_um[start:stop]]
+                self._jobs = self.microscope.stack_sums(planes)
+                self._channel_jobs = len(self._jobs)
+                self._sums_used = self._sums_used or bool(self._jobs)
+                continue
+            if not self._jobs[0].advance(max(1.0, (deadline_s - time.monotonic()) * 1000.0)):
+                return False
+            job = self._jobs.pop(0)
+            job.store()
+            self._summed.append(job)
+        return True
+
+    def fraction_done(self) -> float:
+        """Fraction of the work done: planes recorded, and for a thick specimen each block's one-pass sums
+        first (SUMS_SHARE of its time; channels in turn, each job's progress)."""
+        n_planes = self.plan.n_planes
+        if not self._sums_used:
+            return self.planes_done / n_planes
+        start, stop = self._block
+        if self.planes_done >= stop:
+            return self.planes_done / n_planes
+        channels = max(len(self._lit), 1)
+        running = ((self._channel_jobs - len(self._jobs) + self._jobs[0].progress) / self._channel_jobs
+                   if self._jobs else 0.0)
+        sums = (channels - len(self._sum_channels) - (1 if self._jobs else 0) + running) / channels
+        block = SUMS_SHARE * sums + (1.0 - SUMS_SHARE) * (self.planes_done - start) / (stop - start)
+        return (start + (stop - start) * block) / n_planes
+
+    def _release(self) -> None:
+        """The summed images are no longer needed: the imagers drop them."""
+        for job in self._summed + self._jobs:
+            job.release()
+        self._summed, self._jobs = [], []
+
+    def cancel(self) -> None:
+        """Stop for good: the summed images are dropped (the light already given stays)."""
+        self._release()
+        self._sum_channels = []
 
     def _record_plane(self, planes: dict[str, AcquisitionSettings]) -> None:
         """One plane: the focus move (light off), every frame, then that plane's light on the sample."""
@@ -233,13 +336,15 @@ class ZStackRecorder:
         else:  # no light on the sample; time passes for the image (light damage keeps developing)
             microscope.let_time_pass(self.cycle_s)
         self.planes_done = i + 1
+        if self.planes_done == self._block[1]:
+            self._release()  # the block is recorded
 
     def seconds_left(self) -> float | None:
-        """Waiting time left, from the pace so far (None before the first plane is done)."""
-        if not self.planes_done or self._started_s is None:
+        """Waiting time left, from the pace so far (None before any work is done)."""
+        done = self.fraction_done()
+        if done <= 0.0 or self._started_s is None:
             return None
-        per_plane_s = (time.monotonic() - self._started_s) / self.planes_done
-        return per_plane_s * (self.plan.n_planes - self.planes_done)
+        return (time.monotonic() - self._started_s) * (1.0 - done) / done
 
     def result(self) -> ZStack:
         """The finished stack (call once `finished`)."""

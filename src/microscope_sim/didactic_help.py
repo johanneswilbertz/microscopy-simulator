@@ -948,6 +948,8 @@ ACQUIRE_PLAN: dict[str, str] = {
     "stopped_empty": "**Time-lapse cancelled** before its first frame: nothing was saved.",
     "saved_frame": "Frame {number} is in the Results tab.",
     "recording": "**Recording the Z-stack:** plane {done} of {total}{left}. The live image waits until it is done.",
+    "computing": "**Recording the Z-stack:** computing the images of planes {first} to {last} of {total} together, "
+    "{percent:.0f} % done{left}. The live image waits until it is done.",
     "time_left": ", about {time_s:.0f} s left",
     "cancelled": "**Z-stack cancelled** after {done} of {total} planes: nothing was saved. The light those planes "
     "gave the sample stays (bleaching, dose).",

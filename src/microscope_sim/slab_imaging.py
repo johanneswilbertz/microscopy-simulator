@@ -594,6 +594,7 @@ class SlabImager:
         self._haze_spectra = self._coarse_spectra()
         self._haze_first, self._haze_otfs = optics.haze_first, optics.haze_otfs
         self._image_cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._stack_images: dict[float, np.ndarray] = {}  # focus um -> image, a Z-stack's (keep_stack_images)
         self._partial: tuple[int, np.ndarray, int] | None = None  # (k, near sum so far, planes added): prefetch
         self._depth: tuple[np.ndarray, float] | None = None  # (step travel waves, focal plane um per wave)
         self._steps: dict = {}  # depth step -> its depth_slab.StepWindow (the part of its window drawn here)
@@ -608,6 +609,7 @@ class SlabImager:
         if self._depth is None or not (np.array_equal(depth[0], self._depth[0]) and depth[1] == self._depth[1]):
             self._depth, self._steps = depth, {}
             self._image_cache.clear()
+            self._stack_images.clear()
             self._partial = None
             self._forget_point_stamps()
 
@@ -629,6 +631,7 @@ class SlabImager:
             self.detail_limit_mb = limit_mb
             self._steps = {step: w.optics.trim(limit_mb) for step, w in self._steps.items()}
             self._image_cache.clear()
+            self._stack_images.clear()
             self._partial = None
             self._forget_point_stamps()
 
@@ -735,7 +738,7 @@ class SlabImager:
     def own_memory_mb(self) -> float:
         """Memory of the specimen data and cached images (the optics excluded: they may be shared)."""
         arrays = [*self._haze_spectra, *(a for chunk in self._chunks.values() for a in chunk[1:]),
-                  *self._image_cache.values()]
+                  *self._image_cache.values(), *self._stack_images.values()]
         return sum(a.nbytes for a in arrays) / 1e6
 
     @property
@@ -800,6 +803,7 @@ class SlabImager:
         haze, extra = self._haze_spectra, self._coarse_spectra(delta)
         self._haze_spectra = _pack(_unpack(*haze) + _unpack(*extra))
         self._image_cache.clear()
+        self._stack_images.clear()
         self._partial = None
 
     def _moved(self, specimen: Specimen) -> Specimen:
@@ -955,31 +959,41 @@ class SlabImager:
         return spectrum
 
     def _haze_part(self, k: int) -> np.ndarray:
-        """Coarse sum over all planes of plane spectrum x (1 - near weight) x haze OTF
-        (in blocks of planes, so only a block is unpacked at a time)."""
-        offsets = self._plane_lattice - k
-        defocus_um = offsets * self.setup.z_step_um
-        weights = {step: weight * (1.0 - (near_weight(defocus_um, self.plan) if step == 0
-                                          else self._steps[step].weight(defocus_um)))
-                   for step, weight in self._pairs(k)}
-        use = np.flatnonzero(sum(weights.values()) > 0)
+        """Coarse sum over all planes of plane spectrum x (1 - near weight) x haze OTF, for focus lattice
+        position k."""
+        return self.haze_mix([(k, 1.0)])
+
+    def haze_mix(self, focus: list[tuple[int, float]], steps: dict | None = None) -> np.ndarray:
+        """The haze part of a blend of focus lattice positions [(k, weight)]: the sum over all planes of
+        plane spectrum x (1 - near weight) x haze OTF, each position's depth steps blended as `_pairs`
+        (in blocks of planes, so only a block is unpacked at a time). `steps`: the depth-step windows to
+        use (default: those attached)."""
+        steps = self._steps if steps is None else steps
+        terms = []  # (plane offsets, step, weight per plane)
+        for k, focus_weight in focus:
+            offsets = self._plane_lattice - k
+            defocus_um = offsets * self.setup.z_step_um
+            for step, weight in self._pairs(k):
+                near = near_weight(defocus_um, self.plan) if step == 0 else steps[step].weight(defocus_um)
+                terms.append((offsets, step, focus_weight * weight * (1.0 - near)))
+        use = np.flatnonzero(sum(w for _, _, w in terms) > 0)
         packed, scales = self._haze_spectra
         top = (packed.shape[1] + 1) // 2  # band rows: 0..top-1, then -(top-1)..-1 (see haze_band)
         total = np.zeros((2 * top - 1, top), dtype=np.complex64)
         for start in range(0, use.size, 64):
             block = use[start:start + 64]
             spectra = _unpack(packed[block], scales[block])
-            otfs = sum(self._step_haze_otfs(step, offsets[block]) * w[block, None, None].astype(np.float32)
-                       for step, w in weights.items())
+            otfs = sum(self._step_haze_otfs(step, offsets[block], steps) * w[block, None, None].astype(np.float32)
+                       for offsets, step, w in terms)
             total[:top] += np.einsum("jab,jab->ab", spectra[:, :top], otfs[:, :top])
             total[top:] += np.einsum("jab,jab->ab", spectra[:, top:], otfs[:, top - 1:0:-1])
         return total
 
-    def _step_haze_otfs(self, step: int, offsets: np.ndarray) -> np.ndarray:
+    def _step_haze_otfs(self, step: int, offsets: np.ndarray, steps: dict | None = None) -> np.ndarray:
         """Coarse haze OTFs of one depth step for these plane offsets (step 0: by |offset|, from its table)."""
         if step == 0:
             return self._haze_otfs[np.maximum(np.abs(offsets) - self._haze_first, 0)]
-        return self._steps[step].optics.haze_otfs(offsets)
+        return (self._steps if steps is None else steps)[step].optics.haze_otfs(offsets)
 
     def _image_at_lattice(self, k: int, max_planes: int | None = None) -> np.ndarray | None:
         """Image with focus exactly on lattice position k (memoized, least recently used dropped). With
@@ -996,25 +1010,43 @@ class SlabImager:
         near = self._near_part(k, max_planes)
         if near is None:
             return None
+        self._image_cache[k] = self.finished_image(near, self._haze_part(k))
+        while len(self._image_cache) > IMAGE_CACHE_SIZE:
+            self._image_cache.popitem(last=False)
+        return self._image_cache[k]
+
+    def keep_stack_images(self, images: dict[float, np.ndarray]) -> None:
+        """Images of a Z-stack's focus positions, summed in one pass (stack_sums.StackSums): `image_at`
+        returns them until `drop_stack_images`, or until the specimen, depth steps or detail limit change."""
+        self._stack_images.update(images)
+
+    def drop_stack_images(self) -> None:
+        self._stack_images.clear()
+
+    def has_stack_image(self, z_focus_um: float) -> bool:
+        return z_focus_um in self._stack_images
+
+    def finished_image(self, near: np.ndarray, haze: np.ndarray) -> np.ndarray:
+        """Camera image (float32) of a focus from its near sum (band rows `_band_rows`, columns up to `_top`)
+        and haze sum (`haze_band`): both placed in one spectrum with the scattered glow (the same at every
+        focus, so it needs focus weights summing to 1), the sub-pixel ramp, then one inverse FFT."""
         s = self.setup
         size = s.internal_padded_size_px
         spectrum = np.zeros((size, size // 2 + 1), dtype=np.complex64)
         spectrum[self._band_rows, :self._top] = near
         top = haze_band(s, self.plan)
-        haze = self._haze_part(k)
         spectrum[band_row_index(size, top), :top] += haze if self._glow is None else haze + self._glow
         if s.subpixels_per_axis > 1:
             spectrum *= _subpixel_alignment_ramp(size, s.subpixels_per_axis)
         padded = sfft.irfft2(spectrum, s=(size, size))
         sub, n, start = s.subpixels_per_axis, s.image_size_px, s.padding_px * s.subpixels_per_axis
         crop = padded[start:start + n * sub, start:start + n * sub]
-        self._image_cache[k] = to_camera_pixels(crop, n, sub, s.line_scan).astype(np.float32)
-        while len(self._image_cache) > IMAGE_CACHE_SIZE:
-            self._image_cache.popitem(last=False)
-        return self._image_cache[k]
+        return to_camera_pixels(crop, n, sub, s.line_scan).astype(np.float32)
 
     def ready_at(self, z_focus_um: float) -> bool:
         """True if the image at this focus needs no new computation."""
+        if z_focus_um in self._stack_images:
+            return True
         first, weights = self._focus_weights(z_focus_um / self.setup.z_step_um)
         return all(first + i in self._image_cache for i in range(len(weights)))
 
@@ -1051,6 +1083,8 @@ class SlabImager:
         low_um, high_um = self.focus_range_um
         if not low_um - 1e-9 <= z_focus_um <= high_um + 1e-9:
             raise ValueError(f"Focus {z_focus_um} µm outside range {low_um:.2f}..{high_um:.2f} µm")
+        if z_focus_um in self._stack_images:
+            return self._stack_images[z_focus_um]
         position = z_focus_um / self.setup.z_step_um
         if abs(position - round(position)) < 1e-6:
             return self._image_at_lattice(int(round(position)))

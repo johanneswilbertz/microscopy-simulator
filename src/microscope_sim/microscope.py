@@ -49,6 +49,7 @@ from .slab_imaging import (
     DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
     SlabOptics, focus_weights, haze_max_offset, quick_plan, specimen_thickness_um,
 )
+from .stack_sums import StackSums
 from .confocal import (
     AIRY_UNIT_FACTOR, ConfocalOptics, pinhole_au_from_um, pinhole_signal_fraction, saturated_signal_fraction,
     saturation_step,
@@ -1021,18 +1022,66 @@ class VirtualMicroscope:
         """True if the exact optics (OTFs) every visible dye needs at the current focus are computed,
         those of its depth steps included."""
         edge_um = self._focus_edge_um(settings)[0]
-        return all(
-            self._imagers.has_otfs_at(*self._optics_key(settings, label), edge_um)
-            and all(self._step_ready(settings, label, step) for step in self._needed_steps(settings, label))
-            for label in self.exact_dyes(settings)
-        )
+        return all(self._dye_optics_ready(settings, label, edge_um) for label in self.exact_dyes(settings))
 
-    def frame_ready(self, settings: AcquisitionSettings) -> bool:
-        """True if an exact frame needs no slow work: optics, specimen and focus image are done."""
+    def _dye_optics_ready(self, settings: AcquisitionSettings, label: str, edge_um: float) -> bool:
+        return (self._imagers.has_otfs_at(*self._optics_key(settings, label), edge_um)
+                and all(self._step_ready(settings, label, step) for step in self._needed_steps(settings, label)))
+
+    def engines_ready(self, settings: AcquisitionSettings) -> bool:
+        """True if the optics (depth steps included) and the engine of every exact dye are built: only the
+        image at this focus may still be missing (`build_optics` with `images` False)."""
         if not self.optics_ready(settings):
             return False
-        edge_um = self._focus_edge_um(settings)[0]
         for label in self.exact_dyes(settings):
+            setup, stage_um = self._imager_key(settings, label)
+            specimen = self.dye_specimen(settings.specimen_name, label)
+            if not self._imagers.has(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um):
+                return False
+        return True
+
+    def stack_sums(self, planes: list[AcquisitionSettings]) -> list[StackSums]:
+        """One-pass sums (stack_sums.StackSums) of the thick-specimen images these frames still need: one
+        channel's frames at the focus positions of a Z-stack, engines built (`engines_ready`). One job per
+        dye drawn by a SlabImager, without moving mRNAs or stress signs (those keep the frame-by-frame path)."""
+        jobs = []
+        first = planes[0]
+        for label in self.exact_dyes(first):
+            imager = self.imager(first, label)
+            if (not isinstance(imager, SlabImager) or self.specimen(first.specimen_name).mrna is not None
+                    or self.stress_cloud(first.specimen_name, label) is not None):
+                continue
+            focus_um = sorted({e for p in planes for e in [self._focus_edge_um(p)[0]] if not imager.ready_at(e)})
+            if focus_um:
+                steps = set().union(*(self._needed_steps(p, label) for p in planes))
+                jobs.append(StackSums(imager, focus_um, {step: self._stack_window(imager, first, label, step)
+                                                         for step in steps}))
+        return jobs
+
+    def _stack_window(self, imager: SlabImager, settings: AcquisitionSettings, label: str, step: int):
+        """A depth step's window as the imager draws it (depth_slab.StepWindow): its attached one, else the
+        built optics trimmed to its detail limit (computed now if they are missing)."""
+        optics = self._imagers.optics(self._step_key(settings, label, step))
+        optics = optics[0] if optics is not None and optics[1].all() else self._provide_step(settings, label, step)[0]
+        attached = imager._steps.get(step)
+        return attached if attached is not None and attached.optics is optics else optics.trim(imager.detail_limit_mb)
+
+    def _has_stack_image(self, settings: AcquisitionSettings, label: str, edge_um: float) -> bool:
+        """True if a Z-stack summed this dye's image at this focus in one pass (`stack_sums`): the frame
+        needs neither the optics nor any sums of its own."""
+        setup, stage_um = self._imager_key(settings, label)
+        imager = self._imagers.cached(setup, self.dye_specimen(settings.specimen_name, label),
+                                      self.focus_range_um(settings.specimen_name), stage_um)
+        return isinstance(imager, SlabImager) and imager.has_stack_image(edge_um)
+
+    def frame_ready(self, settings: AcquisitionSettings) -> bool:
+        """True if an exact frame needs no slow work: optics, specimen and focus image are done (or the
+        image was summed by a Z-stack)."""
+        edge_um = self._focus_edge_um(settings)[0]
+        labels = [label for label in self.exact_dyes(settings) if not self._has_stack_image(settings, label, edge_um)]
+        if not all(self._dye_optics_ready(settings, label, edge_um) for label in labels):
+            return False
+        for label in labels:
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
             if not self._imagers.has(setup, specimen, self.focus_range_um(settings.specimen_name), stage_um):
@@ -1041,7 +1090,8 @@ class VirtualMicroscope:
                 return False
         return True
 
-    def build_optics(self, frames: list[AcquisitionSettings], time_budget_ms: float = 300.0) -> bool:
+    def build_optics(self, frames: list[AcquisitionSettings], time_budget_ms: float = 300.0,
+                     images: bool = True) -> bool:
         """Prepare exact images of these frames for up to `time_budget_ms`, in short steps.
 
         Call repeatedly (e.g. while a preview is shown). Frames are finished one
@@ -1049,7 +1099,8 @@ class VirtualMicroscope:
         (`frame_ready`). Per dye: (1) the OTFs needed at the current focus
         (the diffraction integral is shared by all dyes of one objective), those
         of its depth steps included, (2) the specimen at this stage position,
-        (3) the image at the current focus. The remaining OTFs are finished later,
+        (3) the image at the current focus (not with `images` False: a Z-stack sums a thick specimen's
+        images in one pass, `stack_sums`). The remaining OTFs are finished later,
         by `prefetch`. Returns True when every frame is ready. Unfinished
         computations for settings outside the current view are dropped to free
         memory. The imagers of all these frames are kept, even over the memory
@@ -1086,7 +1137,7 @@ class VirtualMicroscope:
                 if time.perf_counter() >= deadline_s:
                     return False
             imager = self.imager(settings, label, keep)
-            while not imager.ready_at(edge_um):  # 3. images at the current focus
+            while images and not imager.ready_at(edge_um):  # 3. images at the current focus
                 imager.prefetch(edge_um, max_planes=1)
                 worked = True
                 if time.perf_counter() >= deadline_s:
@@ -1435,6 +1486,8 @@ class VirtualMicroscope:
         Z-stack plane far from the live focus) would otherwise find them missing."""
         edge_um = self._focus_edge_um(settings)[0]
         for label in self.exact_dyes(settings):
+            if self._has_stack_image(settings, label, edge_um):
+                continue
             optics_key = self._optics_key(settings, label)
             while not self._imagers.has_otfs_at(*optics_key, edge_um):
                 self._builder(settings, label).advance(math.inf, wanted=otf_window(*optics_key, edge_um),
