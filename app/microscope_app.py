@@ -89,7 +89,7 @@ def _():
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_PINHOLE_READOUT, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING,
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE,
-        TRACKS_NOTE,
+        TRACKS_NOTE, ZSTEP_VERDICTS,
     )
     from microscope_sim.tracking import find_tracks
     from microscope_sim import point_detector, scan
@@ -146,6 +146,7 @@ def _():
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
         kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
         TIME_COLOURS_RGB, TRACKS_VIEW, draw_tracks, find_tracks, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE, TRACKS_NOTE,
+        ZSTEP_VERDICTS,
     )
 
 
@@ -2657,7 +2658,7 @@ def _(
 
 @app.cell
 def _(
-    ACQUIRE_PLAN, ZSTACK_WARNINGS, ZStackPlan, acquire_status, bleaching_on, get_z_bottom, get_z_top, hints_on,
+    ACQUIRE_PLAN, ZSTACK_WARNINGS, ZSTEP_VERDICTS, ZStackPlan, acquire_status, bleaching_on, get_z_bottom, get_z_top, hints_on,
     live_acquire, live_setup, live_zstack, microscope, mo, presets, shutter_open, stack_cost, zstack_mode,
     zstack_step_um, duration_text, interval_text, planned_timelapse_cost, timelapse_blocker, timelapse_mode,
     timelapse_plan,
@@ -2685,12 +2686,17 @@ def _(
         _scale = microscope.axial_scale(next(iter(live_setup["acquisitions"].values())))
         _in_sample = "" if abs(_scale - 1.0) < 0.005 else (
             f" (step {zstack_plan.z_step_um * _scale:.2f} and Nyquist {_c.nyquist_step_um * _scale:.2f} µm in the sample)")
+        _ratio = zstack_plan.z_step_um / _c.nyquist_step_um  # #152: the chosen step next to the Nyquist step
+        _oversampled = _ratio * presets.ZSTACK_OVERSAMPLING_FACTOR < 1.0
+        _verdict = (ZSTEP_VERDICTS["coarse"].format(ratio=_ratio) if _c.undersampled else
+                    ZSTEP_VERDICTS["fine"].format(ratio=1.0 / _ratio) if _oversampled else ZSTEP_VERDICTS["ok"])
         _rows = (
             f"| Range | {zstack_plan.bottom_um:+.2f} to {zstack_plan.top_um:+.2f} µm, **{_c.n_planes} planes** |\n"
             f"| Time | **{_c.duration_s:.1f} s** (light on {_c.light_on_s:.1f} s) |\n"
             f"| Fluorescence left after | {_left} |\n"
             + ("" if _c.dose_j_per_cm2 is None or _lamp_only else
                f"| Light dose, most exposed live cell | **{_c.dose_j_per_cm2:.1f} J/cm²** |\n")
+            + f"| Z step | **{zstack_plan.z_step_um:.2f} µm**, {_verdict} |\n"
             + f"| Axial Nyquist step | {_c.nyquist_step_um:.2f} µm of focus travel{_in_sample} |\n"
         )
         if _c.lens_touches_coverslip:  # always: it would damage the microscope
@@ -2702,9 +2708,11 @@ def _(
             _warnings.append(("warn", ZSTACK_WARNINGS["too_many_frames"].format(
                 frames=_frames, limit=presets.ZSTACK_FRAME_WARNING)))
         if hints_on and _c.undersampled:
-            _warnings.append(("warn", ZSTACK_WARNINGS["undersampled"].format(nyquist_um=_c.nyquist_step_um)))
-        elif hints_on and zstack_plan.z_step_um * presets.ZSTACK_OVERSAMPLING_FACTOR < _c.nyquist_step_um:
-            _warnings.append(("info", ZSTACK_WARNINGS["oversampled"].format(nyquist_um=_c.nyquist_step_um)))
+            _warnings.append(("warn", ZSTACK_WARNINGS["undersampled"].format(
+                step_um=zstack_plan.z_step_um, nyquist_um=_c.nyquist_step_um)))
+        elif hints_on and _oversampled:
+            _warnings.append(("info", ZSTACK_WARNINGS["oversampled"].format(
+                step_um=zstack_plan.z_step_um, nyquist_um=_c.nyquist_step_um)))
     if zstack_plan is not None and not zstack_mode.value:  # always: otherwise the student gets a frame by mistake
         _warnings.insert(0, ("info", ZSTACK_WARNINGS["mode_off"]))
     _set = " · ".join(f"{name}: **{'not set' if z is None else f'{z:+.2f} µm'}**"

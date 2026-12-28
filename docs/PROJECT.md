@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-28 on computer B.*
 
-- **`main`:** everything up to PR #159 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #160 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c).
-- **Open branch:** `fix/151-155-damage-text-shutter`: issues #151 and #155 (§3.1b).
-- **Next:** ask the user: #152 (step size), #153 (slow deep stacks), C2b, C3, U8, the P5-P10 cleanup.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151 and #155).
+- **Open branch:** `fix/152-z-step-readout`: issue #152 (§3.1b).
+- **Next:** #153 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -105,19 +105,21 @@ Phase 3 (education, guided challenges) comes last.
 
 ### 3.1b GitHub issues from *Report a problem* (2026-12-27; ask the user which first)
 
-- [x] **#155** (this branch) Shutter stays closed after a microscope change. *Valid*: the shutter cell starts "Closed"
+- [x] **#155** (PR #160) Shutter stays closed after a microscope change. *Valid*: the shutter cell starts "Closed"
   once a stack or time-lapse has closed it (`get_live_stops() > 0`); `_on_microscope` does not touch it,
   and B9 (§6) does not name the shutter.
   - Check: browser test: acquire a stack, change the microscope, expect "Open (live)" (today: closed).
   - Fix (small): a shutter state set to "Closed" by a finished stack or time-lapse and to "Open (live)"
     by a microscope change; the shutter cell reads it. Add the shutter to B9.
   - Decided (user, 2026-12-28): on a microscope change only (not on a specimen change).
-- [ ] **#152** Show the chosen Z step next to the Nyquist step. *Valid in part*: the step is only the
+- [x] **#152** (this branch) Show the chosen Z step next to the Nyquist step. *Valid in part*: the step is only the
   slider's small value label ("0,5" in a German-locale browser); the planned-stack table lists range,
   planes and the Nyquist step, not the step.
   - Fix (small, part of U8): a row "Step | 0.50 µm (Nyquist 0.28 µm: 1.8x too coarse)", and the step in
     the undersampled / oversampled warnings. Test: the table shows the step and the ratio.
-- [x] **#151** (this branch) Light-damage warning with photobleaching off. *By design, but confusing*: light damage is
+  - Done: a row "Z step | 0.50 µm, 1.8x coarser than the Nyquist step" (or "finer than needed", "within"),
+    texts in `ZSTEP_VERDICTS`; the step in both warnings; a browser assertion.
+- [x] **#151** (PR #160) Light-damage warning with photobleaching off. *By design, but confusing*: light damage is
   always simulated for live cells (§6, phototoxicity 2026-12-08: no toggle), the photobleaching switch
   starts off for every specimen (B8), and no text links the two.
   - Check: mRNA cells, spinning disk, 100x, 50 mW, photobleaching off: the warning appears (from the
@@ -143,6 +145,8 @@ Phase 3 (education, guided challenges) comes last.
     3. Reuse partial sums of the near window between neighbouring planes (0.5 µm steps share most of it).
     4. Move the weak far end of a deep near window into the light-conserving haze, if the image change
        stays invisible (measure first).
+  - Decided (user, 2026-12-28): a speed-up goes into the thick-specimen engine (`SlabImager`), so it serves every
+    thick specimen (worm, bead block, zebrafish), not only the zebrafish; measure on more than one.
   - Not available: threads (single-threaded Pyodide).
 
 ### 3.2 Next candidates (ask the user which)
@@ -205,7 +209,7 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 ## 4. Known problems and open issues
 
-- **GitHub issues:** open #152 and #153 (planned in §3.1b); #151 and #155 fixed on this branch. New reports
+- **GitHub issues:** open #153 (planned in §3.1b); #151 and #155 fixed in PR #160, #152 on this branch. New reports
   arrive through *Report a problem* (F1); put "Closes #nnn" in the PR.
 - **Timing tests:** limits are for computer B (student-class) and widen on slower computers
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
