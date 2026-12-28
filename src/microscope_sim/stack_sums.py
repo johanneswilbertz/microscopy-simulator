@@ -27,6 +27,9 @@ from .point_sources import focus_terms
 from .slab_imaging import CHUNK_PLANES, SlabImager, band_row_index
 
 FINISH_SHARE = 0.05  # share of `progress` for the haze and inverse FFT of each focus (after all chunks)
+# Sums time of one stack plane in one pass, per sums time of a focus image of the live view (chunk drawing
+# apart): zebrafish 63x oil, 19 planes at ~60 um focal depth, one dye: 0.40 s against 0.53 s (DESIGN §4).
+ONE_PASS_SUMS_PER_IMAGE = 0.75
 
 
 def _window(imager: SlabImager, windows: dict, step: int) -> tuple[int, np.ndarray, np.ndarray]:

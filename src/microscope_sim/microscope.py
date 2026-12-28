@@ -39,17 +39,17 @@ from .focus import (
     blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
 )
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 from .imager_cache import ImagerCache, slab_plan
 from .imaging import (
     ImagingSetup, WidefieldImager, gaussian_otfs, otf_defocus_um, otf_table_defocus_um, otf_window, preview_setup,
 )
 from .slab_imaging import (
-    DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, SlabImager,
-    SlabOptics, focus_weights, haze_max_offset, quick_plan, specimen_thickness_um,
+    DEPTH_DETAIL_BUDGET_MB, DEPTH_DETAIL_MIN_PER_DYE_MB, DEPTH_DETAIL_TOTAL_MB, OUT_OF_BAND_CONTRAST, TIMED_IMAGES,
+    SlabImager, SlabOptics, focus_weights, haze_max_offset, quick_plan, specimen_thickness_um,
 )
-from .stack_sums import StackSums
+from .stack_sums import ONE_PASS_SUMS_PER_IMAGE, StackSums
 from .confocal import (
     AIRY_UNIT_FACTOR, ConfocalOptics, pinhole_au_from_um, pinhole_signal_fraction, saturated_signal_fraction,
     saturation_step,
@@ -332,6 +332,7 @@ class VirtualMicroscope:
         # The camera comes from the microscope (`camera_for`); `camera` replaces it (tests).
         # All have 6.5 um pixels: self.camera serves pixel sizes and the digitizer range.
         self._camera_override = camera
+        self._record_s: deque[float] = deque(maxlen=TIMED_IMAGES)  # recent frames' recording time (acquire)
         self.camera = camera or SCMOS_CAMERA
         self.fluorophores = fluorophores
         self._rng = np.random.default_rng(seed)  # new noise every frame, reproducible sequence
@@ -1058,6 +1059,28 @@ class VirtualMicroscope:
                                                          for step in steps}))
         return jobs
 
+    def stack_compute_s(self, frames: list[AcquisitionSettings], planes_um) -> float | None:
+        """Rough time to compute a stack of these frames' thick-specimen images (focus-knob positions
+        `planes_um`) in this runtime: per exact dye drawn by a SlabImager, its estimate from its recent work
+        in the live view (SlabImager.stack_seconds), plus recording each frame (the median time of recent
+        live frames without new focus images). Optics of depths not visited yet are not counted. None if
+        no such image was timed (e.g. a thin specimen: its stacks are quick)."""
+        seconds = {}  # engine id -> its estimate (a dye seen in two channels: one engine)
+        for settings in frames:
+            edges_um = [self._focus_edge_um(replace(settings, focus_um=float(z)))[0] for z in planes_um]
+            for label in self.exact_dyes(settings):
+                setup, stage_um = self._imager_key(settings, label)
+                imager = self._imagers.cached(setup, self.dye_specimen(settings.specimen_name, label),
+                                              self.focus_range_um(settings.specimen_name), stage_um)
+                estimate = imager.stack_seconds(edges_um, ONE_PASS_SUMS_PER_IMAGE) \
+                    if isinstance(imager, SlabImager) else None
+                if estimate is not None:
+                    seconds[id(imager)] = estimate
+        if not seconds:
+            return None
+        record_s = float(np.median(self._record_s)) if self._record_s else 0.0
+        return sum(seconds.values()) + len(planes_um) * len(frames) * record_s
+
     def _stack_window(self, imager: SlabImager, settings: AcquisitionSettings, label: str, step: int):
         """A depth step's window as the imager draws it (depth_slab.StepWindow): its attached one, else the
         built optics trimmed to its detail limit (computed now if they are missing)."""
@@ -1419,13 +1442,17 @@ class VirtualMicroscope:
 
     def acquire(self, settings: AcquisitionSettings, preview: bool = False) -> np.ndarray:
         """Record one noisy 16-bit camera frame (uint16 ADU); `preview`: quick approximate optics."""
+        start_s, computed_s = time.perf_counter(), SlabImager.computed_s
         camera = self.camera_for(settings)
         if not preview and not settings.transmitted:
             self._finish_optics(settings)
         mean_photons = self.mean_photon_image(settings, preview)
         if settings.point_scan and not settings.transmitted:
             mean_photons = self._scanned_mean(settings, mean_photons)
-        return self._record(settings, mean_photons, camera)
+        frame = self._record(settings, mean_photons, camera)
+        if not preview and not settings.transmitted:  # timed for stack_compute_s, without new focus images
+            self._record_s.append(time.perf_counter() - start_s - (SlabImager.computed_s - computed_s))
+        return frame
 
     def _scan_path(self, settings: AcquisitionSettings, picture: np.ndarray) -> list:
         """The last frames of this point-scan view [(time, stage um, clean picture or None)], oldest first,

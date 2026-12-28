@@ -1074,6 +1074,9 @@ ZSTACK_WARNINGS: dict[str, str] = {
     "oversampled": "**Step {step_um:.2f} µm is much finer than needed** (Nyquist step {nyquist_um:.2f} µm): more "
     "planes, light and bleaching without more information.",
 }
+# The planned stack's row for the simulator's own computing time (issue #153; shown from
+# zstack.COMPUTE_SHOWN_S): not part of the microscope's time above it.
+ZSTACK_COMPUTE_ROW = "| Computing (the simulator, not the microscope) | about **{duration}** on this computer |"
 # The planned stack's "Z step" row (issue #152): the chosen step against the axial Nyquist step;
 # {ratio}: step / Nyquist (coarse) or Nyquist / step (fine).
 ZSTEP_VERDICTS: dict[str, str] = {

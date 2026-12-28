@@ -89,7 +89,7 @@ def _():
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_PINHOLE_READOUT, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING,
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE,
-        TRACKS_NOTE, ZSTEP_VERDICTS,
+        TRACKS_NOTE, ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS,
     )
     from microscope_sim.tracking import find_tracks
     from microscope_sim import point_detector, scan
@@ -146,7 +146,7 @@ def _():
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
         kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
         TIME_COLOURS_RGB, TRACKS_VIEW, draw_tracks, find_tracks, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE, TRACKS_NOTE,
-        ZSTEP_VERDICTS,
+        ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS,
     )
 
 
@@ -2658,7 +2658,7 @@ def _(
 
 @app.cell
 def _(
-    ACQUIRE_PLAN, ZSTACK_WARNINGS, ZSTEP_VERDICTS, ZStackPlan, acquire_status, bleaching_on, get_z_bottom, get_z_top, hints_on,
+    ACQUIRE_PLAN, ZSTACK_COMPUTE_ROW, ZSTACK_WARNINGS, ZSTEP_VERDICTS, ZStackPlan, acquire_status, bleaching_on, get_z_bottom, get_z_top, hints_on,
     live_acquire, live_setup, live_zstack, microscope, mo, presets, shutter_open, stack_cost, zstack_mode,
     zstack_step_um, duration_text, interval_text, planned_timelapse_cost, timelapse_blocker, timelapse_mode,
     timelapse_plan,
@@ -2693,7 +2693,10 @@ def _(
         _rows = (
             f"| Range | {zstack_plan.bottom_um:+.2f} to {zstack_plan.top_um:+.2f} µm, **{_c.n_planes} planes** |\n"
             f"| Time | **{_c.duration_s:.1f} s** (light on {_c.light_on_s:.1f} s) |\n"
-            f"| Fluorescence left after | {_left} |\n"
+            # The recorder (cell below) works ~0.4 s of each 0.5 s timer tick: the wait is ~1.25 x the computing.
+            + ("" if _c.compute_s is None else
+               ZSTACK_COMPUTE_ROW.format(duration=duration_text(_c.compute_s * 0.5 / 0.4)) + "\n")
+            + f"| Fluorescence left after | {_left} |\n"
             + ("" if _c.dose_j_per_cm2 is None or _lamp_only else
                f"| Light dose, most exposed live cell | **{_c.dose_j_per_cm2:.1f} J/cm²** |\n")
             + f"| Z step | **{zstack_plan.z_step_um:.2f} µm**, {_verdict} |\n"

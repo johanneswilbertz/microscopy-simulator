@@ -92,7 +92,7 @@ sample: depth.py (ballistic share per plane, the scattered glow in widefield).
 import hashlib
 import math
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -143,6 +143,7 @@ EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imagin
 EXACT_CHEAP_MB = 150.0
 PREFETCH_PIECE_PLANES = 64  # near planes added to a prefetched image per step of work
 IMAGE_CACHE_SIZE = 16  # focus images kept (1 MB each; recomputing one takes ~0.1 s)
+TIMED_IMAGES = 8  # recent focus images and chunk drawings timed for `stack_seconds` (median)
 QUICK_HAZE_NODE_SPACING = 0.15  # previews: coarser haze defocus nodes, all geometric
 PREFETCH_REACH = IMAGE_CACHE_SIZE // 2 - 2  # focus positions prefetched on each side (they must stay cached)
 CUTOFF_MARGIN_BINS = 2  # frequency bins kept beyond the optical cutoff (numerical OTF tails < 2e-4)
@@ -562,6 +563,8 @@ def focus_weights(specimen: Specimen):
 class SlabImager:
     """Widefield images of a thick specimen (same use as imaging.WidefieldImager)."""
 
+    computed_s = 0.0  # all SlabImagers' time computing focus images (VirtualMicroscope.acquire leaves it out)
+
     def __init__(self, setup: ImagingSetup, specimen: Specimen, plan: SlabPlan,
                  focus_range_um: tuple[float, float] | None = None,
                  stage_xy_um: tuple[float, float] = (0.0, 0.0), optics: "SlabOptics | None" = None) -> None:
@@ -595,6 +598,10 @@ class SlabImager:
         self._haze_first, self._haze_otfs = optics.haze_first, optics.haze_otfs
         self._image_cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._stack_images: dict[float, np.ndarray] = {}  # focus um -> image, a Z-stack's (keep_stack_images)
+        self._work_s = 0.0  # sums time since the last finished focus image (chunk drawing not counted)
+        self._image_s: deque[float] = deque(maxlen=TIMED_IMAGES)  # sums time of recent focus images
+        self._draw_s: deque[float] = deque(maxlen=TIMED_IMAGES)  # time of recent chunk drawings
+        self._drawn_s = 0.0  # time of all chunk drawings (subtracted from the sums time)
         self._partial: tuple[int, np.ndarray, int] | None = None  # (k, near sum so far, planes added): prefetch
         self._depth: tuple[np.ndarray, float] | None = None  # (step travel waves, focal plane um per wave)
         self._steps: dict = {}  # depth step -> its depth_slab.StepWindow (the part of its window drawn here)
@@ -862,7 +869,10 @@ class SlabImager:
             return self._chunks[index]
         if index in self._chunks:  # widened: leave room for the next few focus steps
             band = min(self._top, max(band, int(math.ceil(self._chunks[index][0] * CHUNK_BAND_GROWTH))))
+        start_s = time.perf_counter()
         self._chunks[index] = (band, *_pack(self._chunk_spectra(self._specimen, index, band, bool(self._exact_beads))))
+        self._draw_s.append(time.perf_counter() - start_s)
+        self._drawn_s += self._draw_s[-1]
         self._chunks.move_to_end(index)
         self._evict_chunks(keep=index)
         return self._chunks[index]
@@ -1001,6 +1011,31 @@ class SlabImager:
         if k in self._image_cache:
             self._image_cache.move_to_end(k)
             return self._image_cache[k]
+        start_s, drawn_s = time.perf_counter(), self._drawn_s
+        image = self._compute_at_lattice(k, max_planes)
+        elapsed_s = time.perf_counter() - start_s
+        SlabImager.computed_s += elapsed_s
+        self._work_s += elapsed_s - (self._drawn_s - drawn_s)
+        if image is not None:
+            self._image_s.append(self._work_s)
+            self._work_s = 0.0
+        return image
+
+    def stack_seconds(self, focus_um: list[float], sums_per_image: float) -> float | None:
+        """Rough time to sum these focus images in one pass (stack_sums.py), from this imager's recent work
+        (measured where the simulator runs: in the browser, the browser's speed): per image `sums_per_image`
+        x the median sums time of a recent focus image, plus each chunk the stack spans drawn once (the
+        window at the last focus plus the stack's range) x the median drawing time. None before any image
+        was computed here."""
+        if not self._image_s or self._center is None or not self._has_steps(self._center):
+            return None
+        span = int(round((max(focus_um) - min(focus_um)) / self.setup.z_step_um))
+        chunks = len(self._chunks_for(self._center)) + span / CHUNK_PLANES
+        draw_s = float(np.median(self._draw_s)) if self._draw_s else 0.0
+        return len(focus_um) * sums_per_image * float(np.median(self._image_s)) + chunks * draw_s
+
+    def _compute_at_lattice(self, k: int, max_planes: int | None) -> np.ndarray | None:
+        """The work of `_image_at_lattice` for an image not in the cache."""
         self._center = k
         for step, _ in self._pairs(k):
             if step and step not in self._steps and self.step_provider is not None:
