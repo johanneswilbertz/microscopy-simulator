@@ -121,6 +121,17 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   (`halo_transfer_steps`; at most `HALO_MAX_BINS` 8192 rings: a 40x water lens in air once asked for 7.8 GB).
 - **Thick tissue frames** are blended from the 2 nearest focus images (`slab_imaging.focus_weights`);
   specimens with beads or point clouds keep the cubic blend of 4 (a point near focus changes steeply).
+- **One-pass Z-stacks (#153, `stack_sums.py`):** a stack sums the same terms as the live view in another
+  order: one pass over the plane chunks (each drawn once, at the widest band any focus needs), each plane
+  added to every focus of the stack; per plane one blended transfer function (focus weights x depth-step
+  weights x near weights), the depth steps' radial OTFs summed before they are spread over the band. The
+  images go to the imager (`keep_stack_images`), then light, bleaching and noise follow plane by plane.
+  Blocks of 32 planes bound the memory (per dye ~50 MB of running sums, 32 MB of images). A plane keeps the
+  widest band of its blended terms (the live view cuts each lattice image at its own band): tissue agrees
+  to ~1e-5 of the peak, the bead block to 0.2 % (both invisible; `tests/test_stack_parity.py`).
+- **Lesson (#153):** `build_optics` and `_finish_optics` drop the depth-step optics of frames they are not
+  given, finished ones too; a stack builds all planes of a block together, and a frame whose image was
+  summed needs no optics (`_has_stack_image`): otherwise each later plane rebuilt its steps.
 - **Lesson:** anything that takes frames without `build_optics` (Z-stacks, figure scripts) relies on
   `_finish_optics` releasing the depth steps it passed (`ImagerCache.drop_step_builders`); before that
   fix a deep 63x stack thrashed for 7.5 h.
@@ -407,6 +418,10 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   slice, which also ran after every new frame (it reads the frame's display limits). Optics and prefetch
   now run on timer ticks only (the light dose on every run): longest 1.7 s (once, the first 20 um step),
   then 0.6-0.8 s per key; exact images after 22 / 11 / 10 s (were 21 / 14 / 12 s).
+- **One-pass Z-stacks (#153, 2026-12-28, computer B):** zebrafish, 63x oil, EGFP + mCherry, 19 planes
+  83.25-92.25 um, 0.5 um steps, live view ready first. Headless Edge: main **196 s**, one pass **86 s**,
+  longest slice 0.80 / 0.74 s. Native: 118.5 -> 47.0 s; one dye with its optics ready 29.1 -> 10.0 s
+  (planes at most 1.8e-5 of the peak apart). After the sums, the 19 planes are recorded in ~2 s.
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

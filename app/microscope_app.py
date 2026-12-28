@@ -2937,6 +2937,7 @@ def _(
     elif _recorder is not None:
         _total = _recorder.plan.n_planes
         if acquire_cancel.widget.clicks > acquire_job["cancels"]:
+            _recorder.cancel()  # frees the images summed for the stack
             acquire_job.update(recorder=None, job=None)
             acquire_cancel.widget.shown = False
             acquire_status["feedback"] = mo.callout(mo.md(ACQUIRE_PLAN["cancelled"].format(
@@ -2952,9 +2953,12 @@ def _(
             save_acquisition(_recorder.result(), _job)
         else:
             _left_s = _recorder.seconds_left()
-            acquire_status["feedback"] = mo.md(ACQUIRE_PLAN["recording"].format(
-                done=_recorder.planes_done, total=_total,
-                left="" if _left_s is None else ACQUIRE_PLAN["time_left"].format(time_s=_left_s))).text
+            _left = "" if _left_s is None else ACQUIRE_PLAN["time_left"].format(time_s=_left_s)
+            acquire_status["feedback"] = mo.md(
+                ACQUIRE_PLAN["computing"].format(first=_recorder.summing_planes[0], last=_recorder.summing_planes[1],
+                                                 total=_total, percent=100.0 * _recorder.fraction_done(), left=_left)
+                if _recorder.computing else
+                ACQUIRE_PLAN["recording"].format(done=_recorder.planes_done, total=_total, left=_left)).text
             live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
         live_clock["t"] = time.monotonic()  # the recorder runs the sample's clock itself
     return
