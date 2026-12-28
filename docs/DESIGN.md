@@ -497,15 +497,25 @@ TIFF with the interval; cost shown first as for stacks; an "Acquire as time-laps
   (`result(stopped=True)`). Results: frame slider, max projection over time, kymograph (each frame a
   band of `kymograph_rows_per_frame` display rows). Browser, computer B: 30 frames at 0.5 s took 15 s
   (real time); 5 frames at 1 s ~4 s.
-- **Tracks coloured by time (T1c),** like Fiji's Temporal-Color Code: brightness = the max over time
-  stretched by the display levels; colour = the time of the brightest frame (argmax, cached per
-  time-lapse as `display.peak_time_fraction`), blue (0.15, 0.45, 1.0) through grey-blue to yellow
-  (1.0, 0.84, 0.12): distinct for red-green colour blindness, and no stop is dark, so early tracks stay
-  visible on black. One channel only (alone or the only one); a merge keeps the channel colours; Hi/Lo
-  does not apply. Limit: in pixels with only camera noise the argmax is random, so weak signal speckles
-  in colour (as noise speckles in grey); raising the black level hides it. Replay: the frame slider keeps
-  the keyboard focus, so ← / → steps frames, not the focus drive; browser, computer B: ~0.5 s per step,
-  fast presses are merged.
+- **Approximate tracks (T1c, `tracking.py`),** drawn on the max projection over time dimmed to 40 %:
+  - Detection per frame: band pass (Gaussian σ 1 px minus a σ ≈ 6 px background made of two box
+    filters); local maxima (5 × 5) above 5 × the local noise (1.4826 × MAD in 32 px blocks, so the
+    noisier MCP-NLS nucleus gives no false spots); 3 × 3 centroid.
+  - Linking: greedy nearest pairs between consecutive frames within `TRACK_MAX_JUMP_UM` = 1 µm, each
+    spot once; no gap closing; tracks under 3 frames dropped. Cytoplasmic mRNAs (D = 0.1 µm²/s) move
+    √(4DΔt) ≈ 0.2 µm in 0.1 s, 0.9 µm in 2 s: at 2 s the links mix up (visible as a tangle), the lesson.
+  - Colour: the step from frame k to k + 1 has frame k's time on one scale for the series, blue
+    (0.15, 0.45, 1.0) through grey-blue to yellow (1.0, 0.84, 0.12): colour-blind safe, no dark stop.
+  - One channel only (alone or the only one); a merge shows the max projection in channel colours.
+    The note under the picture says the tracks are approximate (TrackMate does better).
+  - Cost: ~20 ms per frame natively; browser, computer B: 50 frames shown 2.4 s after choosing the view
+    (once per channel, then kept), so ~25 s for 600 frames.
+  - Replay: the frame slider keeps the keyboard focus, so ← / → steps frames, not the focus drive;
+    ~0.5 s per step, fast presses are merged.
+  - *Show tracks* (T1d, after trying it: drawn tracks alone give no feedback to the data): the tracks
+    half transparent (`TRACK_OVERLAY_OPACITY` 0.5) over the single frame, with a marker on the colour bar
+    at the frame's time, so stepping through the frames shows each spot moving along its track; off by
+    default. Browser, computer B, 63x, 1 mW, 50 frames: ~170-180 tracks, shown 1.9 s after switching on.
 
 ### 5.3 C3: microscope choice at start-up
 

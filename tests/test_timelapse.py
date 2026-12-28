@@ -192,16 +192,3 @@ def test_a_stopped_time_lapse_keeps_its_frames_and_the_live_view_gets_the_latest
     series = recorder.result(stopped=True)
     assert series.frames_adu["Camera"].shape[0] == 2 and np.allclose(series.times_s, [0.0, 10.0])
     assert series.duration_s == pytest.approx(10.0 + CYCLE_S) and series.wall_s == pytest.approx(13.0 + CYCLE_S)
-
-
-def test_the_track_view_colours_each_pixel_by_the_time_of_its_brightest_frame():
-    from microscope_sim.display import TIME_COLOURS_RGB, peak_time_fraction, time_coded_rgb, time_colour
-    frames = np.full((3, 2, 2), 100, dtype=np.uint16)
-    frames[0, 0, 0] = frames[2, 1, 1] = 1100  # a spot early (top left) and late (bottom right)
-    assert peak_time_fraction(frames)[0, 0] == 0.0 and peak_time_fraction(frames)[1, 1] == 1.0
-    rgb = time_coded_rgb(frames.max(axis=0), peak_time_fraction(frames), 100.0, 1100.0)
-    assert np.allclose(rgb[0, 0] / 255.0, TIME_COLOURS_RGB[0], atol=0.01)  # early: blue
-    assert np.allclose(rgb[1, 1] / 255.0, TIME_COLOURS_RGB[-1], atol=0.01)  # late: yellow
-    assert rgb[0, 1].max() == 0  # background at the black level: black
-    assert np.allclose(time_colour(0.5), TIME_COLOURS_RGB[1])
-    assert min(0.3 * r + 0.59 * g + 0.11 * b for r, g, b in TIME_COLOURS_RGB) > 0.35  # no dark colour on black
