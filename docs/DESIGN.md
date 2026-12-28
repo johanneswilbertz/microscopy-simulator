@@ -103,6 +103,12 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   (`slab_imaging.py`, `imager_cache.py`); the exact engine is kept while it needs ≤ 150 MB per dye
   (`EXACT_CHEAP_MB`). Haze spectra are built in 32-plane float32 blocks cropped to the optical band.
   A thin dye in a thick specimen is sized by the whole focus range (`engine_depth_um`).
+- **Haze table speed (#153 step 3):** the coverslip haze nodes still in the diffraction regime are
+  computed 16 at a time through one Debye integral (`_diffraction_transfers`; each PSF ends at its own
+  reach; < 1e-5 from one by one). The geometric OTF is set to 0 beyond f |dz| where only the pupil
+  edge's ringing is left, below `GEOMETRIC_RINGING` 1e-5 (bound from the asymptotic J1 tail,
+  `_ringing_limit`); its integral grew with f |dz|. Together: one dye's coverslip optics 13.1 -> 1.7 s
+  native (63x oil), tables within 1.7e-5 of the peak.
 - **B22 depth aberration:** Gibson-Lanni pupil phase minus best focus when the lens medium differs
   from the sample; usable NA ≤ 0.98 n_sample; exact PSFs at depth steps of equal aberration growth
   (~17 steps for 63x oil in water), blended between steps, attached to one imager per dye; best-focus
@@ -432,6 +438,13 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   61.5 um, 16 planes 61.5-69 um. Headless Edge: shown ~23 s, Acquire to Results 26 s (sums 19 s, recording
   3-4 s, timer pauses ~4 s); runs differ by ~30 % with the live images timed. Native: 63x oil, 2 colours,
   19 planes: 46.3 s estimated vs 43.1 s; 40x W 29.7 vs 30.9 s; worm 63x 36.8 vs 39.6 s.
+- **Optics building (#153 step 3, 2026-12-28, computer B, headless Edge):** zebrafish, 40x dry, then
+  63x oil (GFP), focus walked 1.5 -> 81.5 um in 20 um steps. Coverslip optics in all 30 -> 7.6 s;
+  waits for the exact image 1 / 45 / 25 / 33 s -> 21 / 18 / 25 / 34 s (sum 104 -> 98 s; where the
+  work lands varies between runs). Depth-step optics now dominate (~11-17 s per 20 um, ~0.9 s native
+  per step): their integral needs the samples of hundreds of waves of aberration, and scipy's J0 is
+  already faster than its asymptotic form in numpy (0.21 vs 0.67 s on a 931 x 6704 matrix). Ready-made
+  tables were dropped: ~2 GB for the teaching microscope alone (user, 2026-12-28).
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

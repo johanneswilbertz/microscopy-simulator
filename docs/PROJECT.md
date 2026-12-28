@@ -19,8 +19,8 @@ in the [README](../README.md).
 
 - **`main`:** everything up to PR #161 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1 and 2).
-- **Open branch:** `feat/153-stack-compute-estimate`: #153 step 2b (§3.1b).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1, 2 and 2b).
+- **Open branch:** `perf/153-faster-optics`: #153 step 3 (§3.1b).
 - **Next:** #153 steps 3-5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
@@ -142,11 +142,13 @@ Phase 3 (education, guided challenges) comes last.
        progress by chunk, cancel between chunks. Unbleached dye images first, then light, bleaching and
        noise plane by plane as now. Built: in blocks of 32 planes (browser memory); browser, the reported
        stack 196 -> 86 s (DESIGN §4).
-    2b. [x] **Estimated compute time before Acquire** (this branch; user, 2026-12-28): a "Computing" row in
+    2b. [x] **Estimated compute time before Acquire** (PR #164; user, 2026-12-28): a "Computing" row in
        the Z-stack table from 5 s on, from the live view's measured sums per focus image x planes x 0.75,
        chunk drawings, frame recording, x 1.25 for the app's timer (DESIGN §4: browser ~23 vs 26 s).
-    3. **B. Ready-made optics tables** for the default settings, built in GitHub Actions like the slab
-       plans and fetched per depth step (0.3-1.3 MB each); other settings computed live.
+    3. [x] **B. Faster optics building** (this branch), instead of ready-made tables (~2 GB for the
+       teaching microscope alone, Pages allows 1 GB; user, 2026-12-28): widefield haze nodes batched,
+       geometric ringing below 1e-5 skipped; coverslip optics ~4x faster in the browser (DESIGN §2.2, §4).
+       Depth-step optics stay (the slowest part of deep views now).
     4. **Display:** raw 16-bit channels to one canvas widget (contrast, merge, thumbnails there; ~95 of
        205 ms per 3-channel frame; not built).
     5. **C. Compiled kernel** (optional, numpy stays the fallback; adds a clang build step: ask first).
@@ -168,6 +170,10 @@ Phase 3 (education, guided challenges) comes last.
   switch behind *Show all* (ask then).
 - [x] **C1c** — line-time skew of moving samples (#159): the stage moved during a slow point scan shears
   the picture (user's choice, 2026-12-28; DESIGN §5.4).
+- [ ] **G1** — adjustable camera gain (user, 2026-12-28): today only binning can be chosen on the
+  camera. A gain setting (e.g. the sCMOS's high / low gain modes: e- per grey level vs full well and
+  read noise) would teach the dynamic range vs read noise trade-off; the PMT gain exists already. Plan
+  when chosen.
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
