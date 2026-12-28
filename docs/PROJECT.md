@@ -103,6 +103,48 @@ Phase 3 (education, guided challenges) comes last.
   key, 1.7 s at most, exact images as fast.
 - Out of scope: generation keys (single-threaded Pyodide), package restructure, physics changes.
 
+### 3.1b GitHub issues from *Report a problem* (2026-12-27; ask the user which first)
+
+- [ ] **#155** Shutter stays closed after a microscope change. *Valid*: the shutter cell starts "Closed"
+  once a stack or time-lapse has closed it (`get_live_stops() > 0`); `_on_microscope` does not touch it,
+  and B9 (§6) does not name the shutter.
+  - Check: browser test: acquire a stack, change the microscope, expect "Open (live)" (today: closed).
+  - Fix (small): a shutter state set to "Closed" by a finished stack or time-lapse and to "Open (live)"
+    by a microscope change; the shutter cell reads it. Add the shutter to B9.
+  - Ask: also on a specimen change? Also when the student closed it by hand? (Opening doses live cells.)
+- [ ] **#152** Show the chosen Z step next to the Nyquist step. *Valid in part*: the step is only the
+  slider's small value label ("0,5" in a German-locale browser); the planned-stack table lists range,
+  planes and the Nyquist step, not the step.
+  - Fix (small, part of U8): a row "Step | 0.50 µm (Nyquist 0.28 µm: 1.8x too coarse)", and the step in
+    the undersampled / oversampled warnings. Test: the table shows the step and the ratio.
+- [ ] **#151** Light-damage warning with photobleaching off. *By design, but confusing*: light damage is
+  always simulated for live cells (§6, phototoxicity 2026-12-08: no toggle), the photobleaching switch
+  starts off for every specimen (B8), and no text links the two.
+  - Check: mRNA cells, spinning disk, 100x, 50 mW, photobleaching off: the warning appears (from the
+    code: `illuminate` always adds the dose; the warning depends only on the hints switch).
+  - Options: (a) say it: the warning and the photobleaching help add "light damage is simulated even with
+    photobleaching off: living cells always receive the dose" (smallest, keeps the lesson); (b) start
+    photobleaching on for live specimens (the 2026-12-08 plan, later replaced by B8); (c) one switch for
+    both (loses the always-on damage lesson). Recommended (a); ask.
+- [ ] **#153** A small deep Z-stack takes minutes (zebrafish, 63x oil, ~88 µm, 19 planes x 2). *Valid,
+  known* (U14 / U15, §3.4): at 80-100 µm a 63x oil plane of 2 colours costs ~15-17 s in the browser, so
+  19 planes take ~5 min (a real microscope: ~4 s). Oil into water needs a deep exact near window
+  ([−30, +12] µm at 60 µm) summed for every frame.
+  - Check first: reproduce in headless Edge with the reported settings; split each slice's time into
+    optics (depth steps, `plan_slab`) and frame sums; compare the 40x/1.20 W (matched medium, small window).
+  - Strategies, cheapest first:
+    1. Say it before Acquire: an estimated compute time in the planned-stack table, from the measured cost
+       per frame at that depth ("about 5 min in this browser"), and that the water lens is faster and
+       sharper at depth (a lesson, not only a wait).
+    2. All planes of a stack as one convolution along z: within a depth step the PSF is shift-invariant,
+       so the planes follow from one FFT along z per spatial frequency instead of a window sum per plane
+       (N log N instead of N x window); blend between depth steps as now. Must match today's frames
+       (≤ 0.1 % rms).
+    3. Reuse partial sums of the near window between neighbouring planes (0.5 µm steps share most of it).
+    4. Move the weak far end of a deep near window into the light-conserving haze, if the image change
+       stays invisible (measure first).
+  - Not available: threads (single-threaded Pyodide).
+
 ### 3.2 Next candidates (ask the user which)
 
 - [ ] **C2b** (optional) — spinning-disk stripes at exposures shorter than ~2 disk sweeps; a disk bypass
@@ -136,7 +178,7 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
 - [ ] **U14 / U15** Deep stacks and focusing: re-measured after Phase 1 (DESIGN §4, full browser speed
   test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
-  arrives 50-80 s after the focus gets there (was 11-24 min). Further work only if the user wants it.
+  arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 asks for it: plan in §3.1b.
 - [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
   window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
   Check whether it is visible before changing anything.
@@ -162,8 +204,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 ## 4. Known problems and open issues
 
-- **GitHub issues:** none open (#119 closed by G4, #134). New reports arrive through *Report a problem* (F1);
-  put "Closes #nnn" in the PR.
+- **GitHub issues:** four open (#151, #152, #153, #155), each checked and planned in §3.1b. New reports
+  arrive through *Report a problem* (F1); put "Closes #nnn" in the PR.
 - **Timing tests:** limits are for computer B (student-class) and widen on slower computers
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
 - **Memory in the full native run** (computer A): the zebrafish conservation test can run out of
