@@ -129,6 +129,12 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   Blocks of 32 planes bound the memory (per dye ~50 MB of running sums, 32 MB of images). A plane keeps the
   widest band of its blended terms (the live view cuts each lattice image at its own band): tissue agrees
   to ~1e-5 of the peak, the bead block to 0.2 % (both invisible; `tests/test_stack_parity.py`).
+- **Stack computing estimate (#153 2b, `stack_compute_s`):** measured where the simulator runs, so it is
+  the student's own speed. Per thick-specimen dye: planes x 0.75 x the median sums time of its recent live
+  focus images (`ONE_PASS_SUMS_PER_IMAGE`) + the chunks of the live window and the stack's span x their
+  median drawing time; plus planes x channels x the median recording time of recent live frames (new focus
+  images left out). The app shows it x 1.25 (the recorder works ~0.4 s per 0.5 s timer tick) from 5 s on.
+  Not counted: optics of depths not visited yet.
 - **Lesson (#153):** `build_optics` and `_finish_optics` drop the depth-step optics of frames they are not
   given, finished ones too; a stack builds all planes of a block together, and a frame whose image was
   summed needs no optics (`_has_stack_image`): otherwise each later plane rebuilt its steps.
@@ -422,6 +428,10 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   83.25-92.25 um, 0.5 um steps, live view ready first. Headless Edge: main **196 s**, one pass **86 s**,
   longest slice 0.80 / 0.74 s. Native: 118.5 -> 47.0 s; one dye with its optics ready 29.1 -> 10.0 s
   (planes at most 1.8e-5 of the peak apart). After the sums, the 19 planes are recorded in ~2 s.
+- **Stack computing estimate (#153 2b, 2026-12-28, computer B):** zebrafish, 40x dry, GFP, focus walked to
+  61.5 um, 16 planes 61.5-69 um. Headless Edge: shown ~23 s, Acquire to Results 26 s (sums 19 s, recording
+  3-4 s, timer pauses ~4 s); runs differ by ~30 % with the live images timed. Native: 63x oil, 2 colours,
+  19 planes: 46.3 s estimated vs 43.1 s; 40x W 29.7 vs 30.9 s; worm 63x 36.8 vs 39.6 s.
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

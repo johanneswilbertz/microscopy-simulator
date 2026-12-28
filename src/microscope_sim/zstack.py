@@ -39,6 +39,7 @@ from .scan import PIEZO_SETTLE_S
 
 Schedule = list[tuple[AcquisitionSettings, float]]  # (light path, duty), see channels.illumination_schedule
 SUMS_SHARE = 0.9  # share of a thick stack's computing time in the one-pass sums (the rest: recording the planes)
+COMPUTE_SHOWN_S = 5.0  # a stack's estimated computing time is shown from this long (stack_cost)
 SUMS_BLOCK_PLANES = 32  # planes summed together: per dye ~50 MB of running sums and 32 MB of images (browser memory)
 
 
@@ -79,6 +80,7 @@ class ZStackCost:
     nyquist_step_um: float  # largest Z step without axial aliasing (focus-drive travel, like the step)
     undersampled: bool  # the step is larger than nyquist_step_um
     lens_touches_coverslip: bool  # a plane drives the objective into the coverslip
+    compute_s: float | None = None  # the simulator's estimated time to compute it (None: < COMPUTE_SHOWN_S or not timed)
 
 
 @dataclass(frozen=True)
@@ -170,11 +172,19 @@ def stack_cost(
     nyquist_um = axial_nyquist_step_for(microscope, acquisitions)
     touches = any(microscope.lens_touching(replace(s, focus_um=float(z)))
                   for s in acquisitions.values() for z in (plan.bottom_um, plan.top_um))
+    lit = [s for s in acquisitions.values() if shutter_open and not s.transmitted]
     return ZStackCost(
         plan.n_planes, stack_duration_s(plan.n_planes, cycle_s, z_step_settle_s(acquisitions)), lit_s, remaining,
         dose,
         nyquist_um, plan.z_step_um > nyquist_um * (1 + 1e-9), touches,
+        _shown_compute_s(microscope, lit, plan),
     )
+
+
+def _shown_compute_s(microscope: VirtualMicroscope, lit: list[AcquisitionSettings], plan: ZStackPlan) -> float | None:
+    """The estimated computing time of a stack of these lit frames, if at least COMPUTE_SHOWN_S."""
+    seconds = microscope.stack_compute_s(lit, plan.planes_um) if lit else None
+    return seconds if seconds is not None and seconds >= COMPUTE_SHOWN_S else None
 
 
 class ZStackRecorder:
