@@ -668,18 +668,20 @@ HELP: dict[str, HelpEntry] = {
         label="Frame",
         physics="Chooses which time point of the recorded series is shown; its time is in the caption. No "
         "light reaches the sample while you browse.",
-        image="Step through the frames to follow single spots; the numbers below describe the frame shown.",
+        image="Replay the movie by dragging the slider, or click it and step with the ← / → keys; follow single "
+        "spots along their tracks. The numbers below describe the frame shown.",
         trade_offs="Later frames can be dimmer because earlier ones bleached the sample. Compare frames with "
         "fixed (Manual) display levels: Auto contrast hides the fading.",
     ),
     "results_series_view": HelpEntry(
         label="View",
-        physics="Single frame: one time point. Max intensity projection: every pixel takes its brightest value "
-        "over all frames. Kymograph: one image row (the yellow line) through time, time downwards.",
-        image="In the projection a moving spot draws its track, a still one stays a dot. In the kymograph a "
-        "still spot is a vertical line, a moving one a slanted or wandering line, a bleaching one fades.",
-        trade_offs="A projection mixes all times: crossing tracks look joined. A kymograph shows only what "
-        "crosses its row: move the line to follow other spots.",
+        physics="Single frame: one time point. Tracks: every pixel takes its brightest value over all frames, "
+        "coloured by when it was brightest (blue early, yellow late; one channel). Kymograph: one image row "
+        "(the yellow line) through time, time downwards.",
+        image="In Tracks a moving spot draws its path from blue to yellow; a still one stays a dot of one "
+        "colour. In the kymograph a still spot is a vertical line, a moving one a slanted or wandering line.",
+        trade_offs="Tracks mix all times: crossing paths look joined. With weak signal, camera noise gets "
+        "random colours: raise the black level. A channel merge keeps channel colours. A kymograph shows one row.",
     ),
     "results_kymograph_row": HelpEntry(
         label="Kymograph line (image row)",
