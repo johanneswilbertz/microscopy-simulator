@@ -17,12 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-28 on computer B.*
 
-- **`main`:** everything up to PR #157 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #158 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b).
-- **Open branch:** `feat/t1d-approximate-tracks`: T1d, approximate tracks coloured by frame time.
-- **Next:** the user tries the tracks; then T1 is done. Then **C1c** first (user, 2026-12-28), the fixes for
-  #151 and #155 (decided, §3.1b) later.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done).
+- **Open branch:** `feat/c1c-line-time-skew`: C1c, the stage shear of the point-scanning confocal.
+- **Next:** after C1c the fixes for #151 and #155 (decided, §3.1b).
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -150,13 +149,14 @@ Phase 3 (education, guided challenges) comes last.
 
 - [ ] **C2b** (optional) — spinning-disk stripes at exposures shorter than ~2 disk sweeps; a disk bypass
   switch behind *Show all* (ask then).
-- [ ] **C1c** — line-time skew of moving samples (after T1/N1).
+- [ ] **C1c** — line-time skew of moving samples: **this branch**, the stage moved during a slow point scan
+  shears the picture (user's choice, 2026-12-28; DESIGN §5.4).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
-- [ ] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
+- [x] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
   projection over time, kymograph, TIFF with the interval. T1a engine (#149), T1b app (#150, #154);
-  T1c (#156): replay with the frame slider; **T1d** (this branch): approximate tracks coloured by frame time, also over the single frame. Prerequisite for C1c. (S-M)
+  T1c (#156): replay with the frame slider; T1d (#158): approximate tracks coloured by frame time, also over the single frame. Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,

@@ -528,7 +528,21 @@ is in view. Recommended: one app with a start-up chooser (lazy engines), optiona
 ### 5.4 C2b and C1c
 
 - C2b: stripes when the exposure is shorter than ~2 disk sweeps; a disk bypass (widefield) switch.
-- C1c: each line is taken at another time, so moving samples (N1) come out skewed (after T1/N1).
+- **C1c (line time skew, built 2026-12-28; the user chose the stage shear):** each line is scanned at its
+  own time, top line first (`scan.line_times_s`). The mRNAs already got their line's time in N1a, but a
+  spot spans 3-5 lines scanned within milliseconds (it moves ~0.01-0.05 µm meanwhile): invisible. What
+  shows it is the stage moved during a slow scan.
+  - Model: a scan clock advances with `let_time_pass` (the live view passes the wall time); each
+    point-scan view keeps its stage path, the positions of its live frames within one frame time (at
+    most 64) with clean pictures for at most 8 (the newest and older ones spread over the move). The
+    stage moves in straight lines between them; line r reads, bilinearly, the newest picture that
+    covers its view (`scan.scanned_while_moving`; two pictures cover a straight move). Detector noise is
+    added afterwards, as for any frame. A still stage returns the frame unchanged.
+  - Not modelled: skew along a line (pixels microseconds apart), the bidirectional scan's alternating
+    direction, the extra time of line averaging within a line (all inside the line's time).
+  - Seen (native, cytoskeleton, 40x, 8 µs: 2.2 s per frame, frames every 0.3 s): a 20 µm/s drag leans the
+    cells by ~44 µm across the field (x) or squeezes them (y); 5 µm/s gives a slight lean (11 µm).
+    Cost: ~24 ms per frame natively while the stage moves (8 pictures), nothing when it is still.
 
 ## 6. Verified behaviour (regression list, bug hunt 2026-12-14)
 

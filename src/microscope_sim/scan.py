@@ -25,7 +25,17 @@ compare pixel for pixel.
 - **Light dose:** the laser lights the sample only while pixels are recorded. The fraction of the
   frame time it is on is `scan_duty`; per frame the sample gets pixels x lines x dwell x averaging
   of light (`lit_time_ms`), spread evenly over the scanned square.
+- **Line time skew** (C1c): the lines are recorded one after another, top line first, so a frame
+  is not a snapshot: line r shows the sample at its own time (`line_times_s`). Whatever moves while
+  the scan passes is drawn at a different place in each line: a stage moved during a slow scan
+  shears the picture sideways (x) or stretches or squeezes it (y) (`scanned_while_moving`).
+  Single mRNAs are recorded at their line's time too (mrna.py); a spot spans only a few lines,
+  scanned within milliseconds, so its own skew is invisible. Within a line the pixels follow each
+  other in microseconds: no skew along a line, in either scan direction.
 """
+
+import numpy as np
+from scipy import ndimage
 
 from .presets import IMAGE_SIZE_PX
 
@@ -71,3 +81,35 @@ def scan_duty(pixel_dwell_us: float, pixels: int = IMAGE_SIZE_PX, bidirectional:
 def frames_per_s(pixel_dwell_us: float, averaging: int = 1, bidirectional: bool = False) -> float:
     """Frame rate of the full field (the student's readout)."""
     return 1000.0 / frame_time_ms(pixel_dwell_us, averaging, bidirectional=bidirectional)
+
+
+def line_times_s(frame_time_s: float, end_s: float, lines: int = IMAGE_SIZE_PX) -> np.ndarray:
+    """When each line of a frame ending at end_s is scanned (its middle), top line first:
+    t_r = end - T (1 - (r + 0.5) / N) for frame time T and N lines (averaged lines included)."""
+    return end_s - frame_time_s * (1.0 - (np.arange(lines) + 0.5) / lines)
+
+
+def scanned_while_moving(pictures: list[np.ndarray], offsets_px: list[tuple[float, float]],
+                         line_offsets_px: np.ndarray) -> np.ndarray:
+    """A point-scan frame while the stage moves (C1c), from clean pictures of the same view at the
+    stage positions of the last frames: pictures[0] now, then older ones. Picture i's pixel p shows
+    what pixel p + offsets_px[i] (rows, cols) of the current picture shows (offsets_px[0] = (0, 0)).
+    line_offsets_px (lines, 2): where each line's view lies in the current picture's pixels (the
+    stage at that line's time minus the stage now, in pixels). Each pixel is read, bilinearly, from
+    the newest picture that covers it (a straight move between two frames is covered by those two);
+    pixels no picture covers take the nearest edge of the oldest."""
+    n_rows, n_cols = pictures[0].shape
+    rows = np.broadcast_to(np.arange(n_rows, dtype=np.float32)[:, None] + line_offsets_px[:, :1], (n_rows, n_cols))
+    cols = np.arange(n_cols, dtype=np.float32)[None, :] + line_offsets_px[:, 1:2]
+    result = np.empty((n_rows, n_cols), dtype=np.float32)
+    filled = np.zeros((n_rows, n_cols), dtype=bool)
+    for picture, (d_row, d_col) in zip(pictures, offsets_px):
+        r, c = rows - np.float32(d_row), cols - np.float32(d_col)
+        inside = ~filled & (r >= 0) & (r <= n_rows - 1) & (c >= 0) & (c <= n_cols - 1)
+        if inside.any():
+            result[inside] = ndimage.map_coordinates(picture, [r[inside], c[inside]], order=1)
+        filled |= inside
+    if not filled.all():
+        r, c = rows - np.float32(offsets_px[-1][0]), cols - np.float32(offsets_px[-1][1])
+        result[~filled] = ndimage.map_coordinates(pictures[-1], [r[~filled], c[~filled]], order=1, mode="nearest")
+    return result

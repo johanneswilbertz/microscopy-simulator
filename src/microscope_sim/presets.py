@@ -957,6 +957,13 @@ ZSTACK_OVERSAMPLING_FACTOR: float = 3.0  # warn when the step is this many times
 # counts. Frames x channels share the Z-stack limit above (time and memory are the same per frame).
 TIMELAPSE_INTERVAL_STEPS_S: tuple[float, ...] = (0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0)
 TIMELAPSE_FRAME_STEPS: tuple[int, ...] = (5, 10, 20, 30, 50, 100, 200, 300, 600)
+# Line time skew of point scans (C1c, scan.scanned_while_moving): the stage path is kept as the stage
+# positions of the live frames within one frame time (at most SCAN_PATH_FRAMES), with clean pictures
+# (1 MB each) for at most SCAN_PATH_PICTURES of them, for each of the last SCAN_PATH_VIEWS views (one per
+# channel of a multi-channel scan): at most 32 MB.
+SCAN_PATH_FRAMES = 64
+SCAN_PATH_PICTURES = 8
+SCAN_PATH_VIEWS = 4
 # Approximate tracks of a time-lapse (T1c, tracking.py): spots found in each frame, joined to the nearest
 # spot of the next frame within TRACK_MAX_JUMP_UM (cytoplasmic mRNAs move ~0.45 um in 0.5 s, ~1.4 um in 5 s,
 # so tracks break at long intervals), no gap closing; shorter tracks are dropped as noise.

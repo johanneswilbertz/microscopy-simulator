@@ -34,7 +34,7 @@ from .point_detector import (
     DEFAULT_BIT_DEPTH, DEFAULT_GAIN_V, DEFAULT_OFFSET_PERCENT, acquire_counting_frame, acquire_point_frame,
     counting_camera, equivalent_camera,
 )
-from .scan import DEFAULT_PIXEL_DWELL_US, frame_time_ms, scan_duty
+from .scan import DEFAULT_PIXEL_DWELL_US, frame_time_ms, line_times_s, scan_duty, scanned_while_moving
 from .focus import (
     blur_far_defocus, focal_plane_um, geometric_blur_sigma_um, lens_gap_um, limit_focus_position,
     split_defocus_um,
@@ -68,6 +68,7 @@ from .presets import (
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
     BROWSER_BUILD_MARGIN_MB, BROWSER_MEMORY_WARNING_MB, BROWSER_STARTUP_MB, RESULTS_MEMORY_MB,
+    SCAN_PATH_FRAMES, SCAN_PATH_PICTURES, SCAN_PATH_VIEWS,
 )
 from .brightfield import (
     PADDING_PX, CellLayers, background_photons_per_pixel, layer_step_um, relative_image, split_matter,
@@ -346,6 +347,9 @@ class VirtualMicroscope:
         self._bleach_maps: dict[tuple[str, str], BleachMap] = {}  # (specimen, dye) -> bleaching so far
         self._illumination: dict[float, np.ndarray] = {}  # sample pixel size -> beam profile
         self._phototoxicity: dict[str, PhototoxicityTracker] = {}  # living specimen -> light dose and stress
+        self._scan_clock_s = 0.0  # time passed (let_time_pass), for the stage path of point scans (C1c)
+        # point-scan view (settings without the stage) -> its last frames [(time, stage um, clean picture)]
+        self._scan_paths: list[tuple[AcquisitionSettings, list]] = []
         # living specimen -> (shown stress levels, sample time they were set, {dye: changes to the image})
         self._stress: dict[str, tuple[np.ndarray, float, dict]] = {}
         self._mrna: dict[str, MrnaSimulation] = {}  # specimen with moving mRNAs -> their story (mrna.py)
@@ -1367,7 +1371,50 @@ class VirtualMicroscope:
         camera = self.camera_for(settings)
         if not preview and not settings.transmitted:
             self._finish_optics(settings)
-        return self._record(settings, self.mean_photon_image(settings, preview), camera)
+        mean_photons = self.mean_photon_image(settings, preview)
+        if settings.point_scan and not settings.transmitted:
+            mean_photons = self._scanned_mean(settings, mean_photons)
+        return self._record(settings, mean_photons, camera)
+
+    def _scan_path(self, settings: AcquisitionSettings, picture: np.ndarray) -> list:
+        """The last frames of this point-scan view [(time, stage um, clean picture or None)], oldest first,
+        now included: those within one frame time, plus the one before (where the move began), at most
+        SCAN_PATH_FRAMES. Pictures are kept for at most SCAN_PATH_PICTURES of them (1 MB each): the
+        newest and older ones spread over the move (the second newest is dropped first). Any other
+        change of the view starts a new path."""
+        key = replace(settings, stage_xy_um=(0.0, 0.0))
+        path = next((p for k, p in self._scan_paths if k == key), None)
+        if path is None:
+            path = []
+            self._scan_paths = [(key, path)] + self._scan_paths[: SCAN_PATH_VIEWS - 1]
+        now_s, stage_um = self._scan_clock_s, self._field(settings)[0]
+        if path and path[-1][0] >= now_s:
+            path.pop()  # no time passed since: this frame replaces it
+        path.append((now_s, stage_um, picture))
+        start_s = now_s - settings.exposure_ms / 1000.0  # a point scan's exposure is its frame time
+        while len(path) > SCAN_PATH_FRAMES or (len(path) > 2 and path[1][0] <= start_s):
+            path.pop(0)
+        kept = [i for i, (_, _, p) in enumerate(path) if p is not None]
+        if len(kept) > SCAN_PATH_PICTURES:
+            t, stage, _ = path[kept[-2]]
+            path[kept[-2]] = (t, stage, None)
+        return path
+
+    def _scanned_mean(self, settings: AcquisitionSettings, picture: np.ndarray) -> np.ndarray:
+        """Line time skew (C1c, scan.scanned_while_moving): each line shows the sample where the stage
+        was when that line was scanned, top line first. The stage moves in straight lines between the
+        positions of the last frames (sample clock); still, the picture is returned unchanged."""
+        path = self._scan_path(settings, picture)
+        times_s = np.array([t for t, _, _ in path])
+        if len({stage for _, stage, _ in path}) < 2 or times_s[-1] <= times_s[0]:
+            return picture
+        pixel_um, (now_x, now_y) = self._field(settings)[1], path[-1][1]
+        lines_s = line_times_s(settings.exposure_ms / 1000.0, times_s[-1])
+        line_offsets_px = np.stack([(np.interp(lines_s, times_s, [s[1] for _, s, _ in path]) - now_y) / pixel_um,
+                                    (np.interp(lines_s, times_s, [s[0] for _, s, _ in path]) - now_x) / pixel_um], axis=1)
+        kept = [(stage, p) for _, stage, p in reversed(path) if p is not None]  # newest first
+        offsets_px = [((y - now_y) / pixel_um, (x - now_x) / pixel_um) for (x, y), _ in kept]
+        return scanned_while_moving([p for _, p in kept], offsets_px, line_offsets_px.astype(np.float32))
 
     def _record(self, settings: AcquisitionSettings, mean_photons: np.ndarray, camera: Camera) -> np.ndarray:
         """The detector's noisy frame of these mean photons: the camera, or the point scan's PMT."""
@@ -1678,7 +1725,9 @@ class VirtualMicroscope:
         )
 
     def let_time_pass(self, seconds: float, skip: set[str] = frozenset()) -> None:
-        """Advance the clock of living specimens (light damage keeps developing in the dark)."""
+        """Advance the clock of living specimens (light damage keeps developing in the dark) and the
+        scan clock (the stage path of point scans, C1c)."""
+        self._scan_clock_s += seconds
         for name, tracker in self._phototoxicity.items():
             if name not in skip:
                 tracker.advance(seconds)

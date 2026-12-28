@@ -292,7 +292,8 @@ HELP: dict[str, HelpEntry] = {
         "scans 512 x 512 pixels one after another, plus the mirror's return at each line end.",
         image="Longer dwell: more photons per pixel, a smoother image, and a slower frame (1 µs: ~0.4 s).",
         trade_offs="Dwell and laser power both set the light dose: doubling either doubles the bleaching. "
-        "Moving samples blur or skew during slow frames.",
+        "Each line is taken at its own time, top line first: whatever moves during a slow frame (the "
+        "stage, a fast sample) is drawn sheared or stretched.",
     ),
     "scan_averaging": HelpEntry(
         label="Line averaging",
@@ -450,7 +451,8 @@ HELP: dict[str, HelpEntry] = {
         image="New cells come into view. At high magnification the same mouse movement moves the "
         "stage much less, because the field of view is smaller. The scale bar shows true size at the sample.",
         trade_offs="Find interesting regions at low magnification first, then switch to a high-NA "
-        "objective. Every new position is exposed to light: survey quickly and with low power.",
+        "objective. Every new position is exposed to light: survey quickly and with low power. On the "
+        "point-scanning confocal, moving the stage during a slow scan shears the image.",
     ),
     "histogram": HelpEntry(
         label="Pixel intensity histogram",
