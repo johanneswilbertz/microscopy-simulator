@@ -1,0 +1,131 @@
+"""Issue #153 step 1: what a Z-stack of a thick specimen records must not depend on how the stack engine
+orders its sums. These tests pin today's results before the one-pass stack engine replaces the
+plane-by-plane one:
+
+- parity: the noise-free photons of every recorded plane equal a single frame at that plane (the live
+  view's path, `mean_photon_image`), within 1e-4 of the image peak. Noisy frames are never compared:
+  numpy's Poisson sampler draws a varying number of random values, so a tiny change reshuffles all
+  later noise;
+- dose: bleaching and the light dose after a stack equal those of the same light without any images.
+
+Cases: every thick specimen; the 10x dry, 40x water and 63x oil lenses; widefield, spinning disk and
+point scan. Planes lie on and between the focus lattice; at 10 um the oil lenses (water samples) already
+blend two depth steps, while matched lenses (water, dry 10x) never need depth steps."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from microscope_sim.channels import SCAN_SEQUENTIAL, SEQUENTIAL, ChannelSetting, acquisition_time_s, channel_acquisitions, \
+    illumination_schedule
+from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope, ZEBRAFISH, WORM, ARABIDOPSIS
+from microscope_sim.slab_imaging import SlabImager
+from microscope_sim.zstack import ZStackPlan, ZStackRecorder, z_step_settle_s
+
+BEAD_BLOCK = "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)"
+TEACHING, DISK, SCAN = "Teaching microscope", "Spinning disk (CSU-W1 type)", "Point-scanning confocal (LSM type)"
+TOLERANCE = 1e-4  # of the image peak
+N_PLANES, STEP_UM = 3, 0.35  # 0.35 um: planes on and between the focus lattice of every lens
+
+BOTTOM_UM = 10.0  # stack bottom, um of focus travel
+# (specimen, objective, microscope); the zebrafish with 63x oil on the widefield is the two-colour test
+CASES = [
+    (ZEBRAFISH, "40x / 1.20 Water", TEACHING),
+    (ZEBRAFISH, "10x / 0.30 Dry", TEACHING),
+    (WORM, "63x / 1.40 Oil", TEACHING),
+    (ARABIDOPSIS, "40x / 1.20 Water", TEACHING),
+    (BEAD_BLOCK, "63x / 1.40 Oil", TEACHING),
+    (ZEBRAFISH, "63x / 1.40 Oil", DISK),
+    (ZEBRAFISH, "40x / 1.20 Water", SCAN),
+]
+
+
+def _stack(specimen: str, objective: str, microscope_name: str, channels=("GFP",), bottom_um: float = BOTTOM_UM):
+    """(acquisitions, schedule, cycle s, plan) of a small sequential stack."""
+    base = AcquisitionSettings(specimen, objective, bottom_um, 0.5, 100.0, microscope_name=microscope_name)
+    rows = [ChannelSetting(name, 0.5, 100.0) for name in channels]
+    mode = SCAN_SEQUENTIAL if base.point_scan else SEQUENTIAL
+    acquisitions = channel_acquisitions(base, rows, mode)
+    plan = ZStackPlan(bottom_um, bottom_um + STEP_UM * (N_PLANES - 1) + 1e-9, STEP_UM)
+    return acquisitions, illumination_schedule(acquisitions, rows, mode), acquisition_time_s(rows, mode), plan
+
+
+def _record_with_references(microscope: VirtualMicroscope, stack, bleach: bool) -> list:
+    """Record the stack; for every frame, (photons the detector received, a single frame's photons at
+    that plane and moment)."""
+    acquisitions, schedule, cycle_s, plan = stack
+    pairs, record = [], microscope._record
+
+    def capture(settings, mean_photons, camera):
+        pairs.append((np.array(mean_photons), microscope.mean_photon_image(settings)))
+        return record(settings, mean_photons, camera)
+
+    microscope._record = capture
+    recorder = ZStackRecorder(microscope, plan, acquisitions, schedule, cycle_s, bleach=bleach)
+    while not recorder.finished:
+        recorder.step(max_planes=1)
+    microscope._record = record
+    return pairs
+
+
+@pytest.mark.parametrize("specimen, objective, microscope_name", CASES)
+def test_stack_planes_equal_single_frames(specimen, objective, microscope_name):
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    stack = _stack(specimen, objective, microscope_name)
+    settings = next(iter(stack[0].values()))
+    assert any(isinstance(microscope.imager(settings, label), SlabImager)
+               for label in microscope.exact_dyes(settings)), "not the thick-specimen engine"
+    pairs = _record_with_references(microscope, stack, bleach=True)
+    assert len(pairs) == N_PLANES
+    for recorded, single in pairs:
+        assert single.max() > 0
+        assert np.abs(recorded - single).max() <= TOLERANCE * single.max()
+
+
+def test_two_colour_stack_planes_equal_single_frames():
+    """The reported case of #153 in two colours (shallower): each channel's planes match its frames."""
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    pairs = _record_with_references(microscope, _stack(ZEBRAFISH, "63x / 1.40 Oil", TEACHING, ("GFP", "mCherry")),
+                                    bleach=True)
+    assert len(pairs) == 2 * N_PLANES
+    for recorded, single in pairs:
+        assert np.abs(recorded - single).max() <= TOLERANCE * single.max()
+
+
+@pytest.mark.parametrize("bleach", [True, False])
+def test_bleaching_and_dose_after_a_stack_equal_the_light_alone(bleach):
+    """The stack's light, replayed without images on a second microscope, leaves the same bleaching
+    maps, surviving fractions and light-damage dose."""
+    stack = _stack(ZEBRAFISH, "10x / 0.30 Dry", TEACHING, ("GFP", "mCherry"))
+    acquisitions, schedule, cycle_s, plan = stack
+    recorded, replayed = VirtualMicroscope(seed=0), VirtualMicroscope(seed=0)
+    _record_with_references(recorded, stack, bleach=bleach)
+    for i in range(plan.n_planes):
+        if i:
+            replayed.let_time_pass(z_step_settle_s(acquisitions))
+        replayed.illuminate(schedule, cycle_s, bleach=bleach)
+    for settings in acquisitions.values():
+        assert recorded.fluorescence_remaining(settings) == pytest.approx(replayed.fluorescence_remaining(settings))
+        for label in recorded.visible_dyes(settings):
+            np.testing.assert_allclose(recorded._bleach_map(settings.specimen_name, label).depth,
+                                       replayed._bleach_map(settings.specimen_name, label).depth, rtol=1e-6)
+    tracker = recorded.phototoxicity(ZEBRAFISH)
+    if tracker is not None:
+        np.testing.assert_allclose(tracker.cell_doses_j_per_cm2(),
+                                   replayed.phototoxicity(ZEBRAFISH).cell_doses_j_per_cm2(), rtol=1e-6)
+    if bleach:
+        assert min(recorded.fluorescence_remaining(next(iter(acquisitions.values()))).values()) < 1.0
+
+
+def test_a_stack_of_a_bleaching_sample_dims_plane_by_plane():
+    """With bleaching on, each plane is recorded with the bleaching up to that plane (bleaching dims the
+    dye image after the blur), so a strong light makes later planes dimmer than an unbleached frame."""
+    microscope = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    acquisitions, schedule, cycle_s, plan = _stack(ZEBRAFISH, "10x / 0.30 Dry", TEACHING)
+    bright = {name: replace(s, laser_power_mw=50.0, exposure_ms=1000.0) for name, s in acquisitions.items()}
+    schedule = [(bright[name], duty) for name, (_, duty) in zip(acquisitions, schedule)]
+    pairs = _record_with_references(microscope, (bright, schedule, 1.0, plan), bleach=True)
+    unbleached = VirtualMicroscope(seed=0, memory_budget_mb=400.0)
+    last = replace(next(iter(bright.values())), focus_um=float(plan.planes_um[-1]))
+    assert pairs[-1][0].sum() < 0.999 * unbleached.mean_photon_image(last).sum()
