@@ -394,9 +394,9 @@ HELP: dict[str, HelpEntry] = {
         "~6x faster than 40x.",
         image="The field dims fastest in the middle, where the round laser beam is strongest, and "
         "through the whole depth. The beam is wider than the view: move the stage to see a round "
-        "bleached spot, and its soft edge reaching sample you have not looked at yet.",
-        trade_offs="Off at start (practice); real samples always bleach. On sets the display to Manual "
-        "(fading shows). Off keeps past bleaching. Use the lowest usable power.",
+        "bleached spot with a soft edge.",
+        trade_offs="Off at start (practice); real samples always bleach. Light damage to live cells is "
+        "simulated even when off. On sets the display to Manual (fading shows). Use the lowest usable power.",
     ),
     "binning": HelpEntry(
         label="Camera binning",
@@ -1112,6 +1112,10 @@ PHOTOTOXICITY_WARNINGS: dict[str, str] = {
     "sign": "have fragmenting mitochondria",
     "onset_unlabelled": "the damage then develops",
     "sign_unlabelled": "are light-damaged",
+    # Added to either warning while the photobleaching switch is off (issue #151): the switch only
+    # stops the dye fading; living cells still receive the light.
+    "bleaching_off": " *Photobleaching is switched off, but light damage is simulated anyway: the switch "
+    "only stops the dyes fading, living cells still receive the light.*",
 }
 
 

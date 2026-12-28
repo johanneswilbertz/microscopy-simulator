@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-28 on computer B.*
 
-- **`main`:** everything up to PR #158 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #159 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done).
-- **Open branch:** `feat/c1c-line-time-skew`: C1c, the stage shear of the point-scanning confocal.
-- **Next:** after C1c the fixes for #151 and #155 (decided, §3.1b).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c).
+- **Open branch:** `fix/151-155-damage-text-shutter`: issues #151 and #155 (§3.1b).
+- **Next:** ask the user: #152 (step size), #153 (slow deep stacks), C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -105,7 +105,7 @@ Phase 3 (education, guided challenges) comes last.
 
 ### 3.1b GitHub issues from *Report a problem* (2026-12-27; ask the user which first)
 
-- [ ] **#155** Shutter stays closed after a microscope change. *Valid*: the shutter cell starts "Closed"
+- [x] **#155** (this branch) Shutter stays closed after a microscope change. *Valid*: the shutter cell starts "Closed"
   once a stack or time-lapse has closed it (`get_live_stops() > 0`); `_on_microscope` does not touch it,
   and B9 (§6) does not name the shutter.
   - Check: browser test: acquire a stack, change the microscope, expect "Open (live)" (today: closed).
@@ -117,7 +117,7 @@ Phase 3 (education, guided challenges) comes last.
   planes and the Nyquist step, not the step.
   - Fix (small, part of U8): a row "Step | 0.50 µm (Nyquist 0.28 µm: 1.8x too coarse)", and the step in
     the undersampled / oversampled warnings. Test: the table shows the step and the ratio.
-- [ ] **#151** Light-damage warning with photobleaching off. *By design, but confusing*: light damage is
+- [x] **#151** (this branch) Light-damage warning with photobleaching off. *By design, but confusing*: light damage is
   always simulated for live cells (§6, phototoxicity 2026-12-08: no toggle), the photobleaching switch
   starts off for every specimen (B8), and no text links the two.
   - Check: mRNA cells, spinning disk, 100x, 50 mW, photobleaching off: the warning appears (from the
@@ -149,8 +149,8 @@ Phase 3 (education, guided challenges) comes last.
 
 - [ ] **C2b** (optional) — spinning-disk stripes at exposures shorter than ~2 disk sweeps; a disk bypass
   switch behind *Show all* (ask then).
-- [ ] **C1c** — line-time skew of moving samples: **this branch**, the stage moved during a slow point scan
-  shears the picture (user's choice, 2026-12-28; DESIGN §5.4).
+- [x] **C1c** — line-time skew of moving samples (#159): the stage moved during a slow point scan shears
+  the picture (user's choice, 2026-12-28; DESIGN §5.4).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
@@ -205,7 +205,7 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 ## 4. Known problems and open issues
 
-- **GitHub issues:** four open (#151, #152, #153, #155), each checked and planned in §3.1b. New reports
+- **GitHub issues:** open #152 and #153 (planned in §3.1b); #151 and #155 fixed on this branch. New reports
   arrive through *Report a problem* (F1); put "Closes #nnn" in the PR.
 - **Timing tests:** limits are for computer B (student-class) and widen on slower computers
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
@@ -257,7 +257,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - **Display:** Auto contrast by default; Manual (levels from the image) only while photobleaching is
   on; photobleaching starts off for every specimen; Results keep Manual levels (B8).
 - **Microscope change** resets imaging settings to that microscope's defaults; specimen, stage, focus
-  and objective stay; the immersion drop and manual levels are cleared (B9).
+  and objective stay; the immersion drop and manual levels are cleared; the shutter opens (B9, #155;
+  a specimen change leaves the shutter as it is).
 - **Specimen change** (new slide) clears the immersion drop; an objective change keeps it (B13).
 - **Closed shutter** records dark frames (no bleaching, no dose) in live view, frames and stacks; no
   auto-shutter (B10).
