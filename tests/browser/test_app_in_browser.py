@@ -186,6 +186,63 @@ def test_photobleaching_sets_the_display_range(app):
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
+def _shutter_open(app) -> bool:
+    return app.js("control('Shutter', '[role=radio]').find(r=>(r.getAttribute('aria-label')||r.value||"
+                  "r.parentElement.innerText).trim()==='Open (live)').getAttribute('aria-checked')") == "true"
+
+
+def test_a_microscope_change_opens_the_shutter_closed_by_a_time_lapse(app):
+    """Issue #155: after a stack or time-lapse the shutter is closed; another microscope starts with the
+    live view running again (a specimen change does not open it)."""
+    app.tab("Z & time")
+    app.checkbox("Acquire as time-lapse", True)
+    app.slider_keys("Frames", -list(presets.TIMELAPSE_FRAME_STEPS).index(20))  # 20 -> 5 frames
+    app.select("Interval", "As fast as possible")
+    app.wait(lambda: "Acquire records a time-lapse: 5 frames" in app.text(), CHANGE_S, "the time-lapse plan")
+    app.acquire()
+    app.wait(lambda: "Frame 1 of 5" in app.text(), PREPARE_S, "the time-lapse in Results")
+    app.wait(lambda: not _shutter_open(app), CHANGE_S, "the shutter closed after recording")
+    app.tab("Live")  # the recording showed Results: back to the live image
+    app.tab("Z & time")
+    app.checkbox("Acquire as time-lapse", False)
+    app.select("Interval", "1 s")
+    app.slider_keys("Frames", list(presets.TIMELAPSE_FRAME_STEPS).index(20))
+    app.tab("Settings")
+    app.select("Specimen", "Multi-color beads (sub-resolution)")  # closed: dark frames look alike, no image wait
+    app.wait(lambda: app.selected("Specimen").startswith("Multi-color beads"), CHANGE_S, "the new slide")
+    time.sleep(3.0)  # a shutter rebuilt by the specimen change would reach the page by now
+    assert not _shutter_open(app)  # a new slide keeps the shutter as it was
+    app.select("Microscope", presets.LED_MICROSCOPE)
+    app.wait(lambda: _shutter_open(app), CHANGE_S, "the shutter open on the other microscope")
+    app.settle(None, PREPARE_S, "the live view on the other microscope")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+
+
+def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
+    """Issue #151: light damage of live cells is simulated whatever the photobleaching switch says; while
+    it is off, the warning says so. 0.05 mW at 40x: damage ~80 s away, within the warning's lead."""
+    off_note = "Photobleaching is switched off, but light damage is simulated anyway"
+    app.tab("Settings")
+    _choose(app, "Specimen", "Live cells (Hoechst, EGFP, mito-mCherry)", PREPARE_S)
+    assert not app.is_checked(HELP["photobleaching"].label)
+    app.tab("Light")
+    app.slider_keys(HELP["laser_power_mw"].label, 1)  # 0.02 -> 0.05 mW
+    app.wait(lambda: "The light is harming these live cells" in app.text() and off_note in app.text(),
+             CHANGE_S, "the warning with the photobleaching note")
+    app.tab("Settings")
+    app.checkbox(HELP["photobleaching"].label, True)
+    app.wait(lambda: off_note not in app.text(), CHANGE_S, "the note gone with photobleaching on")
+    assert "The light is harming these live cells" in app.text()
+    app.radio("Shutter", "Closed")
+    app.checkbox(HELP["photobleaching"].label, False)
+    app.tab("Light")
+    app.slider_keys(HELP["laser_power_mw"].label, -1)
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.radio("Shutter", "Open (live)")
+
+
 IMMERSION_NOTES = ("Wrong immersion liquid", "No immersion oil under", "No water under", "dips into the immersion")
 
 
@@ -717,6 +774,7 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
     assert app.selected("Acquisition").startswith("Time-lapse")
     assert elapsed_s > 3.5, f"5 frames 1 s apart recorded in {elapsed_s:.1f} s: not real time"
     assert "5 frames" in app.selected("Acquisition")
+    first_series = app.selected("Acquisition")  # its number depends on the tests before
     for view in ("Tracks (max over time)", "Kymograph", "Single frame"):
         before = app.image_signature()
         app.radio("View", view)
@@ -739,7 +797,8 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
     app.wait(lambda: "frame 2 of 5" in app.text(), 3 * PREPARE_S, "two recorded frames")
     app.click_text("Cancel")
     app.wait(lambda: "Time-lapse stopped" in app.text(), CHANGE_S, "the stopped time-lapse")
-    app.wait(lambda: "Time-lapse 2" in app.selected("Acquisition"), PREPARE_S, "the stopped series")
+    app.wait(lambda: app.selected("Acquisition").startswith("Time-lapse")
+             and app.selected("Acquisition") != first_series, PREPARE_S, "the stopped series")
     assert "2 frames" in app.selected("Acquisition") or "3 frames" in app.selected("Acquisition")
     # Both modes on: refused with the reason.
     app.tab("Z & time")

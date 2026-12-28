@@ -171,3 +171,10 @@ def test_the_focus_tooltip_says_the_readout_is_travel_not_depth():
     physics = HELP["focus_drive"].physics
     assert "travel, not depth" in physics
     assert all(number in physics for number in ("1.46", "1.0", "0.74"))
+
+
+def test_the_photobleaching_switch_says_it_does_not_stop_light_damage():
+    """Issue #151: light damage of live cells is always simulated; the switch's help and the warnings say so."""
+    from microscope_sim.didactic_help import PHOTOTOXICITY_WARNINGS
+    assert "Light damage to live cells is simulated even when off" in HELP["photobleaching"].trade_offs
+    assert "light damage is simulated anyway" in PHOTOTOXICITY_WARNINGS["bleaching_off"]

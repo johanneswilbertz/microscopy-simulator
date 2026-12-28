@@ -205,7 +205,9 @@ def _(VirtualMicroscope, in_browser, mo):
     get_z_bottom, set_z_bottom = mo.state(None)
     get_z_top, set_z_top = mo.state(None)
     get_results, set_results = mo.state([])
-    get_live_stops, set_live_stops = mo.state(0)
+    # The shutter's start value: ("closed" after a stack or time-lapse, "open" after a microscope change
+    # (#155), a count), so every event rebuilds the shutter control, even with the same kind.
+    get_shutter_event, set_shutter_event = mo.state(("open", 0))
     # Acquire clicks handled (each acquires once), frames and stacks so far (their numbers in Results).
     acquire_clicks = {"handled": 0, "frames": 0, "stacks": 0, "timelapses": 0}
     # The line under Acquire: what a click records now ("plan") and the outcome of the last click.
@@ -220,9 +222,9 @@ def _(VirtualMicroscope, in_browser, mo):
     get_tab_switch, set_tab_switch = mo.state(0)
     return (
         acquire_clicks, acquire_job, acquire_status,
-        get_bleach_version, get_bleaching_default, get_display_range, get_immersion, get_live_stops, get_manual_levels,
+        get_bleach_version, get_bleaching_default, get_display_range, get_immersion, get_shutter_event, get_manual_levels,
         get_optics_version, get_results, get_tab_switch, get_z_bottom, get_z_top, live_clock, microscope,
-        set_bleach_version, set_bleaching_default, set_display_range, set_immersion, set_live_stops, set_manual_levels,
+        set_bleach_version, set_bleaching_default, set_display_range, set_immersion, set_shutter_event, set_manual_levels,
         set_optics_version, set_results, set_tab_switch, set_z_bottom, set_z_top, shown_frames, view_tab,
     )
 
@@ -856,7 +858,7 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mic
 @app.cell
 def _(
     HELP, SPECIMEN_FACTORIES, microscope, mo, presets, set_bleaching_default, set_display_range, set_immersion,
-    set_manual_levels, stage_box,
+    set_manual_levels, stage_box, set_shutter_event,
 ):
     # Specimen and microscope menus in their own cell. Choosing a microscope rebuilds
     # the imaging controls (next cells) with that microscope's defaults, while these
@@ -874,6 +876,7 @@ def _(
     def _on_microscope(_):
         set_immersion("None (air)")  # another stand: the immersion drop starts again from none
         set_manual_levels({})  # another light source: manual levels start again from its first image
+        set_shutter_event(lambda e: ("open", e[1] + 1))  # another stand: the live view starts again (#155)
 
     specimen_menu = mo.ui.dropdown(
         options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
@@ -1158,11 +1161,12 @@ def _(HELP, mo):
 
 
 @app.cell
-def _(HELP, get_live_stops, mo):
-    # Its own cell: rebuilt closed after each Z-stack (live view stops, so the
-    # sample gets no light while the student looks at the result).
+def _(HELP, get_shutter_event, mo):
+    # Its own cell: rebuilt closed after each Z-stack or time-lapse (live view stops, so the sample gets
+    # no light while the student looks at the result), and open after a microscope change (#155).
     shutter = mo.ui.radio(
-        options=["Open (live)", "Closed"], value="Closed" if get_live_stops() else "Open (live)", inline=True,
+        options=["Open (live)", "Closed"], value="Closed" if get_shutter_event()[0] == "closed" else "Open (live)",
+        inline=True,
         label=HELP["shutter"].label,
     )
     return (shutter,)
@@ -2085,7 +2089,7 @@ def _(
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, display_clipping,
     acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
     live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
-    shutter_open, with_help,
+    shutter_open, with_help, bleaching_on,
 ):
     # Everything that changes with each frame, shown in place (LiveHtml), below
     # the image: nothing above the image may change height, or it would move.
@@ -2111,17 +2115,18 @@ def _(
     # Live cells (hints only: with hints off, students must spot damaged cells in the image).
     _tox = phototox_status if hints_on else None
     _suffix = "" if _tox is None or _tox.mitochondria_labelled else "_unlabelled"
+    _off = "" if bleaching_on else PHOTOTOXICITY_WARNINGS["bleaching_off"]  # the switch does not stop damage (#151)
     if _tox is not None and _tox.fragmenting_cells:
         _blebbing = PHOTOTOXICITY_WARNINGS["blebbing"].format(blebbing=_tox.blebbing_cells) if _tox.blebbing_cells else ""
         _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["damaged"].format(
             fragmenting=_tox.fragmenting_cells, cells=_tox.cells_in_view, blebbing=_blebbing, sign=PHOTOTOXICITY_WARNINGS['sign' + _suffix],
             dose=_tox.max_dose_j_per_cm2,
-        )), kind="danger").text
+        ) + _off), kind="danger").text
     elif (_tox is not None and shutter_open and _tox.seconds_to_damage is not None
           and _tox.seconds_to_damage < PHOTOTOXICITY_WARNING_LEAD_S):
         _warning += mo.callout(mo.md(PHOTOTOXICITY_WARNINGS["soon"].format(seconds=_tox.seconds_to_damage,
-                                                                       onset=PHOTOTOXICITY_WARNINGS["onset" + _suffix])),
-                               kind="warn").text
+                                                                       onset=PHOTOTOXICITY_WARNINGS["onset" + _suffix])
+                                     + _off), kind="warn").text
     # Always shown: the browser tab may crash. In the browser its real memory decides (Phase 1 step 2).
     if microscope.memory_heavy(list(acquisitions.values()), browser_heap_mb()):
         _warning += mo.callout(mo.md(MEMORY_HEAVY_NOTE), kind="warn").text
@@ -2754,7 +2759,7 @@ def _(
 @app.cell
 def _(
     ACQUIRE_PLAN, SnapshotContext, acquire_clicks, acquire_status, auto_contrast_limits, datetime, live_acquire,
-    live_clock, microscope, mo, presets, set_live_stops, set_results, set_tab_switch, snapshot_metadata,
+    live_clock, microscope, mo, presets, set_shutter_event, set_results, set_tab_switch, snapshot_metadata,
     stacks_to_keep, time, view_tab, interval_text,
 ):
     def save_acquisition(stack, job):
@@ -2806,7 +2811,7 @@ def _(
             return results[-kept:]
         set_results(keep_newest)
         if is_stack:
-            set_live_stops(lambda n: n + 1)  # closes the shutter: live view stops
+            set_shutter_event(lambda e: ("closed", e[1] + 1))  # closes the shutter: live view stops
             view_tab["tab"] = "Results"
             set_tab_switch(lambda n: n + 1)  # rebuild the page with the Results tab open
         else:  # live view goes on; the line under Acquire says where the frame went
@@ -2876,7 +2881,7 @@ def _(
 @app.cell
 def _(
     ACQUIRE_PLAN, acquire_cancel, acquire_job, acquire_status, idle_timer, live_acquire, live_clock, mo,
-    save_acquisition, set_live_stops, time, duration_text, set_bleach_version,
+    save_acquisition, set_shutter_event, time, duration_text, set_bleach_version,
 ):
     # Records the running Z-stack or time-lapse in slices: one of ~0.4 s per timer tick (twice a second),
     # so clicks (Cancel, tabs, controls) get through between slices; the line under Acquire shows the
@@ -2915,7 +2920,7 @@ def _(
             save_acquisition(_recorder.result(stopped=True), _job)
             _text = ACQUIRE_PLAN["stopped"].format(done=_done, total=_total)
         else:
-            set_live_stops(lambda n: n + 1)
+            set_shutter_event(lambda e: ("closed", e[1] + 1))
             _text = ACQUIRE_PLAN["stopped_empty"]
         acquire_status["feedback"] = mo.callout(mo.md(_text), kind="warn").text
         acquire_status["sticky"] = True  # survives the plan change of the closing shutter
@@ -2930,7 +2935,7 @@ def _(
                 done=_recorder.planes_done, total=_total)), kind="warn").text
             acquire_status["sticky"] = True  # survives the plan change of the closing shutter
             live_acquire.widget.html = acquire_status["plan"] + acquire_status["feedback"]
-            set_live_stops(lambda n: n + 1)
+            set_shutter_event(lambda e: ("closed", e[1] + 1))
         elif _recorder.step(time_budget_ms=400.0):
             _job = acquire_job["job"]
             acquire_job.update(recorder=None, job=None)
