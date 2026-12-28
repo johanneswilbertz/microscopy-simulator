@@ -6,6 +6,23 @@ A virtual microscope simulator (fluorescence and transmitted light) that runs in
 
 > **Status:** in active development. See also the [Roadmap](#project-roadmap).
 
+### Why not just pre-compute all the images?
+
+This is a physics-based simulator. This means images are quickly calculated based on the chosen microscope parameters, following established optic principles. Pre-computing all possible images is not practical because the "state space" of a real microscope is essentially infinite:
+
+Even with rough, simplified settings, the number of possible frames is far too big to store in advance (or to access rapidly):
+
+- **Microscope & contrast mode:** ~12 options (widefield lasers, LED widefield, spinning-disk, point-scanning, plus brightfield, phase contrast, and DIC)
+- **Objective & immersion:** ~15 combinations (5 lenses × dry, water, or oil)
+- **Focus depths:** 100 steps (e.g., 1 µm apart)
+- **Stage positions:** ~400 tiles (a 20 × 20 grid across the sample)
+- **Channels & light settings:** ~40 combinations (channels, sequential vs. simultaneous, coarse power/exposure)
+- **Detector / scan settings:** ~6 combinations (binning, gain, dwell)
+
+$$12 \times 15 \times 100 \times 400 \times 40 \times 6 = 1.73 \times 10^{10} \text{ frames}$$
+
+At about 1 MB per multi-channel frame, that single-frame table would be roughly **17 petabytes**. And it still leaves out camera noise, photobleaching, and many other things.
+
 How the simulator makes an image is explained [here](#how-an-image-is-made). More details on the physics engine and how samples were designed can be found [here](#for-microscopy-specialists--educators-technical-details).
 
 Example images using different samples and microscopy parameters (i.e. objectives, exposure time) can be viewed [here](#example-gallery).
