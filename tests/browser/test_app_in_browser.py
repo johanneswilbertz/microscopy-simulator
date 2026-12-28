@@ -697,6 +697,8 @@ def test_a_z_stack_is_acquired_and_shown_in_results(app):
     time.sleep(1.0)  # let the new focus reach Python
     app.button("Set top")
     app.wait(lambda: "Acquire records a Z-stack" in app.text(), CHANGE_S, "the planned stack under Acquire")
+    # #152: the chosen step stands next to the Nyquist step, with how far it is from it
+    assert re.search(r"Z step\s+\d+\.\d\d µm, (within the Nyquist step|\d+\.\dx (coarser|finer))", app.text())
     app.acquire()
     app.wait(lambda: app.selected("Acquisition").startswith("Z-stack"), PREPARE_S, "the Z-stack in Results")
     assert any(t.startswith("Results") for t in app.open_tabs())  # after a stack the Results tab opens by itself

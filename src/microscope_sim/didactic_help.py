@@ -1067,10 +1067,17 @@ ZSTACK_WARNINGS: dict[str, str] = {
     "or fewer channels.",
     "frame_limit": "**{frames} frames: too many to record** (at most {limit} in the browser). Use a "
     "larger step, a shorter range or fewer channels.",
-    "undersampled": "**Step larger than the Nyquist step ({nyquist_um:.2f} µm):** detail between "
-    "the planes is lost and cannot be recovered later.",
-    "oversampled": "**Step much finer than needed** (Nyquist step {nyquist_um:.2f} µm): more planes, "
-    "light and bleaching without more information.",
+    "undersampled": "**Step {step_um:.2f} µm is larger than the Nyquist step ({nyquist_um:.2f} µm):** detail "
+    "between the planes is lost and cannot be recovered later.",
+    "oversampled": "**Step {step_um:.2f} µm is much finer than needed** (Nyquist step {nyquist_um:.2f} µm): more "
+    "planes, light and bleaching without more information.",
+}
+# The planned stack's "Z step" row (issue #152): the chosen step against the axial Nyquist step;
+# {ratio}: step / Nyquist (coarse) or Nyquist / step (fine).
+ZSTEP_VERDICTS: dict[str, str] = {
+    "coarse": "{ratio:.1f}x coarser than the Nyquist step: axial detail is lost",
+    "fine": "{ratio:.1f}x finer than needed: more light for no more detail",
+    "ok": "within the Nyquist step",
 }
 # Warnings under the time-lapse cost table. "shutter_closed", "frame_limit", "too_many_frames" and "long"
 # are always shown; "streaming" and "slower" follow the didactic-hints switch.
