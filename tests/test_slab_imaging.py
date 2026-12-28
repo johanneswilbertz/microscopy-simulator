@@ -4,12 +4,13 @@ import time
 
 import numpy as np
 import pytest
+from scipy.special import j0
 
 from microscope_sim.imaging import ImagingSetup, WidefieldImager
 from microscope_sim.presets import OBJECTIVES
 from microscope_sim.slab_imaging import (
-    GEOMETRIC_WAVES, SlabImager, _diffraction_transfer, _geometric_transfer, _pack, _unpack, defocus_waves,
-    focus_weights, haze_transfer, plan_slab,
+    GEOMETRIC_RINGING, GEOMETRIC_WAVES, SlabImager, _diffraction_transfer, _diffraction_transfers,
+    _geometric_transfer, _pack, _unpack, defocus_waves, focus_weights, haze_transfer, plan_slab, tan_max,
 )
 from microscope_sim.sampling import cubic_weights, linear_weights
 from microscope_sim.specimens import Bead, Ellipsoid, PointCloud, Specimen, rasterize
@@ -113,6 +114,34 @@ def test_geometric_haze_otf_agrees_with_diffraction_where_it_takes_over(name):
     geometric = _geometric_transfer(setup, f_per_um, defocus_um)
     assert np.abs(geometric - _diffraction_transfer(setup, f_per_um, defocus_um)).max() < 0.02
     assert haze_transfer(setup, np.array([0.0]), 3 * defocus_um)[0] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_diffraction_haze_nodes_together_equal_one_by_one():
+    """#153 step 3: the haze nodes of the diffraction regime share one integral; each PSF still ends at
+    its own reach, so every node's OTF is as computed alone (the finer pupil sampling the largest
+    defocus needs changes it far below the camera noise)."""
+    setup = ImagingSetup(OBJECTIVES["63x / 1.40 Oil"], 520.0)
+    defocus_um = np.geomspace(0.5, 0.9, 8) * GEOMETRIC_WAVES / defocus_waves(setup, 1.0)
+    f_per_um = np.linspace(0.0, 2.5, 256)
+    together = _diffraction_transfers(setup, f_per_um, defocus_um)
+    alone = np.array([_diffraction_transfer(setup, f_per_um, d) for d in defocus_um])
+    assert np.abs(together - alone).max() < 1e-5
+
+
+@pytest.mark.parametrize("name", ["10x / 0.30 Dry", "40x / 0.75 Dry", "63x / 1.40 Oil"])
+def test_geometric_haze_otf_leaves_out_only_faint_ringing(name):
+    """#153 step 3: beyond f |dz| where only the pupil edge's ringing is left the geometric OTF is 0;
+    against the full integral it is off by at most ~GEOMETRIC_RINGING (invisible)."""
+    setup = ImagingSetup(OBJECTIVES[name], 520.0)
+    u_max = tan_max(setup)
+    f_per_um, defocus_um = np.linspace(0.0, 1.0, 256), 2000.0
+    samples = int(64 + 8 * f_per_um.max() * defocus_um * u_max)
+    u = (np.arange(samples) + 0.5) * (u_max / samples)
+    weight = u / (1 + u**2) ** 2
+    full = j0(2 * np.pi * np.multiply.outer(f_per_um * defocus_um, u)) @ weight / weight.sum()
+    cut = _geometric_transfer(setup, f_per_um, defocus_um)
+    assert (cut == 0).any()  # the ringing is left out here
+    assert np.abs(cut - full).max() < 3 * GEOMETRIC_RINGING
 
 
 def test_thick_block_is_fast_and_small(time_limit_s):

@@ -108,7 +108,7 @@ from .imaging import (
 from .depth import add_scattered_glow, blend, detected_ballistic_fraction
 from .presets import THICK_SPECIMEN_UM
 from .confocal import (
-    diffraction_confocal_transfer, diffraction_confocal_transfers, far_confocal_transfer, pinhole_radius_nm,
+    diffraction_confocal_transfers, far_confocal_transfer, pinhole_radius_nm,
 )
 from .point_sources import SUBPIXEL_STEPS, CameraGrid, PointSourceLayer, add_half_band, focus_terms, grid_points
 from .psf import PSF_TAIL_RADII, radial_psf
@@ -128,9 +128,10 @@ HALF_WIDTH_SEARCH_STEP = 0.15  # relative step of the search for W
 SLAB_RAMP_FRACTION = 0.5  # hand-over ramp width as a fraction of W
 MIN_COARSE_SIZE_PX = 16
 GEOMETRIC_WAVES = 16.0  # from this many waves of defocus on, the haze OTF is geometric (<= 1.7 % off)
+GEOMETRIC_RINGING = 1e-5  # the geometric haze OTF is 0 where only the pupil edge's ringing, below this, is left
 HAZE_NODE_SPACING = 0.03  # relative spacing of the defocus nodes of the haze OTF table
 HAZE_FREQUENCY_NODES = 256
-CONFOCAL_NODE_BATCH = 16  # confocal haze nodes of the diffraction regime computed together (one step)
+DIFFRACTION_NODE_BATCH = 16  # haze nodes of the diffraction regime computed together (one step, one integral)
 CHUNK_PLANES = 8  # near planes drawn and transformed at once
 # A chunk that must be redrawn with a wider band (the focus came closer) is drawn this many times wider
 # (up to the full band): drawing it is the slow part, and a stack or focus moving through a deep
@@ -377,26 +378,51 @@ def _geometric_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: f
     if pinhole_um is not None:
         return far_confocal_transfer(f_per_um, defocus_um, na, n, pinhole_um, setup.confocal.disk_pitch_ratio)
     u_max = tan_max(setup)
-    samples = int(64 + 8 * f_per_um.max() * abs(defocus_um) * u_max)
-    u = (np.arange(samples) + 0.5) * (u_max / samples)
-    weight = u / (1 + u**2) ** 2  # energy per du of the uniform pupil (normalized below)
-    return j0(2 * np.pi * np.multiply.outer(f_per_um, abs(defocus_um) * u)) @ weight / weight.sum()
+    x = np.asarray(f_per_um, dtype=float) * abs(defocus_um)
+    kept = x <= _ringing_limit(u_max)
+    transfer = np.zeros(x.shape)
+    if kept.any():
+        samples = int(64 + 8 * x[kept].max() * u_max)
+        u = (np.arange(samples) + 0.5) * (u_max / samples)
+        weight = u / (1 + u**2) ** 2  # energy per du of the uniform pupil (normalized below)
+        transfer[kept] = j0(2 * np.pi * np.multiply.outer(x[kept], u)) @ weight / weight.sum()
+    return transfer
+
+
+def _ringing_limit(u_max: float) -> float:
+    """f |dz| beyond which the geometric haze OTF is only the ringing of the pupil edge, below
+    GEOMETRIC_RINGING: the transfer is G(x) = int_0^U J0(2 pi x u) w(u) du / int_0^U w du with
+    w = u / (1 + u^2)^2 and U = tan(theta_max); integrated by parts, its tail for large a = 2 pi x is
+    U w(U) J1(a U) / (a U) / norm with |J1(z)| <= sqrt(2 / (pi z)), so the ringing stays below
+    U w(U) sqrt(2 / (pi U)) / (norm a^1.5) (a smooth part falls off exponentially). Skipping it saves
+    most of the integral at large defocus (its samples grow with f |dz|)."""
+    edge = u_max / (1 + u_max**2) ** 2 * math.sqrt(2 / (math.pi * u_max))
+    norm = u_max**2 / (2 * (1 + u_max**2))
+    return (edge / (norm * GEOMETRIC_RINGING)) ** (2 / 3) / (2 * math.pi)
 
 
 def _diffraction_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: float) -> np.ndarray:
     """OTF from the exact radial Debye PSF (Hankel transform), for few waves of defocus; for a
     confocal from its exact point-scan PSF, with the plane's light g at f = 0."""
+    return _diffraction_transfers(setup, f_per_um, np.array([defocus_um]))[0]
+
+
+def _diffraction_transfers(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: np.ndarray) -> np.ndarray:
+    """`_diffraction_transfer` (n_defocus, n_f) of several defocus values with one integral: the Bessel
+    matrices of the Debye PSF and of the Hankel transform serve them all (their cost hardly depends on
+    how many). Each PSF is followed out to its own reach, |dz| tan(theta_max) + PSF_TAIL_RADII."""
     na, n = _usable_na_and_index(setup)
     if setup.confocal is not None:
-        return diffraction_confocal_transfer(f_per_um, defocus_um, setup.confocal.excitation_wavelength_nm,
-                                             setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au,
-                                             setup.confocal.disk_pitch_ratio)
+        return diffraction_confocal_transfers(f_per_um, defocus_um, setup.confocal.excitation_wavelength_nm,
+                                              setup.emission_wavelength_nm, na, n, setup.confocal.pinhole_au,
+                                              setup.confocal.disk_pitch_ratio)
     wavelength_um = setup.emission_wavelength_nm / 1000.0
     step_um = wavelength_um / (8 * na)
-    r_max_um = abs(defocus_um) * tan_max(setup) + PSF_TAIL_RADII * wavelength_um / na
-    r_um = (np.arange(int(r_max_um / step_um)) + 0.5) * step_um
-    h = radial_psf(r_um * 1000.0, np.array([defocus_um]), setup.emission_wavelength_nm, na, n)[0] * r_um
-    return j0(2 * np.pi * np.multiply.outer(f_per_um, r_um)) @ h / h.sum()
+    counts = ((np.abs(defocus_um) * tan_max(setup) + PSF_TAIL_RADII * wavelength_um / na) / step_um).astype(int)
+    r_um = (np.arange(counts.max()) + 0.5) * step_um
+    h = radial_psf(r_um * 1000.0, defocus_um, setup.emission_wavelength_nm, na, n) * r_um
+    h[np.arange(r_um.size)[None, :] >= counts[:, None]] = 0.0  # beyond each PSF's reach
+    return h @ j0(2 * np.pi * np.multiply.outer(f_per_um, r_um)).T / h.sum(axis=1, keepdims=True)
 
 
 def haze_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: float) -> np.ndarray:
@@ -511,20 +537,16 @@ class SlabOptics:
 
 
     def _next_haze_nodes(self) -> list[np.ndarray]:
-        """Radial haze OTFs of the next defocus node, or for a confocal of the next CONFOCAL_NODE_BATCH
-        nodes still in the diffraction regime at once (one shared integral: ~10x faster than one by one)."""
+        """Radial haze OTFs of the next defocus node, or of the next DIFFRACTION_NODE_BATCH nodes still in
+        the diffraction regime at once (one shared integral: several times faster than one by one)."""
         s, first = self.setup, len(self._radial)
         batch = []
-        while (s.confocal is not None and first + len(batch) < self._d_nodes.size
-               and len(batch) < CONFOCAL_NODE_BATCH
+        while (first + len(batch) < self._d_nodes.size and len(batch) < DIFFRACTION_NODE_BATCH
                and defocus_waves(s, self._d_nodes[first + len(batch)]) < GEOMETRIC_WAVES):
             batch.append(self._d_nodes[first + len(batch)])
         if not batch:
             return [haze_transfer(s, self._f_nodes, self._d_nodes[first])]
-        na, n = _usable_na_and_index(s)
-        return list(diffraction_confocal_transfers(self._f_nodes, np.array(batch), s.confocal.excitation_wavelength_nm,
-                                                   s.emission_wavelength_nm, na, n, s.confocal.pinhole_au,
-                                                   s.confocal.disk_pitch_ratio))
+        return list(_diffraction_transfers(s, self._f_nodes, np.array(batch)))
 
 
 def _pack(spectra: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
