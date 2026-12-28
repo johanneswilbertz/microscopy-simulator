@@ -12,6 +12,7 @@ Run them with:  .venv\\Scripts\\python -m pytest tests/browser --browser
 
 import io
 import json
+import re
 import time
 import zipfile
 from pathlib import Path
@@ -723,6 +724,10 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
         if view.startswith("Tracks"):  # one channel: coloured by time, with its colour bar (T1c)
             assert "coloured by time" in app.text()
             assert "Tracks are approximate" in app.text() or "No tracks found" in app.text()
+    app.checkbox("Show tracks", True)  # the tracks over the single frame (T1d); none at the default 0.02 mW,
+    app.wait(lambda: re.search(r"Frame 1 of 5 · t = 0 s · \d+ tracks", app.text())  # so the picture may not change
+             and ("Tracks are approximate" in app.text() or "No tracks found" in app.text()), CHANGE_S, "the tracks overlay")
+    app.checkbox("Show tracks", False)
     assert app.has_text_button("Download time-lapse")
     # Stopped early: the frames recorded so far go to Results.
     app.tab("Live")

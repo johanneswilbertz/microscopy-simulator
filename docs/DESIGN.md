@@ -512,6 +512,10 @@ TIFF with the interval; cost shown first as for stacks; an "Acquire as time-laps
     (once per channel, then kept), so ~25 s for 600 frames.
   - Replay: the frame slider keeps the keyboard focus, so ← / → steps frames, not the focus drive;
     ~0.5 s per step, fast presses are merged.
+  - *Show tracks* (T1d, after trying it: drawn tracks alone give no feedback to the data): the tracks
+    half transparent (`TRACK_OVERLAY_OPACITY` 0.5) over the single frame, with a marker on the colour bar
+    at the frame's time, so stepping through the frames shows each spot moving along its track; off by
+    default. Browser, computer B, 63x, 1 mW, 50 frames: ~170-180 tracks, shown 1.9 s after switching on.
 
 ### 5.3 C3: microscope choice at start-up
 

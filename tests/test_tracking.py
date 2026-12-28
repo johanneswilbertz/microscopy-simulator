@@ -63,3 +63,12 @@ def test_tracks_are_coloured_by_the_time_of_the_frame_on_one_scale():
     assert np.allclose(rgb[5, 6] / 255.0, TIME_COLOURS_RGB[0], atol=0.01)  # t = 0: blue
     assert np.allclose(rgb[15, 6] / 255.0, TIME_COLOURS_RGB[1], atol=0.01)  # halfway: the middle colour
     assert rgb[10].max() == 0  # nothing drawn between the tracks
+
+
+def test_tracks_over_a_frame_are_half_transparent_so_the_spots_stay_visible():
+    base = np.full((20, 20, 3), 200, np.uint8)  # a bright spot everywhere
+    track = Track(0, np.array([[5.0, 2.0], [5.0, 12.0]], np.float32))
+    rgb = draw_tracks(base, [track], np.linspace(0.0, 1.0, 2), opacity=0.5)
+    blue = np.round(255 * np.array(TIME_COLOURS_RGB[0]))
+    assert np.allclose(rgb[5, 6], (200 + blue) / 2, atol=1)  # half spot, half track colour
+    assert (rgb[10] == 200).all()  # elsewhere the frame is unchanged

@@ -21,7 +21,8 @@ in the [README](../README.md).
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
   the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b).
 - **Open branch:** `feat/t1d-approximate-tracks`: T1d, approximate tracks coloured by frame time.
-- **Next:** the user tries the tracks; then T1 is done, and the fixes for #151 and #155 (decided, §3.1b).
+- **Next:** the user tries the tracks; then T1 is done. Then **C1c** first (user, 2026-12-28), the fixes for
+  #151 and #155 (decided, §3.1b) later.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -155,7 +156,7 @@ Phase 3 (education, guided challenges) comes last.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
 - [ ] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
   projection over time, kymograph, TIFF with the interval. T1a engine (#149), T1b app (#150, #154);
-  T1c (#156): replay with the frame slider; **T1d** (this branch): approximate tracks coloured by frame time. Prerequisite for C1c. (S-M)
+  T1c (#156): replay with the frame slider; **T1d** (this branch): approximate tracks coloured by frame time, also over the single frame. Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,

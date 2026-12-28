@@ -683,6 +683,15 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Tracks are approximate: a spot lost for one frame starts a new track, close spots can swap, "
         "and long intervals or weak light break or mix up tracks. A kymograph shows only its row.",
     ),
+    "results_show_tracks": HelpEntry(
+        label="Show tracks",
+        physics="Draws the approximate tracks (spots found in every frame, joined to the nearest spot of the "
+        "next frame) half transparent over the frame shown; one channel at a time.",
+        image="Step through the frames with the slider or ← / →: each spot should move along its track, and "
+        "the track's colour where the spot sits matches the marker on the colour bar.",
+        trade_offs="Check the tracks against the data: a spot that leaves its track, or a track without a "
+        "spot, shows a wrong link or a missed spot. Switch it off to see the data alone.",
+    ),
     "results_kymograph_row": HelpEntry(
         label="Kymograph line (image row)",
         physics="Chooses the image row the kymograph follows through time, marked by the yellow line on the "

@@ -100,10 +100,11 @@ def time_colour(fraction: np.ndarray) -> np.ndarray:
     return stops[lower] * (1.0 - weight) + stops[lower + 1] * weight
 
 
-def draw_tracks(base_rgb: np.ndarray, tracks, times_s: np.ndarray) -> np.ndarray:
+def draw_tracks(base_rgb: np.ndarray, tracks, times_s: np.ndarray, opacity: float = 1.0) -> np.ndarray:
     """Tracks (tracking.Track) drawn as lines on a copy of `base_rgb`: the step from frame k to k + 1 in
     the colour of frame k's time on one scale for the whole series (time_colour: t = 0 blue, the last
-    frame yellow), so a track starting halfway through starts halfway between blue and yellow."""
+    frame yellow), so a track starting halfway through starts halfway between blue and yellow. With
+    `opacity` < 1 the lines are blended over the picture, so the spots under them stay visible."""
     from PIL import Image, ImageDraw
 
     image = Image.fromarray(base_rgb)
@@ -113,7 +114,10 @@ def draw_tracks(base_rgb: np.ndarray, tracks, times_s: np.ndarray) -> np.ndarray
         points = [(float(col) + 0.5, float(row) + 0.5) for row, col in track.positions_px]
         for step in range(len(points) - 1):
             draw.line([points[step], points[step + 1]], fill=tuple(colours[track.start_frame + step]), width=1)
-    return np.asarray(image)
+    if opacity >= 1.0:
+        return np.asarray(image)
+    blended = base_rgb + opacity * (np.asarray(image, dtype=np.float32) - base_rgb)  # undrawn pixels unchanged
+    return np.round(blended).astype(np.uint8)
 
 
 NICE_SCALE_BAR_MANTISSAS: tuple[int, ...] = (1, 2, 5)

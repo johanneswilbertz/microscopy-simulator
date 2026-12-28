@@ -967,6 +967,7 @@ TRACK_SPOT_SIGMA_PX = 1.0  # smoothing of a frame, about a diffraction-limited s
 TRACK_BACKGROUND_SIGMA_PX = 6.0  # the diffuse background subtracted (difference of Gaussians)
 TRACK_NOISE_BLOCK_PX = 32  # the noise level is estimated per block: a bright nucleus is noisier
 TRACK_BACKGROUND_DIM = 0.4  # the max projection behind the tracks, dimmed so the tracks stand out
+TRACK_OVERLAY_OPACITY = 0.5  # tracks over a single frame: half transparent, so the spots stay visible
 # Acquisitions (frames and Z-stacks) kept in the Results tab, newest first. A frame holds
 # 0.5 MB per channel, so the count matters for frames and the memory limit for stacks.
 RESULTS_KEPT: int = 20
