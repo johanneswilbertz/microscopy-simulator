@@ -957,6 +957,16 @@ ZSTACK_OVERSAMPLING_FACTOR: float = 3.0  # warn when the step is this many times
 # counts. Frames x channels share the Z-stack limit above (time and memory are the same per frame).
 TIMELAPSE_INTERVAL_STEPS_S: tuple[float, ...] = (0.0, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0)
 TIMELAPSE_FRAME_STEPS: tuple[int, ...] = (5, 10, 20, 30, 50, 100, 200, 300, 600)
+# Approximate tracks of a time-lapse (T1c, tracking.py): spots found in each frame, joined to the nearest
+# spot of the next frame within TRACK_MAX_JUMP_UM (cytoplasmic mRNAs move ~0.45 um in 0.5 s, ~1.4 um in 5 s,
+# so tracks break at long intervals), no gap closing; shorter tracks are dropped as noise.
+TRACK_MAX_JUMP_UM = 1.0
+TRACK_MIN_FRAMES = 3
+TRACK_THRESHOLD_SIGMA = 5.0  # a spot: filtered signal above 5 x the frame's noise level
+TRACK_SPOT_SIGMA_PX = 1.0  # smoothing of a frame, about a diffraction-limited spot
+TRACK_BACKGROUND_SIGMA_PX = 6.0  # the diffuse background subtracted (difference of Gaussians)
+TRACK_NOISE_BLOCK_PX = 32  # the noise level is estimated per block: a bright nucleus is noisier
+TRACK_BACKGROUND_DIM = 0.4  # the max projection behind the tracks, dimmed so the tracks stand out
 # Acquisitions (frames and Z-stacks) kept in the Results tab, newest first. A frame holds
 # 0.5 MB per channel, so the count matters for frames and the memory limit for stacks.
 RESULTS_KEPT: int = 20

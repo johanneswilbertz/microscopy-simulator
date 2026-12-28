@@ -675,13 +675,13 @@ HELP: dict[str, HelpEntry] = {
     ),
     "results_series_view": HelpEntry(
         label="View",
-        physics="Single frame: one time point. Tracks: every pixel takes its brightest value over all frames, "
-        "coloured by when it was brightest (blue early, yellow late; one channel). Kymograph: one image row "
-        "(the yellow line) through time, time downwards.",
-        image="In Tracks a moving spot draws its path from blue to yellow; a still one stays a dot of one "
-        "colour. In the kymograph a still spot is a vertical line, a moving one a slanted or wandering line.",
-        trade_offs="Tracks mix all times: crossing paths look joined. With weak signal, camera noise gets "
-        "random colours: raise the black level. A channel merge keeps channel colours. A kymograph shows one row.",
+        physics="Single frame: one time point. Tracks: spots found in every frame and joined to the nearest "
+        "spot of the next frame, on the dimmed max projection over time (one channel). Kymograph: one image "
+        "row (the yellow line) through time, time downwards.",
+        image="Each step of a track has the colour of its frame's time: blue at the start, yellow at the end. "
+        "In the kymograph a still spot is a vertical line, a moving one a slanted or wandering line.",
+        trade_offs="Tracks are approximate: a spot lost for one frame starts a new track, close spots can swap, "
+        "and long intervals or weak light break or mix up tracks. A kymograph shows only its row.",
     ),
     "results_kymograph_row": HelpEntry(
         label="Kymograph line (image row)",
@@ -893,6 +893,17 @@ RESULTS_TIMELAPSE_NOTE = (
     "**{frames} frames** over **{duration}** of sample time, one every {interval}; recorded in {wall}.{slower} "
     "Live view stopped after recording: open the shutter on the Live tab to continue."
 )
+# Under the Tracks picture of a time-lapse (T1c): how approximate the tracks are.
+TRACKS_NOTE = (
+    "**Tracks are approximate:** spots are found in each frame and joined to the nearest spot in the next "
+    "frame (at most {max_jump_um:g} µm away); tracks shorter than {min_frames} frames are not drawn. A spot "
+    "lost for even one frame (too dim, bleached, out of focus) starts a new track, and close or crossing "
+    "spots can swap. Longer intervals or weaker light break the tracks. Tracking software (e.g. TrackMate "
+    "in Fiji) links more carefully."
+)
+TRACKS_NONE_NOTE = ("**No tracks found:** no spots stayed visible for {min_frames} frames in a row. Tracks need "
+                    "small bright spots (e.g. single mRNAs) and enough light per frame.")
+TRACKS_MERGE_NOTE = "Tracks are drawn for one channel at a time: click a channel's thumbnail to see its tracks."
 TIMELAPSE_SLOWER_NOTE = (" *The browser was slower than the interval, so the recording took longer than real "
                          "time; each frame still shows the sample at its own time.*")
 # Results tab, a single frame (live view went on after it).

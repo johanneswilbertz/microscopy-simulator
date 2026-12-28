@@ -88,8 +88,10 @@ def _():
         LED_SEQUENTIAL_NOTE, DISK_GREYED_OUT_REASONS, PINHOLE_READOUT,
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_PINHOLE_READOUT, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING,
-        RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS,
+        RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE,
+        TRACKS_NOTE,
     )
+    from microscope_sim.tracking import find_tracks
     from microscope_sim import point_detector, scan
     from microscope_sim.spectra import excitation_band_edges_nm
     from microscope_sim.focus import contact_focus_position_um
@@ -97,7 +99,7 @@ def _():
     from microscope_sim.display import (
         auto_contrast_limits, display_clipping, false_color_overlay, manual_range_steps_adu,
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
-        TIME_COLOURS_RGB, peak_time_fraction, time_coded_rgb,
+        TIME_COLOURS_RGB, draw_tracks,
     )
     from microscope_sim.microscope import (
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
@@ -143,7 +145,7 @@ def _():
         COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING, scan_sampling,
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
         kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
-        TIME_COLOURS_RGB, TRACKS_VIEW, peak_time_fraction, time_coded_rgb,
+        TIME_COLOURS_RGB, TRACKS_VIEW, draw_tracks, find_tracks, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE, TRACKS_NOTE,
     )
 
 
@@ -1269,7 +1271,6 @@ def _(HELP, mo):
 def _(
     HELP, auto_contrast_limits, brightest_row_px, get_results, manual_range_steps_adu, max_intensity_projection,
     microscope, mo, results_item, results_view, snap_range_to_steps, results_series_view, TRACKS_VIEW,
-    peak_time_fraction,
 ):
     # The chosen acquisition, its plane slider (stacks: starting in the middle, the
     # ends are usually blur) and manual levels. The levels start from the auto
@@ -1293,8 +1294,6 @@ def _(
         if _is_stack and "mip" not in selected_result:  # computed once per stack or time-lapse
             selected_result["mip"] = {n: max_intensity_projection(f) for n, f in selected_result["stack"].frames_adu.items()}
             selected_result["xz_row"] = brightest_row_px(sum(f.astype(float) for f in selected_result["mip"].values())[None])
-            if _series:  # when each pixel was brightest, for the tracks coloured by time (T1c)
-                selected_result["peak_time"] = {n: peak_time_fraction(f) for n, f in selected_result["stack"].frames_adu.items()}
         _rows = next(iter(selected_result["stack"].frames_adu.values())).shape[1]
         _start_row = selected_result.get("xz_row", 0)
         _mip = (results_series_view.value == TRACKS_VIEW if _series else
@@ -2232,13 +2231,14 @@ def _(
 @app.cell
 def _(
     RESULTS_EMPTY_NOTE, RESULTS_FRAME_NOTE, RESULTS_MEMORY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE,
-    auto_contrast_limits, compose_image, field_of_view_um, histogram_html,
+    auto_contrast_limits, compose_image, field_of_view_um, histogram_html, np,
     live_results, live_results_info, microscope, mo, png_src, presets, results_channels, results_display,
     results_levels, results_thumbnails,
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, shown_frames, side_view_html,
     RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, duration_text, interval_text, kymograph, kymograph_html,
-    results_series_view, TRACKS_VIEW, time_coded_rgb, time_colour_bar_html,
+    results_series_view, TRACKS_VIEW, time_colour_bar_html, draw_tracks, find_tracks, to_display_rgb,
+    TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE, TRACKS_NOTE,
 ):
     # The Results picture: a frame, one plane or the projection, with its own contrast,
     # a scale bar, the histogram and what it was acquired with. A plain
@@ -2264,11 +2264,16 @@ def _(
         # Merged picture of the chosen channels, or one channel alone in grey (B4); image.png saves what is
         # shown. A thumbnail for every channel, and the merge's while one is alone.
         _rgb, results_thumbnails.widget.tiles = compose_image(_frames, _limits, _multi, _hilo, _camera, _solo, _merged)
-        # Tracks of one channel (alone, or the only one) coloured by the time of their brightest frame (T1c);
-        # a multi-channel merge keeps the channel colours. Hi/Lo does not apply to these colours.
+        # Approximate tracks of one channel (alone, or the only one), each step in the colour of its frame's
+        # time, on the dimmed max projection (T1c); found once per channel and kept. A multi-channel merge
+        # keeps the max projection in channel colours.
         _timed = _series and _mip and (_solo or ("Camera" if not _multi else ""))
         if _timed:
-            _rgb = time_coded_rgb(_frames[_timed], selected_result["peak_time"][_timed], *_limits[_timed])
+            _found = selected_result.setdefault("tracks", {})
+            if _timed not in _found:
+                _found[_timed] = find_tracks(_stack.frames_adu[_timed], _stack.pixel_size_um)
+            _base = to_display_rgb(_frames[_timed], *_limits[_timed], _camera) * presets.TRACK_BACKGROUND_DIM
+            _rgb = draw_tracks(_base.astype(np.uint8), _found[_timed], _stack.times_s)
         _objective = presets.OBJECTIVES[_first.objective_name]
         _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, microscope.camera.pixel_size_um, _objective.magnification)
         _bar_um = scale_bar_length_um(_fov_um)
@@ -2284,8 +2289,9 @@ def _(
         _picture = '<div style="container-type:inline-size;max-width:800px">' + _picture + "</div>"
         if _series:
             _times = _stack.times_s
-            _caption = (f"Tracks: brightest value of {len(_times)} frames (0 to {duration_text(_times[-1])})"
-                        + (", coloured by time" if _timed else "") if _mip else f"Frame {_k + 1} of {len(_times)} · t = "
+            _caption = ((f"{len(_found[_timed])} tracks in {len(_times)} frames (0 to {duration_text(_times[-1])}), "
+                         "coloured by time" if _timed else
+                         f"Brightest value of {len(_times)} frames (0 to {duration_text(_times[-1])})") if _mip else f"Frame {_k + 1} of {len(_times)} · t = "
                         + (duration_text(float(_times[_k])) if _k else "0 s"))
         else:
             _planes = _stack.planes_um
@@ -2296,6 +2302,12 @@ def _(
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
         if _timed:
             _caption_html += time_colour_bar_html(duration_text(float(_stack.times_s[-1])))
+            _tracks_note = (TRACKS_NOTE if _found[_timed] else TRACKS_NONE_NOTE).format(
+                max_jump_um=presets.TRACK_MAX_JUMP_UM, min_frames=presets.TRACK_MIN_FRAMES)
+        else:
+            _tracks_note = TRACKS_MERGE_NOTE if _series and _mip else ""
+        if _tracks_note:  # under the picture, where it is read with the tracks
+            _caption_html += f'<div style="font-size:12px;color:#374151;max-width:800px">{mo.md(_tracks_note).text}</div>'
         shown_frames["results_picture"] = {  # for the download button
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
             "hilo_lut": bool(_hilo), "limits": _limits, "solo": _solo,
@@ -2379,7 +2391,7 @@ def _(TIME_COLOURS_RGB, compose_image, duration_text, kymograph_rows_per_frame, 
         return (
             f'<div style="max-width:800px;margin:2px 0 6px 0"><div style="height:12px;border-radius:2px;'
             f'background:linear-gradient(to right, {stops})"></div><div style="display:flex;'
-            f'justify-content:space-between;{small}"><span>t = 0 s</span><span>time of the brightest frame</span>'
+            f'justify-content:space-between;{small}"><span>t = 0 s</span><span>time of the frame</span>'
             f"<span>t = {end_text}</span></div></div>"
         )
 

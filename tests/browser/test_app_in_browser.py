@@ -721,7 +721,8 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
         app.radio("View", view)
         app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, f"the {view}")
         if view.startswith("Tracks"):  # one channel: coloured by time, with its colour bar (T1c)
-            assert "coloured by time" in app.text() and "time of the brightest frame" in app.text()
+            assert "coloured by time" in app.text()
+            assert "Tracks are approximate" in app.text() or "No tracks found" in app.text()
     assert app.has_text_button("Download time-lapse")
     # Stopped early: the frames recorded so far go to Results.
     app.tab("Live")

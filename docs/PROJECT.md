@@ -155,7 +155,7 @@ Phase 3 (education, guided challenges) comes last.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
 - [ ] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
   projection over time, kymograph, TIFF with the interval. T1a engine (#149), T1b app (#150, #154);
-  **T1c** (this branch): tracks coloured by time, replay with the frame slider. Prerequisite for C1c. (S-M)
+  **T1c** (this branch): approximate tracks coloured by time, replay with the frame slider. Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
@@ -283,9 +283,10 @@ This is a separate repository now which I use for paper drafting, do not put rel
   5 min) and a frame count, sharing the Z-stack frame limit. Results: frame slider with the time, max
   projection over time (tracks), kymograph. Z-stack and time-lapse share one control tab, *Z & time*
   (six tabs did not fit the panel); Cancel keeps a time-lapse's frames so far (a stack's are dropped).
-  After trying it (2026-12-28): the projection is called *Tracks (max over time)*; one channel is coloured
-  by the time of its brightest frame, blue to yellow (colour-blind safe), with a colour bar; a merge keeps
-  the channel colours. Replay = the frame slider by mouse or ← / → (no movie player).
+  After trying it (2026-12-28): the view is called *Tracks (max over time)*; approximate tracks (spots per
+  frame, nearest-neighbour links, no gap closing) coloured by the time of the frame, blue to yellow
+  (colour-blind safe), with a colour bar and a note that the tracks are approximate; one channel at a
+  time. Replay = the frame slider by mouse or ← / → (no movie player).
 
 **Acquisition, layout, export**
 - One Acquire button above the tabs; "Acquire as Z-stack" decides frame or stack; live view goes on
