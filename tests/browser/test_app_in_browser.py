@@ -716,10 +716,12 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
     assert app.selected("Acquisition").startswith("Time-lapse")
     assert elapsed_s > 3.5, f"5 frames 1 s apart recorded in {elapsed_s:.1f} s: not real time"
     assert "5 frames" in app.selected("Acquisition")
-    for view in ("Max intensity projection", "Kymograph", "Single frame"):
+    for view in ("Tracks (max over time)", "Kymograph", "Single frame"):
         before = app.image_signature()
         app.radio("View", view)
         app.wait(lambda: app.image_signature() not in ("", before), CHANGE_S, f"the {view}")
+        if view.startswith("Tracks"):  # one channel: coloured by time, with its colour bar (T1c)
+            assert "coloured by time" in app.text() and "time of the brightest frame" in app.text()
     assert app.has_text_button("Download time-lapse")
     # Stopped early: the frames recorded so far go to Results.
     app.tab("Live")

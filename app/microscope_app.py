@@ -97,6 +97,7 @@ def _():
     from microscope_sim.display import (
         auto_contrast_limits, display_clipping, false_color_overlay, manual_range_steps_adu,
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
+        TIME_COLOURS_RGB, peak_time_fraction, time_coded_rgb,
     )
     from microscope_sim.microscope import (
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
@@ -110,6 +111,7 @@ def _():
     from microscope_sim.timelapse import (
         TimeLapsePlan, TimeLapseRecorder, kymograph, kymograph_rows_per_frame, timelapse_cost,
     )
+    TRACKS_VIEW = "Tracks (max over time)"  # a time-lapse's projection: coloured by time (T1c)
     from microscope_sim.zstack import (
         ZStackPlan, ZStackRecorder, brightest_row_px, frame_plan, max_intensity_projection, record_frame, stack_cost,
         stacks_to_keep, xz_aspect_ratio, xz_section,
@@ -141,6 +143,7 @@ def _():
         COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING, scan_sampling,
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
         kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
+        TIME_COLOURS_RGB, TRACKS_VIEW, peak_time_fraction, time_coded_rgb,
     )
 
 
@@ -1234,7 +1237,7 @@ def _(HELP, anywidget, mo, traitlets):
 
 
 @app.cell
-def _(HELP, get_results, mo):
+def _(HELP, TRACKS_VIEW, get_results, mo):
     # Results tab: which acquisition (frames and stacks, newest first), and how to view a stack.
     _titles = [record["title"] for record in reversed(get_results())] or ["(none yet)"]
     results_item = mo.ui.dropdown(options=_titles, value=_titles[0], label=HELP["results_item"].label, full_width=True)
@@ -1243,7 +1246,7 @@ def _(HELP, get_results, mo):
         label=HELP["results_view"].label,
     )
     results_series_view = mo.ui.radio(  # the same for a time-lapse (T1)
-        options=["Single frame", "Max intensity projection", "Kymograph"], value="Single frame", inline=True,
+        options=["Single frame", TRACKS_VIEW, "Kymograph"], value="Single frame", inline=True,
         label=HELP["results_series_view"].label,
     )
     return results_item, results_series_view, results_view
@@ -1265,7 +1268,8 @@ def _(HELP, mo):
 @app.cell
 def _(
     HELP, auto_contrast_limits, brightest_row_px, get_results, manual_range_steps_adu, max_intensity_projection,
-    microscope, mo, results_item, results_view, snap_range_to_steps, results_series_view,
+    microscope, mo, results_item, results_view, snap_range_to_steps, results_series_view, TRACKS_VIEW,
+    peak_time_fraction,
 ):
     # The chosen acquisition, its plane slider (stacks: starting in the middle, the
     # ends are usually blur) and manual levels. The levels start from the auto
@@ -1289,9 +1293,12 @@ def _(
         if _is_stack and "mip" not in selected_result:  # computed once per stack or time-lapse
             selected_result["mip"] = {n: max_intensity_projection(f) for n, f in selected_result["stack"].frames_adu.items()}
             selected_result["xz_row"] = brightest_row_px(sum(f.astype(float) for f in selected_result["mip"].values())[None])
+            if _series:  # when each pixel was brightest, for the tracks coloured by time (T1c)
+                selected_result["peak_time"] = {n: peak_time_fraction(f) for n, f in selected_result["stack"].frames_adu.items()}
         _rows = next(iter(selected_result["stack"].frames_adu.values())).shape[1]
         _start_row = selected_result.get("xz_row", 0)
-        _mip = _is_stack and (results_series_view if _series else results_view).value == "Max intensity projection"
+        _mip = (results_series_view.value == TRACKS_VIEW if _series else
+                _is_stack and results_view.value == "Max intensity projection")
         _reference = {n: selected_result["mip"][n] if _mip else f[_first_shown - 1]
                       for n, f in selected_result["stack"].frames_adu.items()}
     # The side view's or kymograph's row (1 = top row of the picture), starting where the signal is.
@@ -2172,7 +2179,7 @@ def _(
 def _(
     download_help, hints_on, live_results, live_results_info, mo, presets, results_channels, results_display,
     results_download, results_item, results_levels, results_plane, results_view, results_xz_row,
-    selected_result, thumbnails_box, with_help, results_series_view,
+    selected_result, thumbnails_box, with_help, results_series_view, TRACKS_VIEW,
 ):
     # Results tab controls around the picture (live_results). Stacks get the view choice, plane
     # and side-view sliders; a frame is shown as it is. Downloads happen only here.
@@ -2186,7 +2193,7 @@ def _(
             _items.append(with_help("results_xz_row", results_xz_row, hints_on))
     elif selected_result is not None and selected_result["kind"] == "timelapse":
         _items.append(with_help("results_series_view", results_series_view, hints_on))
-        if results_series_view.value != "Max intensity projection":
+        if results_series_view.value != TRACKS_VIEW:
             _items.append(with_help("timelapse_frame", results_plane, hints_on))
         if results_series_view.value == "Kymograph":
             _items.append(with_help("results_kymograph_row", results_xz_row, hints_on))
@@ -2231,7 +2238,7 @@ def _(
     results_metadata, results_plane, results_xz_row,
     results_view, scale_bar_label, scale_bar_length_um, selected_result, shown_frames, side_view_html,
     RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, duration_text, interval_text, kymograph, kymograph_html,
-    results_series_view,
+    results_series_view, TRACKS_VIEW, time_coded_rgb, time_colour_bar_html,
 ):
     # The Results picture: a frame, one plane or the projection, with its own contrast,
     # a scale bar, the histogram and what it was acquired with. A plain
@@ -2244,7 +2251,7 @@ def _(
         _stack, _first = selected_result["stack"], next(iter(selected_result["acquisitions"].values()))
         _is_stack, _series = selected_result["kind"] == "zstack", selected_result["kind"] == "timelapse"
         _view = results_series_view.value if _series else results_view.value
-        _mip = (_is_stack or _series) and _view == "Max intensity projection"
+        _mip = _view == TRACKS_VIEW if _series else _is_stack and _view == "Max intensity projection"
         _k = results_plane.value - 1
         _frames = selected_result["mip"] if _mip else {n: f[_k] for n, f in _stack.frames_adu.items()}
         _manual = results_display["display_range"].value == "Manual"
@@ -2257,6 +2264,11 @@ def _(
         # Merged picture of the chosen channels, or one channel alone in grey (B4); image.png saves what is
         # shown. A thumbnail for every channel, and the merge's while one is alone.
         _rgb, results_thumbnails.widget.tiles = compose_image(_frames, _limits, _multi, _hilo, _camera, _solo, _merged)
+        # Tracks of one channel (alone, or the only one) coloured by the time of their brightest frame (T1c);
+        # a multi-channel merge keeps the channel colours. Hi/Lo does not apply to these colours.
+        _timed = _series and _mip and (_solo or ("Camera" if not _multi else ""))
+        if _timed:
+            _rgb = time_coded_rgb(_frames[_timed], selected_result["peak_time"][_timed], *_limits[_timed])
         _objective = presets.OBJECTIVES[_first.objective_name]
         _fov_um = field_of_view_um(presets.IMAGE_SIZE_PX, microscope.camera.pixel_size_um, _objective.magnification)
         _bar_um = scale_bar_length_um(_fov_um)
@@ -2272,8 +2284,8 @@ def _(
         _picture = '<div style="container-type:inline-size;max-width:800px">' + _picture + "</div>"
         if _series:
             _times = _stack.times_s
-            _caption = (f"Maximum intensity projection of {len(_times)} frames (0 to {duration_text(_times[-1])})"
-                        if _mip else f"Frame {_k + 1} of {len(_times)} · t = "
+            _caption = (f"Tracks: brightest value of {len(_times)} frames (0 to {duration_text(_times[-1])})"
+                        + (", coloured by time" if _timed else "") if _mip else f"Frame {_k + 1} of {len(_times)} · t = "
                         + (duration_text(float(_times[_k])) if _k else "0 s"))
         else:
             _planes = _stack.planes_um
@@ -2282,6 +2294,8 @@ def _(
                         else f"{selected_result['title'].split(' · ')[0]} · focus {_planes[0]:+.2f} µm")
         _caption += f" · {_solo} alone" if _solo else ""
         _caption_html = f'<div style="font:600 13px sans-serif;color:#374151;margin:6px 0">{_caption}</div>'
+        if _timed:
+            _caption_html += time_colour_bar_html(duration_text(float(_stack.times_s[-1])))
         shown_frames["results_picture"] = {  # for the download button
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
             "hilo_lut": bool(_hilo), "limits": _limits, "solo": _solo,
@@ -2326,7 +2340,7 @@ def _(
 
 
 @app.cell
-def _(compose_image, duration_text, kymograph_rows_per_frame, np, png_src, scale_bar_label):
+def _(TIME_COLOURS_RGB, compose_image, duration_text, kymograph_rows_per_frame, np, png_src, scale_bar_label):
     def kymograph_html(rows_adu, limits, hilo, multi_channel, series, frame_index, row_px, fov_um, bar_um, camera):
         """Kymograph: one image row through time, time downwards (first frame at the top). Each frame is a
         band of a few display rows (timelapse.kymograph_rows_per_frame), so short series stay readable."""
@@ -2358,7 +2372,18 @@ def _(compose_image, duration_text, kymograph_rows_per_frame, np, png_src, scale
             f"{fov_um:.0f} µm: a still spot draws a vertical line, a moving one a slanted or wandering line.</div></div>"
         )
 
-    return (kymograph_html,)
+    def time_colour_bar_html(end_text):
+        """The colour bar of the tracks coloured by time (T1c): blue at t = 0, yellow at the last frame."""
+        stops = ", ".join(f"rgb({r * 255:.0f},{g * 255:.0f},{b * 255:.0f})" for r, g, b in TIME_COLOURS_RGB)
+        small = "font:12px sans-serif;color:#374151"
+        return (
+            f'<div style="max-width:800px;margin:2px 0 6px 0"><div style="height:12px;border-radius:2px;'
+            f'background:linear-gradient(to right, {stops})"></div><div style="display:flex;'
+            f'justify-content:space-between;{small}"><span>t = 0 s</span><span>time of the brightest frame</span>'
+            f"<span>t = {end_text}</span></div></div>"
+        )
+
+    return kymograph_html, time_colour_bar_html
 
 
 @app.cell

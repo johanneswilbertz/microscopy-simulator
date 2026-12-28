@@ -497,6 +497,15 @@ TIFF with the interval; cost shown first as for stacks; an "Acquire as time-laps
   (`result(stopped=True)`). Results: frame slider, max projection over time, kymograph (each frame a
   band of `kymograph_rows_per_frame` display rows). Browser, computer B: 30 frames at 0.5 s took 15 s
   (real time); 5 frames at 1 s ~4 s.
+- **Tracks coloured by time (T1c),** like Fiji's Temporal-Color Code: brightness = the max over time
+  stretched by the display levels; colour = the time of the brightest frame (argmax, cached per
+  time-lapse as `display.peak_time_fraction`), blue (0.15, 0.45, 1.0) through grey-blue to yellow
+  (1.0, 0.84, 0.12): distinct for red-green colour blindness, and no stop is dark, so early tracks stay
+  visible on black. One channel only (alone or the only one); a merge keeps the channel colours; Hi/Lo
+  does not apply. Limit: in pixels with only camera noise the argmax is random, so weak signal speckles
+  in colour (as noise speckles in grey); raising the black level hides it. Replay: the frame slider keeps
+  the keyboard focus, so ← / → steps frames, not the focus drive; browser, computer B: ~0.5 s per step,
+  fast presses are merged.
 
 ### 5.3 C3: microscope choice at start-up
 

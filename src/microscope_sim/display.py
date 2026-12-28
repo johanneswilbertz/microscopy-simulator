@@ -85,6 +85,36 @@ def to_display_rgb(
     return rgb
 
 
+# Time colours of a time-lapse's track view (T1c): early frames blue, late ones yellow, through a muted
+# grey-blue. Blue-yellow stays distinct for red-green colour blindness (like cividis), and no colour is
+# dark, so early tracks stay visible on black.
+TIME_COLOURS_RGB: tuple[tuple[float, float, float], ...] = ((0.15, 0.45, 1.0), (0.62, 0.66, 0.78), (1.0, 0.84, 0.12))
+
+
+def time_colour(fraction: np.ndarray) -> np.ndarray:
+    """RGB (0-1) along TIME_COLOURS_RGB for time fractions 0 (first frame) to 1 (last): (..., 3)."""
+    stops = np.asarray(TIME_COLOURS_RGB)
+    position = np.clip(np.asarray(fraction, dtype=np.float32), 0.0, 1.0) * (len(stops) - 1)
+    lower = np.minimum(position.astype(np.intp), len(stops) - 2)
+    weight = (position - lower)[..., None]
+    return stops[lower] * (1.0 - weight) + stops[lower + 1] * weight
+
+
+def peak_time_fraction(frames_adu: np.ndarray) -> np.ndarray:
+    """For an (n_frames, height, width) time series: when each pixel was brightest, as a fraction of the
+    series (0 = first frame, 1 = last). (H, W) float32; computed once per time-lapse."""
+    return (frames_adu.argmax(axis=0) / max(frames_adu.shape[0] - 1, 1)).astype(np.float32)
+
+
+def time_coded_rgb(peak_adu: np.ndarray, time_fraction: np.ndarray, black_adu: float, white_adu: float) -> np.ndarray:
+    """Track view of a time series, like Fiji's Temporal-Color Code: every pixel takes the brightness of
+    its maximum over time (`peak_adu`, stretched from black to white) and the colour of the time of its
+    brightest frame (`time_fraction` from peak_time_fraction, coloured by time_colour). A moving spot
+    draws its track from blue to yellow; a still one stays one colour. (H, W, 3) uint8."""
+    brightness = np.clip((peak_adu.astype(np.float32) - black_adu) / max(white_adu - black_adu, 1e-9), 0.0, 1.0)
+    return np.round(255.0 * brightness[..., None] * time_colour(time_fraction)).astype(np.uint8)
+
+
 NICE_SCALE_BAR_MANTISSAS: tuple[int, ...] = (1, 2, 5)
 
 
