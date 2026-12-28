@@ -17,13 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-28 on computer B.*
 
-- **`main`:** everything up to PR #154 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #157 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix).
-- **Open branch:** `feat/t1c-time-coloured-tracks`: T1c, the user's feedback on the time-lapse Results.
-- **Next:** the user tries the tracks view; then T1 is done. Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native ~910 passed, ~44 skipped; browser 39 (~10 min on B, one page; heap peak ~1.8 GB). On
-  computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b).
+- **Open branch:** `feat/t1d-approximate-tracks`: T1d, approximate tracks coloured by frame time.
+- **Next:** the user tries the tracks; then T1 is done, and the fixes for #151 and #155 (decided, §3.1b).
+  Guided challenges are postponed (user, 2026-12-24).
+- **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -111,7 +111,7 @@ Phase 3 (education, guided challenges) comes last.
   - Check: browser test: acquire a stack, change the microscope, expect "Open (live)" (today: closed).
   - Fix (small): a shutter state set to "Closed" by a finished stack or time-lapse and to "Open (live)"
     by a microscope change; the shutter cell reads it. Add the shutter to B9.
-  - Ask: also on a specimen change? Also when the student closed it by hand? (Opening doses live cells.)
+  - Decided (user, 2026-12-28): on a microscope change only (not on a specimen change).
 - [ ] **#152** Show the chosen Z step next to the Nyquist step. *Valid in part*: the step is only the
   slider's small value label ("0,5" in a German-locale browser); the planned-stack table lists range,
   planes and the Nyquist step, not the step.
@@ -125,7 +125,7 @@ Phase 3 (education, guided challenges) comes last.
   - Options: (a) say it: the warning and the photobleaching help add "light damage is simulated even with
     photobleaching off: living cells always receive the dose" (smallest, keeps the lesson); (b) start
     photobleaching on for live specimens (the 2026-12-08 plan, later replaced by B8); (c) one switch for
-    both (loses the always-on damage lesson). Recommended (a); ask.
+    both (loses the always-on damage lesson). Decided (user, 2026-12-28): (a), say it in the text.
 - [ ] **#153** A small deep Z-stack takes minutes (zebrafish, 63x oil, ~88 µm, 19 planes x 2). *Valid,
   known* (U14 / U15, §3.4): at 80-100 µm a 63x oil plane of 2 colours costs ~15-17 s in the browser, so
   19 planes take ~5 min (a real microscope: ~4 s). Oil into water needs a deep exact near window
@@ -155,7 +155,7 @@ Phase 3 (education, guided challenges) comes last.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).
 - [ ] **T1** — time-lapse acquisition, DESIGN §5.2: N frames every Δt into Results, frame slider, max
   projection over time, kymograph, TIFF with the interval. T1a engine (#149), T1b app (#150, #154);
-  **T1c** (this branch): approximate tracks coloured by time, replay with the frame slider. Prerequisite for C1c. (S-M)
+  T1c (#156): replay with the frame slider; **T1d** (this branch): approximate tracks coloured by frame time. Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
