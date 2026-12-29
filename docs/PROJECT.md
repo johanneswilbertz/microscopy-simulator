@@ -19,8 +19,8 @@ in the [README](../README.md).
 
 - **`main`:** everything up to PR #171 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 step 1).
-- **Open branch:** `perf/thick-view-waits-2` (U16 step 2).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1 and 2).
+- **Open branch:** `perf/u12-lens-prefetch` (U12).
 - **Next:** ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 1019 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
@@ -202,7 +202,9 @@ Phase 3 (education, guided challenges) comes last.
 
 - [ ] **U11b** (optional) Browser slices still reach ~0.8 s: a piece of 64 image planes (0.44 s) or one
   `imager()` (0.34 s) can start just before the deadline. Smaller pieces or a fit check, if clicks feel slow.
-- [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
+- [x] **U12** First-use lens waits: while idle, the diffraction integrals of the other turret lenses and of
+  the right immersion medium are computed (DESIGN §4): in the browser 63x oil 8.6 -> 1.5 s, oil added
+  5.1 -> 2.5 s, 100x 4.5 -> 2.5 s. Also fixed: the idle view prefetch never finished with a light dye.
 - [ ] **U14 / U15** Deep stacks and focusing: re-measured after Phase 1 (DESIGN §4, full browser speed
   test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
   arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 (closed, §3.1b) sped both up;

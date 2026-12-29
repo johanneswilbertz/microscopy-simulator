@@ -239,6 +239,9 @@ DYE_DENSITY_TILE_UM = 2.0  # tiles over which a dye's peak amount per area is ta
 # optics are computed in the background (see `build_optics`).
 PREVIEW_REASONS = ("startup", "objective", "immersion", "color")
 PREVIEW_CACHE_SIZE = 8
+# Idle prefetch of the next lenses' diffraction integrals (U12) stops at this share of the profile
+# budget, so a table being finished (up to ~5 MB) never pushes out one in use.
+PREFETCH_PROFILES_FRACTION = 0.8
 # ... and at most this much memory (the previews of the frames on screen are always kept): a
 # thick specimen's previews take 20-80 MB each, outside the imager cache's memory budget.
 PREVIEW_MEMORY_MB = 100.0
@@ -842,11 +845,15 @@ class VirtualMicroscope:
         plan = slab_plan(*optics_key)
         if plan is not None:
             return self._imagers.slab_step_builder(key, plan, haze_max_offset(*optics_key))
-        group = tuple((other_key, self._step_defocus_um(settings, other, other_key))
-                      for other in self.specimen(settings.specimen_name).labels
-                      if step < self._depth(settings, other)[0].size
-                      for other_key in [self._step_key(settings, other, step)])
-        return self._imagers.step_builder(key, self._step_defocus_um(settings, label, key), group)
+        return self._imagers.step_builder(key, self._step_defocus_um(settings, label, key),
+                                          self._step_group(settings, step))
+
+    def _step_group(self, settings: AcquisitionSettings, step: int) -> tuple:
+        """(key, defocus) of every dye of a thin specimen at this depth step: they share one integral."""
+        return tuple((other_key, self._step_defocus_um(settings, other, other_key))
+                     for other in self.specimen(settings.specimen_name).labels
+                     if step < self._depth(settings, other)[0].size
+                     for other_key in [self._step_key(settings, other, step)])
 
     def _needed_steps(self, settings: AcquisitionSettings, label: str) -> set[int]:
         """Depth steps >= 1 blended into one dye's image at the current focus (its lattice neighbours, as
@@ -1571,7 +1578,10 @@ class VirtualMicroscope:
             return False  # the exact optics are still being built (see build_optics)
         near_um = self._focus_edge_um(settings)[0]
         deadline_s = time.perf_counter() + time_budget_ms / 1000.0
-        for label in self.visible_dyes(settings):
+        # The exact dyes only: faint bleed-through is drawn by the light engine (`light_dyes`). Full imagers
+        # for it were never used, and making one could push the view's own out of the memory budget (the
+        # 63x oil fixed cells under GFP: EGFP's optics dropped after ~20 slices, then this never finished).
+        for label in self.exact_dyes(settings):
             optics_key = self._optics_key(settings, label)
             if not self._imagers.has_otfs(*optics_key):
                 window = otf_window(*optics_key, near_um)
@@ -1617,6 +1627,53 @@ class VirtualMicroscope:
                 if remaining_ms <= 0 or not self._step_builder(settings, label, step).advance(remaining_ms):
                     return False
         return True
+
+    def likely_next_settings(self, settings: AcquisitionSettings) -> list[AcquisitionSettings]:
+        """What the student may switch to next (U12): the current lens with its own immersion medium (the
+        drop not applied yet), then the other lenses of the turret, nearest first, under the medium now on
+        the slide (it stays when the objective changes, B13). Everything else as now. Phase-contrast (Ph)
+        twins are left out: the same lens with a phase ring, mostly used for transmitted light."""
+        names = [n for n, lens in OBJECTIVES.items() if lens.phase_ring is None or n == settings.objective_name]
+        here = names.index(settings.objective_name)
+        others = sorted((n for n in names if n != settings.objective_name), key=lambda n: abs(names.index(n) - here))
+        right = [] if settings.immersion_name is None else [replace(settings, immersion_name=None)]
+        return [s for s in right if self.lens_medium(s) != self.lens_medium(settings)] + [
+            replace(settings, objective_name=name) for name in others]
+
+    def prefetch_optics(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
+        """Use idle time for up to `time_budget_ms` to compute the diffraction integrals (shared profile
+        tables) of `likely_next_settings`, at depth 0 and the depth steps the current focus needs: most
+        of a lens's first-use wait (the 63x oil in air: 6.4 of 7.9 s in the browser). Only these small
+        tables (1-5 MB each): no OTFs or imagers, so the view on screen keeps its memory. It stops when
+        the tables reach PREFETCH_PROFILES_FRACTION of `ImagerCache.PROFILE_CACHE_MB`, never making room
+        (a table pushed out would be computed again, forever). Thick specimens' own near optics are not
+        shared and not prefetched. True when nothing is left."""
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        full_mb = PREFETCH_PROFILES_FRACTION * self._imagers.PROFILE_CACHE_MB
+        in_view = [t for s in [settings, *self._view_frames] for t in self._shared_profiles_of(s)]
+        wanted = [t for s in self.likely_next_settings(settings) for t in self._shared_profiles_of(s)]
+        self._imagers.drop_profiles_except({id(t) for t in in_view + wanted})  # tables of earlier guesses
+        for profiles in wanted:
+            while not profiles.done:
+                if self._imagers.profiles_mb > full_mb:
+                    return True  # full: the rest is computed when it is chosen
+                remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+                if remaining_ms <= 0:
+                    return False
+                profiles.advance(remaining_ms)
+        return True
+
+    def _shared_profiles_of(self, settings: AcquisitionSettings) -> list:
+        """The shared profile tables an image at these settings would use: one for the dyes at depth 0,
+        one per depth step the focus needs (thin specimens; a thick one has none to share)."""
+        labels = self.exact_dyes(settings)
+        if not labels or slab_plan(*self._optics_key(settings, labels[0])) is not None:
+            return []
+        group = self._optics_group(settings)
+        tables = [self._imagers.shared_profiles(self._optics_key(settings, labels[0]), group)]
+        steps = sorted(set().union(*(self._needed_steps(settings, label) for label in labels)))
+        tables += [self._imagers.step_profiles(self._step_group(settings, step)) for step in steps]
+        return [t for t in tables if t is not None]
 
     def prepare_textures(self, specimen_name: str, time_budget_ms: float = 100.0) -> bool:
         """Generate the stain textures of every cell for up to `time_budget_ms`.
