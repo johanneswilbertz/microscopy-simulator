@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-29 on computer B.*
 
-- **`main`:** everything up to PR #166 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #168 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1-4).
-- **Open branch:** `feat/g1-camera-gain-modes`: G1 camera gain modes (§3.2).
-- **Next:** close #153 after step 5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1).
+- **Open branch:** none.
+- **Next:** ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 1013 passed, 5 skipped (~17 min); browser 46 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -128,7 +128,7 @@ Phase 3 (education, guided challenges) comes last.
     photobleaching off: living cells always receive the dose" (smallest, keeps the lesson); (b) start
     photobleaching on for live specimens (the 2026-12-08 plan, later replaced by B8); (c) one switch for
     both (loses the always-on damage lesson). Decided (user, 2026-12-28): (a), say it in the text.
-- [ ] **#153** A small deep Z-stack takes minutes (zebrafish, 63x oil, ~88 µm, 19 planes x 2). *Valid,
+- [x] **#153** (closed by PR #167, plan and results in §3.1b) A small deep Z-stack took minutes (zebrafish, 63x oil, ~88 µm, 19 planes x 2). *Valid,
   known* (U14 / U15, §3.4): at 80-100 µm a 63x oil plane of 2 colours costs ~15-17 s in the browser, so
   19 planes take ~5 min (a real microscope: ~4 s). Oil into water needs a deep exact near window
   ([−30, +12] µm at 60 µm) summed for every frame.
@@ -152,7 +152,7 @@ Phase 3 (education, guided challenges) comes last.
     4. [x] **Display** (PR #166): raw 16-bit channels painted on the page (canvas; contrast, merge,
        Hi/Lo, thumbnails there), sent past marimo's JSON on a per-tab BroadcastChannel; 3-channel
        focus step in the browser 778 -> ~510 ms (DESIGN §1.2, §4). Results stay PNG.
-    5. [x] **Faster filter spreading, numpy only** (this branch; instead of the compiled kernel C, user
+    5. [x] **Faster filter spreading, numpy only** (PR #167; instead of the compiled kernel C, user
        2026-12-29): the kernel's loops were 55 % of the deep stack; spreading each plane's radial OTF
        over the 2D band (`BandExpander`) now works in boxes, computes the symmetric half and reads node
        pairs: 2.5x faster in the browser; deep stack 91 -> 66 s (DESIGN §2.2, §4). No C, no build step.
@@ -174,7 +174,7 @@ Phase 3 (education, guided challenges) comes last.
   switch behind *Show all* (ask then).
 - [x] **C1c** — line-time skew of moving samples (#159): the stage moved during a slow point scan shears
   the picture (user's choice, 2026-12-28; DESIGN §5.4).
-- [x] **G1** — camera gain modes (this branch; user, 2026-12-29: three modes, typical values to verify,
+- [x] **G1** — camera gain modes (PR #168; user, 2026-12-29: three modes, typical values to verify,
   reset on a microscope change): 16-bit high dynamic range (default), 12-bit high gain, 12-bit low gain
   on the Camera tab behind *Show all*; saturation, Hi/Lo, histogram and metadata follow (DESIGN §2.1).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
@@ -205,7 +205,8 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **U12** First-use waits of 10-20 s per lens/dye/immersion; precompute likely next setups while idle.
 - [ ] **U14 / U15** Deep stacks and focusing: re-measured after Phase 1 (DESIGN §4, full browser speed
   test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
-  arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 asks for it: plan in §3.1b.
+  arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 (closed, §3.1b) sped both up;
+  this 0-100 µm stack is not re-measured since.
 - [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
   window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
   Check whether it is visible before changing anything.
@@ -231,7 +232,7 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 ## 4. Known problems and open issues
 
-- **GitHub issues:** open #153 (planned in §3.1b); #151 and #155 fixed in PR #160, #152 in PR #161. New reports
+- **GitHub issues:** none open (2026-12-29); #151 and #155 fixed in PR #160, #152 in PR #161, #153 in PRs #162-#167. New reports
   arrive through *Report a problem* (F1); put "Closes #nnn" in the PR.
 - **Timing tests:** limits are for computer B (student-class) and widen on slower computers
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
