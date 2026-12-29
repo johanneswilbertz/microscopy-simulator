@@ -349,7 +349,14 @@ def detail_contrast(setup: ImagingSetup, plan: SlabPlan, transfers: np.ndarray, 
 class BandExpander:
     """Spreads a radial OTF over the stored half band of the fine grid (rows and columns of
     non-negative frequency, see slab_imaging): OTF(fx, fy) = sum over the grid's aliased copies of
-    H(|f + k / pixel|) sinc(gx pixel) sinc(gy pixel), linear in H between its frequency nodes."""
+    H(|f + k / pixel|) sinc(gx pixel) sinc(gy pixel), linear in H between its frequency nodes.
+
+    Speed (#153, the inner loop of thick-specimen sums): each copy is a box of lookups (weight 0
+    outside the copy's reach), so it adds as one block, not point by point; the result is symmetric
+    (row <-> column), so about half is computed and the rest mirrored; the two nodes around each
+    frequency are read as one 8-byte pair. Same values to ~1e-7 of the peak, ~2x faster natively."""
+
+    MIRROR_BELOW_PX = 128  # blocks smaller than this are computed whole, not split and mirrored
 
     def __init__(self, top: int, size: int, pixel_um: float) -> None:
         f_bin = 1.0 / (size * pixel_um)
@@ -357,46 +364,64 @@ class BandExpander:
         self.f_nodes = np.arange(int(math.sqrt(2) * top * FREQUENCY_NODES_PER_BIN) + 3) * self.f_step
         f = np.arange(top) * f_bin
         fy, fx = np.meshgrid(f, f, indexing="ij")
-        self._main = self._lookup(np.hypot(fx, fy), np.sinc(fx * pixel_um) * np.sinc(fy * pixel_um))
-        self._aliases = []  # per aliased copy: (rows, cols, their extent max(row, col), lookup), by extent
+        self._boxes = []  # per copy: (first row, first column, node index, weight below, weight above)
         for ky in (-1, 0, 1):
             for kx in (-1, 0, 1):
                 gx, gy = fx + kx / pixel_um, fy + ky / pixel_um
                 g = np.hypot(gx, gy)
-                rows, cols = np.nonzero(g < self.f_nodes[-2])
-                if (kx or ky) and rows.size:
-                    order = np.argsort(np.maximum(rows, cols), kind="stable")
-                    rows, cols = rows[order], cols[order]
+                inside = g < self.f_nodes[-2] if (kx or ky) else np.ones(g.shape, dtype=bool)
+                if inside.any():
                     sinc = np.sinc(gx * pixel_um) * np.sinc(gy * pixel_um)
-                    self._aliases.append((rows, cols, np.maximum(rows, cols),
-                                          self._lookup(g[rows, cols], sinc[rows, cols])))
+                    self._boxes.append(self._box(g, np.where(inside, sinc, 0.0), inside))
+        self._boxes.sort(key=lambda box: box[2].size, reverse=True)  # the main copy (whole band) first
 
-    def _lookup(self, f_per_um: np.ndarray, weight: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(node index, fraction to the next node, weight) of linear interpolation at these frequencies."""
-        position = np.minimum(f_per_um / self.f_step, self.f_nodes.size - 1.001)
+    def _box(self, f_per_um: np.ndarray, weight: np.ndarray, inside: np.ndarray) -> tuple:
+        """Linear-interpolation lookups of one copy over the box around where it reaches."""
+        rows, cols = np.nonzero(inside)
+        box = (slice(rows.min(), rows.max() + 1), slice(cols.min(), cols.max() + 1))
+        position = np.minimum(f_per_um[box] / self.f_step, self.f_nodes.size - 1.001)
         index = position.astype(np.intp)
-        return index, (position - index).astype(np.float32), weight.astype(np.float32)
+        above = ((position - index) * weight[box]).astype(np.float32)
+        below = (weight[box].astype(np.float32) - above).astype(np.float32)
+        return int(rows.min()), int(cols.min()), index, below, above
 
-    @staticmethod
-    def _interpolate(radial: np.ndarray, lookup) -> np.ndarray:
-        index, frac, weight = lookup
-        return (radial[index] * (1.0 - frac) + radial[index + 1] * frac) * weight
+    def _block(self, out: np.ndarray, pairs: np.ndarray, rows: tuple[int, int], cols: tuple[int, int]) -> None:
+        """out[rows, cols] = sum over the copies reaching it (the main copy covers it all and comes first)."""
+        for n, (r0, c0, index, below, above) in enumerate(self._boxes):
+            ya, yb = max(rows[0], r0), min(rows[1], r0 + index.shape[0])
+            xa, xb = max(cols[0], c0), min(cols[1], c0 + index.shape[1])
+            if ya < yb and xa < xb:
+                part = (slice(ya - r0, yb - r0), slice(xa - c0, xb - c0))
+                nodes = pairs[index[part]].view(np.float32)  # (H(node), H(next node)) side by side
+                value = nodes[..., 0::2] * below[part]
+                value += nodes[..., 1::2] * above[part]
+                if n:
+                    out[ya:yb, xa:xb] += value
+                else:
+                    out[ya:yb, xa:xb] = value
+
+    def _fill(self, out: np.ndarray, pairs: np.ndarray, low: int, high: int) -> None:
+        """The symmetric square out[low:high, low:high]: top rows whole, the rest mirrored or recursed."""
+        if high - low <= self.MIRROR_BELOW_PX:
+            self._block(out, pairs, (low, high), (low, high))
+            return
+        half = (low + high) // 2
+        self._block(out, pairs, (low, half), (low, high))
+        self._fill(out, pairs, half, high)
+        out[half:high, low:half] = out[low:half, half:high].T
 
     def expand(self, radial: np.ndarray, band: int) -> np.ndarray:
         """Half OTF (band, band), float32, of the radial OTF on `f_nodes`."""
         radial = np.asarray(radial, dtype=np.float32)
-        index, frac, weight = self._main
-        out = self._interpolate(radial, (index[:band, :band], frac[:band, :band], weight[:band, :band]))
-        for rows, cols, extent, (index, frac, weight) in self._aliases:  # each copy hits a frequency once
-            count = int(np.searchsorted(extent, band))
-            if count:
-                out[rows[:count], cols[:count]] += self._interpolate(radial, (index[:count], frac[:count], weight[:count]))
+        pairs = np.empty((radial.size, 2), dtype=np.float32)
+        pairs[:, 0], pairs[:-1, 1], pairs[-1, 1] = radial, radial[1:], radial[-1]
+        out = np.empty((band, band), dtype=np.float32)
+        self._fill(out, pairs.view(np.float64).ravel(), 0, band)
         return out
 
     @property
     def nbytes(self) -> int:
-        return sum(a.nbytes for a in self._main) + sum(
-            r.nbytes + c.nbytes + e.nbytes + sum(a.nbytes for a in lookup) for r, c, e, lookup in self._aliases)
+        return sum(a.nbytes for box in self._boxes for a in box[2:])
 
 
 @lru_cache(maxsize=8)

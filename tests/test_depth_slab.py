@@ -55,6 +55,28 @@ def test_radial_near_otfs_match_the_exact_2d_otfs(confocal):
         assert np.abs(optics.near_half_otf(int(offset), top) - exact.otfs[i, :top, :top]).max() < 0.008
 
 
+@pytest.mark.parametrize("top, size_px, pixel_um", [(321, 640, 0.0465), (257, 512, 0.065), (40, 128, 0.2)])
+def test_fast_band_spreading_equals_the_sum_over_aliased_copies(top, size_px, pixel_um):
+    """#153: BandExpander computes in boxes, mirrors the symmetric half and reads node pairs; it must still
+    equal the plain definition, sum over copies k of H(|f + k / pixel|) sinc sinc, at every band width."""
+    expander = depth_slab.BandExpander(top, size_px, pixel_um)
+    radial = np.cumsum(np.random.default_rng(1).random(expander.f_nodes.size))[::-1].astype(np.float32)
+    f = np.arange(top) / (size_px * pixel_um)
+    fy, fx = np.meshgrid(f, f, indexing="ij")
+    reference = np.zeros((top, top))
+    for ky in (-1, 0, 1):
+        for kx in (-1, 0, 1):
+            gx, gy = fx + kx / pixel_um, fy + ky / pixel_um
+            g = np.hypot(gx, gy)
+            reach = g < expander.f_nodes[-2] if (kx or ky) else np.ones(g.shape, dtype=bool)
+            h = np.interp(np.minimum(g, expander.f_nodes[-1]), expander.f_nodes, radial)
+            reference += np.where(reach, h * np.sinc(gx * pixel_um) * np.sinc(gy * pixel_um), 0.0)
+    for band in (1, 17, top // 2, top - 1, top):
+        spread = expander.expand(radial, band)
+        assert spread.shape == (band, band) and spread.dtype == np.float32
+        np.testing.assert_allclose(spread, reference[:band, :band], atol=1e-6 * np.abs(reference).max())
+
+
 def test_widefield_plane_light_is_kept_however_far_the_halo_lands():
     """All of a plane's light reaches the image (the halo of a deep oil focus lands far beyond the grid)."""
     setup = _setup()
