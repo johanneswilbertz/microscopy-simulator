@@ -223,6 +223,25 @@ def test_a_microscope_change_opens_the_shutter_closed_by_a_time_lapse(app):
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
 
 
+def test_a_fixed_sample_starts_bright_and_live_cells_start_gentle(app):
+    """P10: choosing a specimen sets the start light (fixed cells 0.5 mW, live cells 0.02 mW), and only
+    that: an exposure set earlier stays."""
+    laser, exposure = HELP["laser_power_mw"].label, HELP["exposure_ms"].label
+    app.tab("Settings")
+    _choose(app, "Specimen", "Live cells (Hoechst, EGFP, mito-mCherry)", PREPARE_S)
+    app.tab("Light")
+    app.wait(lambda: app.slider_value(laser) == "0.02", CHANGE_S, "the gentle start light for live cells")
+    app.slider_keys(exposure, 1)
+    app.wait(lambda: app.slider_value(exposure) == "200", CHANGE_S, "the exposure at 200 ms")
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.tab("Light")
+    app.wait(lambda: app.slider_value(laser) == "0.5", CHANGE_S, "the bright start light for fixed cells")
+    assert app.slider_value(exposure) == "200"
+    app.slider_keys(exposure, -1)
+    app.wait(lambda: app.slider_value(exposure) == "100", CHANGE_S, "the exposure back at 100 ms")
+
+
 def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
     """Issue #151: light damage of live cells is simulated whatever the photobleaching switch says; while
     it is off, the warning says so. 0.05 mW at 40x: damage ~80 s away, within the warning's lead."""
@@ -620,7 +639,7 @@ def _reference_picture(frames, look):
     """What Python's display functions make of the data the live canvas was painted from."""
     layers = [layer for layer in look["layers"] if layer["name"] in frames]
     if len(layers) == 1 and layers[0]["color"] is None:  # one grey channel, with Hi/Lo if on
-        camera = SimpleNamespace(saturated_from_adu=look["sat_adu"])
+        camera = SimpleNamespace(saturated_from_adu=look["sat_adu"], offset_adu=look["lo_adu"])
         layer = layers[0]
         return to_display_rgb(frames[layer["name"]], layer["black"], layer["white"], camera, hilo=look["hilo"])
     return false_color_overlay([frames[l["name"]] for l in layers], [(l["black"], l["white"]) for l in layers],

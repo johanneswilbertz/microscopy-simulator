@@ -19,10 +19,12 @@ def test_linear_mapping_black_to_white():
     assert rgb[0, :, 0].tolist() == [0, 127, 255, 255]
 
 
-def test_hilo_marks_saturated_red_and_zero_blue():
-    adu = np.array([[0, 500, CAM.max_adu]], dtype=np.uint16)
+def test_hilo_marks_saturated_red_and_no_signal_blue():
+    """P7: Lo is at or below the camera offset (no light above the camera's zero); 0 ADU never occurs."""
+    adu = np.array([[0, 500, CAM.max_adu, CAM.offset_adu, CAM.offset_adu + 1]], dtype=np.uint16)
     rgb = to_display_rgb(adu, 0, 1000, CAM, hilo=True)
-    assert tuple(rgb[0, 0]) == LO_COLOR_RGB
+    assert tuple(rgb[0, 0]) == tuple(rgb[0, 3]) == LO_COLOR_RGB
+    assert tuple(rgb[0, 4]) != LO_COLOR_RGB
     assert tuple(rgb[0, 2]) == HI_COLOR_RGB
     assert len(set(rgb[0, 1])) == 1  # unsaturated pixels stay grey
     assert tuple(to_display_rgb(adu, 0, 1000, CAM)[0, 2]) == (255, 255, 255)  # LUT off

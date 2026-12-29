@@ -7,8 +7,10 @@ measured values: a stretched dim image is still noisy, and a saturated pixel
 stays saturated.
 
 Hi/Lo look-up table: detector-saturated pixels (information lost) are shown
-in red, pixels at 0 ADU (signal below the digitizer range) in blue, so
-clipping is visible even when the display stretch hides it.
+in red, pixels at or below the camera offset (no signal measured above the
+camera's zero level, P7) in blue, so clipping and underexposure are visible
+even when the display stretch hides them. The offset keeps raw values above
+0 ADU, so blue at 0 ADU (before P7) never appeared.
 """
 
 import numpy as np
@@ -81,7 +83,7 @@ def to_display_rgb(
     rgb = np.repeat(gray[..., None], 3, axis=-1)
     if hilo:
         rgb[adu >= camera.saturated_from_adu] = HI_COLOR_RGB  # saturated (camera.is_saturated)
-        rgb[adu <= 0] = LO_COLOR_RGB
+        rgb[adu <= camera.offset_adu] = LO_COLOR_RGB  # no signal above the camera's zero level
     return rgb
 
 

@@ -26,9 +26,11 @@ from microscope_sim.channels import (  # noqa: E402
     EXCITATION_MODES, LED_SEQUENTIAL, SCAN_MODES, ChannelSetting, channel_acquisitions,
 )
 from microscope_sim.imager_cache import engine_depth_um  # noqa: E402
-from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope  # noqa: E402
+from microscope_sim.microscope import (  # noqa: E402
+    SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, default_light,
+)
 from microscope_sim.presets import (  # noqa: E402
-    CHANNELS, DEFAULT_LASER_POWER_MW, IMMERSION_MEDIA, MICROSCOPES, OBJECTIVES, TRANSMITTED_CHANNEL,
+    CHANNELS, IMMERSION_MEDIA, MICROSCOPES, OBJECTIVES, TRANSMITTED_CHANNEL,
 )
 from microscope_sim.slab_imaging import exact_fits, plan_key, plan_slab  # noqa: E402
 
@@ -36,16 +38,18 @@ TABLE_PATH = Path(__file__).resolve().parents[1] / "src" / "microscope_sim" / "s
 
 
 def default_settings():
-    """Every channel's settings at the app's defaults, per microscope, objective, medium and specimen."""
+    """Every channel's settings at the app's defaults (each specimen's start light, P10), per microscope,
+    objective, medium and specimen."""
     for model in MICROSCOPES.values():
-        power_mw = model.laser_default_mw or DEFAULT_LASER_POWER_MW
-        channels = [ChannelSetting(name, power_mw, 100.0) for name in CHANNELS if name != TRANSMITTED_CHANNEL]
         modes = SCAN_MODES if model.scan_head else (LED_SEQUENTIAL,) if model.led_source else EXCITATION_MODES
         for specimen in SPECIMEN_FACTORIES:
+            power_mw, led_percent = default_light(specimen, model)
+            channels = [ChannelSetting(name, power_mw, 100.0, led_percent)
+                        for name in CHANNELS if name != TRANSMITTED_CHANNEL]
             for objective in OBJECTIVES:
                 for immersion in [None, *IMMERSION_MEDIA]:
                     base = AcquisitionSettings(specimen, objective, 5.0, power_mw, 100.0, immersion_name=immersion,
-                                               microscope_name=model.name)
+                                               microscope_name=model.name, led_intensity_percent=led_percent)
                     for mode in modes:
                         yield from channel_acquisitions(base, channels, mode).values()
 

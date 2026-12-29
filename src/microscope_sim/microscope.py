@@ -175,6 +175,44 @@ def default_channels(specimen_name: str) -> tuple[str, ...]:
     return SPECIMEN_CHANNELS.get(specimen_name, DEFAULT_CHANNELS)
 
 
+@dataclass(frozen=True)
+class StartLight:
+    """A fixed sample's light when it is chosen (P10): widefield laser power, spinning-disk laser power
+    and LED intensity, so that its first image is clearly visible."""
+
+    laser_mw: float
+    disk_laser_mw: float
+    led_percent: float
+
+
+# P10 (user, 2026-12-29): a fixed sample starts clearly visible, its brightest structures at 40x at
+# ~1,000-2,000 e (signal-to-noise 30-45; the old 0.02 mW gave fixed cells ~40 e), at 63x below 0.05 %
+# saturated pixels. Beads stay dimmer on the LED and disk microscopes (~50 e at 40x, at their maximum).
+# Every other specimen (living ones, the transmitted-light microspheres) keeps each microscope's default (0.02 mW: the phototoxicity calibration, focusing at
+# 100x safe for ~30 s), on the LED microscope LIVING_LED_PERCENT. The point scan keeps its tuned default.
+FIXED_CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
+BEADS = "Multi-color beads (sub-resolution)"
+BEAD_BLOCK = "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)"
+FIXED_SAMPLE_LIGHT: dict[str, StartLight] = {
+    FIXED_CELLS: StartLight(laser_mw=0.5, disk_laser_mw=50.0, led_percent=100.0),
+    CYTOSKELETON: StartLight(laser_mw=0.1, disk_laser_mw=10.0, led_percent=50.0),  # LED 100 %: 0.5 % saturated at 63x
+    BEADS: StartLight(laser_mw=2.0, disk_laser_mw=50.0, led_percent=100.0),
+    BEAD_BLOCK: StartLight(laser_mw=0.5, disk_laser_mw=50.0, led_percent=100.0),
+}
+# The LED estimate (presets.LED_IRRADIANCE_ESTIMATE_FACTOR, 4x) at 10 % gives living cells 0.8x the
+# light of the former 50 % default.
+LIVING_LED_PERCENT: float = 10.0
+
+
+def default_light(specimen_name: str, model: MicroscopeModel) -> tuple[float, float]:
+    """(laser power mW, LED intensity %) a specimen starts with on this microscope (P10)."""
+    start = FIXED_SAMPLE_LIGHT.get(specimen_name)
+    if start is None or model.scan_head is not None:
+        return model.default_laser_power_mw, LIVING_LED_PERCENT if start is None else DEFAULT_LED_INTENSITY_PERCENT
+    laser_mw = start.disk_laser_mw if model.disk_unit is not None else start.laser_mw
+    return laser_mw, start.led_percent
+
+
 def browser_heap_mb() -> float | None:
     """The browser tab's memory for Python (Pyodide's WebAssembly heap) in MB; None outside the
     browser. The heap only grows: it holds the most ever needed at once, plus gaps between pieces."""
