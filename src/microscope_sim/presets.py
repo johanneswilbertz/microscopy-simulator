@@ -6,7 +6,7 @@ Values are typical for modern research microscopes, not one specific vendor.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -225,6 +225,8 @@ class Camera:
     - bit_depth: the digitizer delivers values 0 .. 2**bit_depth - 1.
     - qe_curve: (wavelength_nm, QE) points of a measured curve (empty: one QE for all
       colors); quantum_efficiency is then the curve's peak.
+    - gain_mode: the readout mode these gain, read noise and bit depth belong to (G1,
+      CAMERA_GAIN_MODES; `in_mode` switches).
     Dark current is omitted: in a cooled sCMOS it is < 0.1 e/pixel/s, invisible
     at microscopy exposure times.
     """
@@ -238,6 +240,16 @@ class Camera:
     offset_adu: int
     bit_depth: int
     qe_curve: tuple[tuple[float, float], ...] = ()
+    gain_mode: str = "16-bit high dynamic range"
+
+    def in_mode(self, mode_name: str) -> "Camera":
+        """The same sensor read out in another gain mode (CAMERA_GAIN_MODES): its gain, read noise
+        and bit depth; QE, pixel size, full well and offset stay."""
+        if mode_name == self.gain_mode:
+            return self
+        mode = CAMERA_GAIN_MODES[mode_name]
+        return replace(self, gain_e_per_adu=mode.gain_e_per_adu, read_noise_e=mode.read_noise_e,
+                       bit_depth=mode.bit_depth, gain_mode=mode_name)
 
     def __post_init__(self) -> None:
         if not 0.0 < self.quantum_efficiency <= 1.0:
@@ -271,6 +283,38 @@ class Camera:
     def max_adu(self) -> int:
         """Largest digital value the camera can output (e.g. 65535 for 16 bit)."""
         return 2**self.bit_depth - 1
+
+
+@dataclass(frozen=True)
+class CameraGainMode:
+    """One readout mode of an sCMOS camera (G1). A pixel's charge is read through an amplifier of
+    fixed gain: high gain spreads few electrons over many grey levels (fine steps, the lowest read
+    noise, but 4095 levels hold only ~1,000 e: bright pixels saturate); low gain fits the whole
+    full well into 12 bits, but one grey level is several electrons (quantization noise
+    gain / sqrt(12) once the signal's own noise spans a level; below that, faint detail and even the
+    read noise round away). A 16-bit high-dynamic-range mode reads each pixel through both amplifiers and
+    merges the two readings; real cameras then reach about high gain's read noise in the dark, while
+    this mode keeps today's 1.6 e so that existing images stay the same (DESIGN §2.1).
+    Binning (camera._bin) sums into the same range: in a 12-bit mode the sum must fit 4095 levels too.
+    Typical sCMOS datasheet values, not measured on the lab's camera (verified False)."""
+
+    gain_e_per_adu: float
+    read_noise_e: float
+    bit_depth: int
+    verified: bool = False
+
+
+CAMERA_GAIN_MODES: dict[str, CameraGainMode] = {
+    # Today's camera (SCMOS_CAMERA below): the full well just fills the 16-bit range.
+    "16-bit high dynamic range": CameraGainMode(gain_e_per_adu=0.45, read_noise_e=1.6, bit_depth=16),
+    # (4095 - 100 offset) x 0.25 e = 998.75 e before the digitizer is full (not 4095 x 0.25: the offset
+    # takes the bottom 100 levels).
+    "12-bit high gain": CameraGainMode(gain_e_per_adu=0.25, read_noise_e=1.1, bit_depth=12),
+    # (4095 - 100) x 7.5 e = 29,962 e, about the full well; quantization noise 7.5 / sqrt(12) = 2.17 e rms,
+    # more than the read noise.
+    "12-bit low gain": CameraGainMode(gain_e_per_adu=7.5, read_noise_e=1.6, bit_depth=12),
+}
+DEFAULT_CAMERA_GAIN_MODE = "16-bit high dynamic range"
 
 
 # Typical values for a modern front-illuminated sCMOS camera.

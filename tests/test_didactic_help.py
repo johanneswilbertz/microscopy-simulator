@@ -117,11 +117,14 @@ def test_panel_notes_fill_in_with_the_real_camera():
     from microscope_sim.presets import SCMOS_CAMERA as cam
 
     curve = replace(cam, name="QE-curve camera", qe_curve=((400.0, 0.5), (550.0, 0.8), (700.0, 0.6)))
-    for kind, camera in (("one_qe", cam), ("qe_curve", curve)):
+    for kind, camera in (("one_qe", cam), ("qe_curve", curve), ("one_qe", cam.in_mode("12-bit high gain"))):
         facts = CAMERA_FACTS[kind].format(
             name=camera.name, pixel_um=camera.pixel_size_um, bits=camera.bit_depth, max_adu=camera.max_adu,
-            qe_percent=100 * camera.quantum_efficiency, read_noise_e=camera.read_noise_e, gain=camera.gain_e_per_adu)
-        assert "65,535" in facts and f"{100 * camera.quantum_efficiency:.0f} %" in facts
+            qe_percent=100 * camera.quantum_efficiency, read_noise_e=camera.read_noise_e, gain=camera.gain_e_per_adu,
+            mode=camera.gain_mode, offset=camera.offset_adu,
+            range_e=(camera.max_adu - camera.offset_adu) * camera.gain_e_per_adu)
+        assert f"{camera.max_adu:,}" in facts and f"{100 * camera.quantum_efficiency:.0f} %" in facts
+    assert "12-bit high gain" in facts and "100-level offset" in facts and "~999 e" in facts  # (4095 - 100) x 0.25 e
     assert "2 x 2" in HIDDEN_SETTING_NOTE.format(label=HELP["binning"].label, value="2 x 2")
     assert "Show all" in CAMERA_SHOW_ALL_NOTE
 

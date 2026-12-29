@@ -37,14 +37,15 @@ from .camera import is_saturated
 from .microscope import AcquisitionSettings, PhototoxicityStatus, VirtualMicroscope
 from .optics import field_of_view_um
 from .photon_budget import per_line
-from .presets import DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVE_TYPICAL_VALUES, OBJECTIVES, Camera
+from .presets import CAMERA_GAIN_MODES, DIC_POSITION, IMAGE_SIZE_PX, OBJECTIVE_TYPICAL_VALUES, OBJECTIVES, Camera
 from .timelapse import TimeLapse, TimeLapseCost
 from .zstack import ZStack, ZStackCost
 
 # Version of the metadata's layout (its keys, not their values): raise it whenever a key is added, removed or
 # renamed, so scripts that read metadata.json can tell. tests/metadata_schema.json holds every key of this
 # version and the test fails until both are updated. 2: `typical_values` lists replace the `*_verified` flags. 3: time-lapse metadata (T1).
-METADATA_SCHEMA_VERSION = 3
+# 4: the camera's gain mode and its typical values (G1).
+METADATA_SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -102,7 +103,10 @@ def _objective_info(microscope: VirtualMicroscope, settings: AcquisitionSettings
     }
 
 
-def _camera_info(camera: Camera) -> dict:
+def _camera_info(camera: Camera, point_scan: bool) -> dict:
+    """The camera (on the point scan its detector chain described as one) and its gain mode (G1; None on the
+    point scan, whose detector has its own gain)."""
+    mode = None if point_scan else CAMERA_GAIN_MODES[camera.gain_mode]
     return {
         "name": camera.name,
         "sensor_pixel_size_um": camera.pixel_size_um,
@@ -113,6 +117,8 @@ def _camera_info(camera: Camera) -> dict:
         "offset_adu": camera.offset_adu,
         "bit_depth": camera.bit_depth,
         "saturated_from_adu": camera.saturated_from_adu,
+        "gain_mode": None if point_scan else camera.gain_mode,
+        "typical_values": [] if mode is None or mode.verified else ["gain_e_per_adu", "read_noise_e_rms", "bit_depth"],
     }
 
 
@@ -238,7 +244,7 @@ def _setup_info(microscope: VirtualMicroscope, first: AcquisitionSettings, kind:
         "microscope": first.microscope_name,
         "modality": _modality_info(first),
         "objective": _objective_info(microscope, first),
-        "camera": _camera_info(camera),
+        "camera": _camera_info(camera, first.point_scan),
         "field_of_view_um": round(field_of_view_um(IMAGE_SIZE_PX, camera.pixel_size_um, magnification), 2),
     }
 

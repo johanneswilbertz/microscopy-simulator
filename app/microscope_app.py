@@ -1193,6 +1193,10 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, SCAN_MODES, microscope_menu, mo, po
             options={f"{b} x {b}": b for b in presets.BINNING_OPTIONS}, value="1 x 1",
             label=HELP["binning"].label,
         ),
+        "camera_gain_mode": mo.ui.dropdown(
+            options=list(presets.CAMERA_GAIN_MODES), value=presets.DEFAULT_CAMERA_GAIN_MODE,
+            label=HELP["camera_gain_mode"].label,
+        ),
         # Point-scanning confocal (C1a): detection window, pinhole, scan and detector (Detector tab).
         "scan_window": mo.ui.dropdown(
             options=[path.name for path in presets.SCAN_WINDOW_PATHS.values()],
@@ -1592,6 +1596,7 @@ def _(
         laser_power_mw=tuple(float(controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
         exposure_ms=float(controls["exposure_ms"].value),
         binning=int(controls["binning"].value),
+        camera_gain_mode=controls["camera_gain_mode"].value,
         stage_xy_um=tuple(float(v) for v in stage_view.widget.stage_um),
         immersion_name=immersion.value,
         filter_cube_name=_cube if _cube in _model.filter_cube_names else _model.filter_cube_names[0],
@@ -2106,6 +2111,7 @@ def _(
     # Thick tissues and the gel block have no transmitted-light model, the spinning disk no lamp path:
     # its controls are greyed out, with the reason that applies.
     _chosen_model = presets.MICROSCOPES[microscope_menu.value]
+    _camera = _chosen_model.camera.in_mode(controls["camera_gain_mode"].value)  # the Camera tab's facts (G1)
     _lamp_possible = (_chosen_model.has_transmitted_light
                       and microscope.has_transmitted_light_model(specimen_menu.value))
     _lamp_reasons = {"widefield": GREYED_OUT_REASONS, "spinning_disk": DISK_GREYED_OUT_REASONS,
@@ -2224,12 +2230,15 @@ def _(
             GREYED_OUT_REASONS["immersion"].format(working_distance_mm=_objective.working_distance_mm))], gap=1.1),
         "Light": _light_tab,
         "Camera": mo.vstack([_shown(_detector_page, _scan), _shown(mo.vstack([
-            mo.md(CAMERA_FACTS["qe_curve" if _chosen_model.camera.qe_curve else "one_qe"].format(
-                name=_chosen_model.camera.name, pixel_um=_chosen_model.camera.pixel_size_um, bits=_chosen_model.camera.bit_depth,
-                max_adu=_chosen_model.camera.max_adu, qe_percent=100 * _chosen_model.camera.quantum_efficiency,
-                read_noise_e=_chosen_model.camera.read_noise_e, gain=_chosen_model.camera.gain_e_per_adu)),
+            mo.md(CAMERA_FACTS["qe_curve" if _camera.qe_curve else "one_qe"].format(
+                name=_camera.name, pixel_um=_camera.pixel_size_um, bits=_camera.bit_depth,
+                max_adu=_camera.max_adu, qe_percent=100 * _camera.quantum_efficiency,
+                read_noise_e=_camera.read_noise_e, gain=_camera.gain_e_per_adu, mode=_camera.gain_mode,
+                offset=_camera.offset_adu, range_e=(_camera.max_adu - _camera.offset_adu) * _camera.gain_e_per_adu)),
+            _advanced("camera_gain_mode", presets.DEFAULT_CAMERA_GAIN_MODE, controls["camera_gain_mode"].value),
             _advanced("binning", 1, f'{controls["binning"].value} x {controls["binning"].value}'),
-            _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1),
+            _shown(mo.md(CAMERA_SHOW_ALL_NOTE), not show_all.value and controls["binning"].value == 1
+                   and controls["camera_gain_mode"].value == presets.DEFAULT_CAMERA_GAIN_MODE),
         ], gap=1.1), not _scan)], gap=0),
         # Whether Acquire records a stack, range from two focus positions, step, cost table (live_zstack).
         # The two ways Acquire can record a series, each with its switch and cost table: a Z-stack (range

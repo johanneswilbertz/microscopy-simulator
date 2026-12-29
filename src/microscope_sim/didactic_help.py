@@ -406,6 +406,17 @@ HELP: dict[str, HelpEntry] = {
         trade_offs="Useful for very dim samples or faster imaging. Each original pixel still adds "
         "its read noise, and fine details below two binned pixels are lost (Nyquist sampling).",
     ),
+    "camera_gain_mode": HelpEntry(
+        label="Camera gain mode",
+        physics="How many electrons make one grey level. High gain: 0.25 e⁻ per level, lowest read noise; "
+        "above the 100-level offset, 4095 levels hold ~1,000 e⁻. Low gain: 7.5 e⁻ per level, the full well "
+        "fits. 16-bit reads each pixel at both gains and merges them.",
+        image="High gain: bright parts saturate early (Hi/Lo red), also when binned pixels are summed. "
+        "Low gain: dim images look flat and stepped.",
+        trade_offs="Gain creates no signal: photons do. From a few hundred e⁻ the modes give the same "
+        "signal-to-noise ratio (shot noise rules); for dim signals of tens of e⁻ high gain is clearly "
+        "better, low gain worst. Typical datasheet values.",
+    ),
     "display_range": HelpEntry(
         label="Display range",
         physics="Maps the camera's 0-65,535 grey levels to the 256 levels of the screen. "
@@ -1040,14 +1051,15 @@ PINHOLE_READOUT = "Pinhole {pinhole_um:g} µm on the disk = **{sizes}** with the
 # Camera tab: what the chosen microscope's camera is, always shown. Without Show all, a pointer to its
 # settings. "qe_curve": a camera whose QE depends on the color (presets.Camera.qe_curve).
 CAMERA_FACTS = {
-    "one_qe": "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), detects "
-    "{qe_percent:.0f} % of the photons that reach it, read noise {read_noise_e:g} e⁻ per pixel.",
+    "one_qe": "**{name}** camera, {mode}: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), "
+    "{gain:g} e⁻ per grey level (above the {offset}-level offset the range holds ~{range_e:,.0f} e⁻), read noise {read_noise_e:g} e⁻ per pixel; "
+    "detects {qe_percent:.0f} % of the photons that reach it. Typical datasheet values.",
     "qe_curve": "**{name}** camera: {pixel_um:g} µm pixels, {bits}-bit (0 - {max_adu:,} grey levels), "
     "{gain:g} e⁻ per grey level, read noise {read_noise_e:g} e⁻ per pixel. It detects up to {qe_percent:.0f} % "
     "of the photons (green-orange), fewer in blue and far red: DAPI and Cy5 look dimmer than on the "
     "teaching camera. Typical datasheet values, not measured on the lab's camera (photon transfer curve).",
 }
-CAMERA_SHOW_ALL_NOTE = "*Binning: turn on **Show all** in Settings.*"
+CAMERA_SHOW_ALL_NOTE = "*Gain mode and binning: turn on **Show all** in Settings.*"
 # Under a maximum intensity projection of a transmitted-light stack.
 TRANSMITTED_PROJECTION_NOTE = (
     "**A projection does not suit transmitted light.** Transparent cells are seen as small brighter and "
