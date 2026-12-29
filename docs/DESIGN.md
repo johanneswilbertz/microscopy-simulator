@@ -513,6 +513,19 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   focus to `presets.START_FOCUS_UM` (+1.5 um; user, 2026-12-29): the zebrafish after the worm 21.1 ->
   12.6 s. Lesson: the menus cell reaches the focus drive through `stage_box`; naming it made marimo
   re-run the menus on every focus step, which reset the specimen to fixed cells.
+- **Lens prefetch (U12, 2026-12-29, computer B, headless Edge):** a lens's first view waited for its
+  diffraction integral (`ProfileBuilder`, 1-5 MB per lens, medium and colour; 63x under air 6.4 s of
+  7.9 s in Pyodide). When the view's own work is done, the idle cell now runs
+  `VirtualMicroscope.prefetch_optics`: it computes only these shared integrals (never imagers, so the
+  view's tables stay) for `likely_next_settings` - the right medium for this lens, then the other
+  turret lenses nearest first (phase-contrast twins share their lens's integral; slab-planned views
+  have none). The integrals are kept within `ImagerCache.PROFILE_CACHE_MB` 64 (all lenses under air
+  ~45 MB); the prefetch stops at 80 % of it and never evicts, so it cannot thrash, and drops integrals
+  no longer wanted. All lenses take ~18 s natively. App session, 60 s idle before each click, click to
+  exact image: 63x oil under air 8.6 -> 1.5 s, oil added 5.1 -> 2.5 s, 100x 4.5 -> 2.5 s, back to 40x
+  4.0 -> 1.5 s; idle stalls max 772 -> 620 ms. Found on the way: the view prefetch also built the
+  imagers of light dyes (drawn by the preview engine), which evicted the view's exact imager, so it
+  never reported done; it now loops over the exact dyes only.
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

@@ -73,7 +73,9 @@ class ImagerCache:
     those needed for the current frame, e.g. one per dye) are always kept.
     """
 
-    PROFILE_CACHE_SIZE = 6  # shared profile tables kept (a few MB each)
+    # Shared profile tables (the diffraction integrals, 1-5 MB each) kept: the turret's lenses with their
+    # depth steps fit (~45 MB for fixed cells under air), so lenses prefetched while idle (U12) stay.
+    PROFILE_CACHE_MB = 64.0
 
     def __init__(self, memory_budget_mb: float = 800.0) -> None:
         self.memory_budget_mb = memory_budget_mb
@@ -146,10 +148,7 @@ class ImagerCache:
         """
         key = (setup, specimen, focus_range_um)
         if key not in self._builders:
-            # Dyes of thin specimens share one diffraction integral; a thick specimen's few
-            # near OTFs are computed per dye (sharing would need every dye's slab search at once).
-            shared = group and key in group and surely_exact(setup, specimen, focus_range_um)
-            profiles = self._profile_builder(tuple(k for k in group if surely_exact(*k[:3]))) if shared else None
+            profiles = self.shared_profiles(key, group)
             plan = slab_plan(*key)
             if plan is None:  # half rows: the OTF is radially symmetric, OTF(-fy) = OTF(fy)
                 self._builders[key] = OtfBuilder(setup, otf_defocus_um(*key), profiles, half_rows=True)
@@ -157,17 +156,30 @@ class ImagerCache:
                 self._builders[key] = SlabOptics(setup, plan, haze_max_offset(*key), profiles)
         return self._builders[key]
 
+    def shared_profiles(self, key: tuple, group: tuple[tuple, ...] | None) -> ProfileBuilder | None:
+        """The diffraction integral the optics of `key` (setup, specimen, focus range) share with the other
+        dyes of `group`, or None: dyes of thin specimens share one; a thick specimen's few near OTFs are
+        computed per dye (sharing would need every dye's slab search at once)."""
+        if not (group and key in group and surely_exact(*key)):
+            return None
+        return self._profile_builder(tuple(k for k in group if surely_exact(*k[:3])))
+
     def step_builder(self, key: tuple, defocus_um: np.ndarray, group: tuple[tuple[tuple, np.ndarray], ...]):
         """OTFs of one depth step (depth.py) for these defocus values, every signed one, in short steps
         (started on first request). `key`: (setup with its depth step, specimen, focal planes served);
         `group`: (key, defocus) of every dye at this step: they share one diffraction integral."""
         if key not in self._builders:
-            group_key = tuple(k for k, _ in group)
-            if group_key not in self._profiles:
-                self._profiles[group_key] = ProfileBuilder([(k[0], d) for k, d in group])
-            self._builders[key] = OtfBuilder(key[0], defocus_um, self._profile_builder(group_key), mirrored=False,
+            self._builders[key] = OtfBuilder(key[0], defocus_um, self.step_profiles(group), mirrored=False,
                                              half_rows=True)
         return self._builders[key]
+
+    def step_profiles(self, group: tuple[tuple[tuple, np.ndarray], ...]) -> ProfileBuilder:
+        """The diffraction integral shared by the dyes of one depth step: `group` is (key, defocus) per dye."""
+        group_key = tuple(k for k, _ in group)
+        if group_key not in self._profiles:
+            self._profiles[group_key] = ProfileBuilder([(k[0], d) for k, d in group])
+            self.trim_profiles(keep=group_key)
+        return self._profile_builder(group_key)
 
     def slab_step_builder(self, key: tuple, plan, max_offset: int) -> SlabStepOptics:
         """The optics of one depth step of a thick specimen (depth_slab.py: its own near window, radial near
@@ -179,10 +191,25 @@ class ImagerCache:
     def _profile_builder(self, group: tuple[tuple, ...]) -> ProfileBuilder:
         if group not in self._profiles:
             self._profiles[group] = ProfileBuilder([(k[0], self._table_defocus_um(k)) for k in group])
-            while len(self._profiles) > self.PROFILE_CACHE_SIZE:
-                self._profiles.popitem(last=False)
+            self.trim_profiles(keep=group)
         self._profiles.move_to_end(group)
         return self._profiles[group]
+
+    def drop_profiles_except(self, keep_ids: set[int]) -> None:
+        """Drop the profile tables not in `keep_ids` (ids of ProfileBuilders), e.g. those prefetched for
+        lenses that are no longer likely; an optics computation still at work keeps its own reference."""
+        for key in [k for k, p in self._profiles.items() if id(p) not in keep_ids]:
+            del self._profiles[key]
+
+    def trim_profiles(self, keep: tuple | None = None) -> None:
+        """Drop the least recently used profile tables beyond PROFILE_CACHE_MB (never `keep`; a table
+        grows while it is computed, so this also runs after a prefetch step)."""
+        while len(self._profiles) > 1 and self.profiles_mb > self.PROFILE_CACHE_MB:
+            oldest = next(iter(self._profiles))
+            if oldest == keep:
+                self._profiles.move_to_end(oldest)
+                continue
+            del self._profiles[oldest]
 
     @staticmethod
     def _table_defocus_um(optics_key: tuple) -> np.ndarray:
@@ -235,6 +262,11 @@ class ImagerCache:
             return bool(optics[1].all())
         start, stop = otf_window(setup, specimen, focus_range_um, z_focus_um)
         return bool(optics[1][start:stop].all())
+
+    @property
+    def profiles_mb(self) -> float:
+        """Memory of the shared profile tables (diffraction integrals)."""
+        return sum(p.nbytes for p in self._profiles.values()) / 1e6
 
     @property
     def memory_mb(self) -> float:

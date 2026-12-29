@@ -3249,7 +3249,8 @@ def _(
     # - while a preview is shown: compute the exact optics; as soon as one
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
-    #   the remaining optics and precompute nearby focus positions for every channel.
+    #   the remaining optics and precompute nearby focus positions for every channel;
+    #   then the diffraction integrals of the lenses the student may pick next (U12).
     # Optics and prefetch run on timer ticks only: a run after a new frame (a focus step, a slider)
     # does only the light dose, so the next click is not queued behind a 0.4 s slice (a deep focus
     # walk blocked ~1 s per key press, 0.4 s of it this slice); the next tick comes <= 0.5 s later.
@@ -3298,9 +3299,15 @@ def _(
         # Cell textures first get half of each slice (once per specimen, a few seconds).
         _textures_done = microscope.prepare_textures(settings.specimen_name, time_budget_ms=_SLICE_MS / 2)
         _budget_ms = _SLICE_MS / (1 if _textures_done else 2)
+        _start_s = time.monotonic()
+        _view_done = True
         for _s in acquisitions.values():
             if not microscope.prefetch(_s, time_budget_ms=_budget_ms / len(acquisitions)):
+                _view_done = False
                 break
+        _left_ms = _budget_ms - (time.monotonic() - _start_s) * 1000.0
+        if _view_done and _textures_done and _left_ms > 20.0:
+            microscope.prefetch_optics(next(iter(acquisitions.values())), time_budget_ms=_left_ms)
     return
 
 
