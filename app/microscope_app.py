@@ -657,6 +657,7 @@ def _(anywidget, traitlets):
           window.__focusTabClicks = onClick;
           document.addEventListener("click", onClick);
           model.on("change:ack", () => { waiting = false; clearTimeout(timer); send(); });
+          model.on("change:home", () => { position = model.get("position_um"); show(); });  // a new slide
           model.on("change:limit_um", () => {  // e.g. switched to a lens with a shorter working distance
             if (position > model.get("limit_um")) { position = model.get("limit_um"); show(); send(); }
           });
@@ -669,6 +670,7 @@ def _(anywidget, traitlets):
         coarse_um = traitlets.List([2.0, 20.0]).tag(sync=True)  # (um per px dragged, um per notch/key)
         fine_um = traitlets.List([0.05, 0.25]).tag(sync=True)
         ack = traitlets.Int(0).tag(sync=True)
+        home = traitlets.Int(0).tag(sync=True)  # Python moved the drive (a new specimen): take position_um
 
     return (FocusDrive,)
 
@@ -993,9 +995,10 @@ def _(
     stage_box = {"view": stage_view}
     # Coarse and fine knobs on one focus drive (a pair of sliders cannot share one value).
     focus_drive = mo.ui.anywidget(FocusDrive(
-        position_um=1.5, travel_um=list(presets.FOCUS_TRAVEL_UM),
+        position_um=presets.START_FOCUS_UM, travel_um=list(presets.FOCUS_TRAVEL_UM),
         coarse_um=list(presets.COARSE_FOCUS_SENSITIVITY_UM), fine_um=list(presets.FINE_FOCUS_SENSITIVITY_UM),
     ))
+    stage_box["focus"] = focus_drive  # the menus cell resets it for a new specimen (U16 step 2)
     def current_focus_um():
         """Focus position now (read when a button is pressed, without re-running its cell)."""
         return float(focus_drive.widget.position_um)
@@ -1020,11 +1023,17 @@ def _(
     # Specimen and microscope menus in their own cell. Choosing a microscope rebuilds
     # the imaging controls (next cells) with that microscope's defaults, while these
     # menus, the objective, the stage and the focus stay, so the student compares the
-    # same spot with the same lens (B9, S1).
+    # same spot with the same lens (B9, S1). A new specimen starts with the focus just above the
+    # coverslip (U16 step 2), not at the depth the last slide was left at.
     def _on_specimen(name):
         set_bleaching_default(False)  # photobleaching starts off for every specimen ...
         set_display_range("Auto contrast")  # ... so the display starts in Auto (no stale manual levels)
         set_immersion("None (air)")  # a new slide: the immersion drop stayed on the old one
+        # ... and the focus starts at its surface. Through the box: a cell naming focus_drive would re-run
+        # on every focus step and rebuild these menus (the specimen jumped back to fixed cells).
+        focus = stage_box["focus"].widget
+        focus.position_um = presets.START_FOCUS_UM
+        focus.home = focus.home + 1
         # Each specimen has its own stage travel (a 1 mm worm needs more than a cell culture).
         limit_um, stage = microscope.stage_limit_um(name), stage_box["view"].widget
         stage.stage_limit_um = limit_um

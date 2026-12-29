@@ -23,13 +23,14 @@ HELP: dict[str, HelpEntry] = {
         label="Specimen",
         physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm. Live cells: Hoechst, EGFP, mCherry "
         "mitochondria. Cytoskeleton: DAPI, Alexa 488 actin, Alexa 647 tubulin (Cy5 cube). Beads carry all dyes; "
-        "the bead block has one-color beads in 100 µm of gel. Worm, zebrafish, leaf: live (see notes). "
+        "the bead block: one-color beads in 100 µm gel. Worm, zebrafish, leaf: live. "
         "Microspheres: unstained.",
         image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
-        "from every depth, and blur deeper down when the lens's immersion differs from the sample (an oil lens "
-        "in water); a mountant hides silica spheres.",
+        "from every depth, and blur deeper down when the immersion differs from the sample (oil lens in "
+        "water); a mountant hides silica spheres.",
         trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels. "
-        "Live cells are harmed by light: use as little as the image allows.",
+        "Light harms live cells: use as little as the image allows. New slides start at "
+        "the coverslip.",
     ),
     "microscope": HelpEntry(
         label="Microscope",

@@ -17,13 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-29 on computer B.*
 
-- **`main`:** everything up to PR #170 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #171 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10).
-- **Open branch:** `perf/thick-view-waits` (U16 step 1).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 step 1).
+- **Open branch:** `perf/thick-view-waits-2` (U16 step 2).
 - **Next:** ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1019 passed, 5 skipped (~17 min); browser 47 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1019 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -211,8 +211,10 @@ Phase 3 (education, guided challenges) comes last.
   ~17 s first view, ~11 s per 20 µm focus step in the browser).
   - [x] Step 1: tissue column intervals kept between chunks of planes (DESIGN §4): worm 20 µm step
     11.9 -> 6.6 s in the browser, other tissues less.
-  - [ ] Step 2: the zebrafish's first view (21 s in the browser, ~4 s native) and the remaining
-    ~6.5 s steps; the bead block's sums. Profile in the browser first.
+  - [x] Step 2: the session's 21 s zebrafish view was deep (the focus stayed from the worm); a new
+    specimen now starts at +1.5 µm (user, option C): 21.1 -> 12.6 s (DESIGN §4).
+  - [ ] Later, if wanted: coverslip optics built in the background (~4.5 s of a first thick view),
+    smaller deep-chunk FFTs (2.4 s at 41.5 µm); the bead block's sums.
 - [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
   window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
   Check whether it is visible before changing anything.
@@ -292,7 +294,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - **Microscope change** resets imaging settings to that microscope's defaults; specimen, stage, focus
   and objective stay; the immersion drop and manual levels are cleared; the shutter opens (B9, #155;
   a specimen change leaves the shutter as it is).
-- **Specimen change** (new slide) clears the immersion drop; an objective change keeps it (B13).
+- **Specimen change** (new slide) clears the immersion drop; an objective change keeps it (B13). It
+  returns the focus to +1.5 µm, just above the coverslip (U16 step 2; user, 2026-12-29); a microscope or
+  objective change keeps the focus.
 - **Closed shutter** records dark frames (no bleaching, no dose) in live view, frames and stacks; no
   auto-shutter (B10).
 - Specimens without a transmitted-light model (worm, zebrafish, leaf, bead block) grey out transmitted

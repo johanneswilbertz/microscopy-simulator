@@ -298,7 +298,7 @@ The app collects all control positions in one `AcquisitionSettings` object per c
 
 ### Focus drive, parfocality & working distance *(implemented)*
 
-- **One focus drive, two knobs:** coarse and fine focus move the same position, as on a real stand, over ±1 mm of travel.
+- **One focus drive, two knobs:** coarse and fine focus move the same position, as on a real stand, over ±1 mm of travel. A new specimen starts at +1.5 µm, just above the coverslip; a microscope or objective change keeps the focus.
 - **Parfocality:** each objective has a small residual focus error (+2, 0, −0.8, +0.6 µm for 10x/40x/63x/100x; +0.5 µm for the 40x water lens). This is invisible at 10x (depth of field ~8 µm) but needs a fine-focus touch-up at 63x (~0.5 µm).
 - **Working distance:** the lens–coverslip gap is $\text{WD} - t$, where $t$ is the objective's travel from coverslip focus. At gap 0 the objective stops and a warning appears. The 63x lens (0.14 mm) can hit the coverslip; the 10x lens (16 mm) cannot.
 - **Focal shift:** refraction at the coverslip moves the focus inside the sample by $z \approx (n_\text{sample}/n_\text{lens})\,t$ for thin rays, with $n_\text{lens}$ the medium actually under the lens. Steep rays refract more, so the simulator moves the focus to the *best focus*, the least-squares fit of the whole pupil's focal shift: a dry 40x / 0.75 focusing into water moves the focus 1.46 µm per µm of travel (paraxially 1.33), an NA 1.4 oil lens 0.74 µm (paraxially 0.88), so the 63x oil lens reaches only ~104 µm into watery tissue. The focus readout and Z-stacks report the travel, as a real stand does, so depths read off the knob (and the XZ side view) are scaled by $n_\text{lens}/n_\text{sample}$; "Details" shows the focal plane in the sample.

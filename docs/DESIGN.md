@@ -505,6 +505,14 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   its time is the sums themselves) unchanged at ~2.8 s. Headless Edge, exact image: worm 14.5 / 11.9 /
   4.6 -> 11.8 / 6.6 / 3.0 s; zebrafish first view 22.4 -> 21.1 s, steps to 20 / 40 / 60 um 7.1 / 6.6 /
   6.6 -> 5.5 / 6.5 / 6.5 s. The zebrafish's first view takes ~5x its native time: step 2.
+- **U16 step 2 (2026-12-29, computer B, headless Edge):** the zebrafish's 21 s first view in the session
+  was a deep view: a specimen change kept the focus, and the worm before it had been left 20-40 um deep.
+  Run in the page's Pyodide directly, the cold view at the surface takes 9.8 s (app: 12 s, the engine busy
+  88 %); at 41.5 um 19.9 s: image sums 8.0 s (drawing chunks 2.1, their FFTs 2.4, adding 1.9), depth-step
+  optics 5.4 s, coverslip optics 4.7 s (not shared between specimens). Now a specimen change returns the
+  focus to `presets.START_FOCUS_UM` (+1.5 um; user, 2026-12-29): the zebrafish after the worm 21.1 ->
+  12.6 s. Lesson: the menus cell reaches the focus drive through `stage_box`; naming it made marimo
+  re-run the menus on every focus step, which reset the specimen to fixed cells.
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes
