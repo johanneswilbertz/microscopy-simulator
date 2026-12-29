@@ -495,6 +495,16 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   53 -> 51.5 s. Timed parts before: spreading 39.6 s, adding planes 12.7 s (the loops a C kernel would
   replace: 55 %), drawing chunks 19.0 s, depth-step optics 11.6 s; after: spreading 15.6 s. Native
   per call 1.53 -> 0.78 ms (bands mostly 200-321 px).
+- **Thick views at 40x dry (U16 step 1, 2026-12-29, computer B):** a single view's wait is not the
+  optics there but drawing the specimen: a tissue's column intervals (`TissueLayer.columns`) depend on X
+  and Y only, yet were computed for every chunk of planes (worm 20 um step, native: 4.9 of 9 s, the
+  muscle shell 0.45 s per chunk). Now kept per layer and grid (`specimens._layer_columns`, LRU within
+  `COLUMN_CACHE_MB` 128; one worm view at 40x needs ~70 MB). Images bit for bit as before. Native:
+  worm first view / +20 / +40 um 9.8 / 10.4 / 2.6 -> 6.3 / 3.9 / 1.6 s; zebrafish 4.4 / 3.8 / 6.3 ->
+  4.1 / 3.0 / 4.8 s; Arabidopsis 4.7 / 3.8 / 4.2 -> 4.6 / 3.4 / 3.6 s; bead block (no tissue layers;
+  its time is the sums themselves) unchanged at ~2.8 s. Headless Edge, exact image: worm 14.5 / 11.9 /
+  4.6 -> 11.8 / 6.6 / 3.0 s; zebrafish first view 22.4 -> 21.1 s, steps to 20 / 40 / 60 um 7.1 / 6.6 /
+  6.6 -> 5.5 / 6.5 / 6.5 s. The zebrafish's first view takes ~5x its native time: step 2.
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

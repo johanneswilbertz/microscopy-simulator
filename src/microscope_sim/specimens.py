@@ -11,6 +11,7 @@ pixel. Z plane j is centered at z_planes_um[j] and collects the material in
 its slab z_j +/- dz / 2.
 """
 
+from collections import OrderedDict
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Protocol
@@ -886,16 +887,49 @@ def _deposit_column_list(volume, pixel, z_low_um, z_high_um, amount_per_um, grid
         np.add.at(flat, j * grid.size_px**2 + pixel, overlap_um)
 
 
+# Column intervals of the tissue layers drawn last, within a memory budget: one view needs up to ~70 MB
+# (the worm at 40x: its muscle shell at full resolution 35 MB, the gut 15 MB, the coarse haze grids the rest).
+COLUMN_CACHE_MB = 128.0
+_column_cache: OrderedDict = OrderedDict()  # (id(layer), size_px, pixel_um) -> (layer, parts, MB)
+
+
+def _layer_columns(layer: TissueLayer, grid: _Grid) -> list:
+    """A tissue's stained Z intervals through each pixel center of the grid (TissueLayer.columns, or
+    its separate parts), kept for the last layers and grids: they depend on X and Y only, while a
+    thick specimen is drawn in many chunks of planes (the worm's muscle shell took ~0.45 s per
+    chunk, ~55 % of a 20 um focus step at 40x). The layer is kept with them, so its id stays unique."""
+    key = (id(layer), grid.size_px, grid.pixel_um)
+    if key not in _column_cache:
+        coords_um = (np.arange(grid.size_px) - grid.size_px // 2) * grid.pixel_um
+        if hasattr(layer, "column_boxes"):  # made of separate parts, each over its own box
+            parts = list(layer.column_boxes(coords_um, coords_um))  # a generator: used more than once
+        else:
+            parts = [layer.columns(coords_um, coords_um)]
+        _column_cache[key] = (layer, parts, _columns_mb(parts))
+        while len(_column_cache) > 1 and sum(entry[2] for entry in _column_cache.values()) > COLUMN_CACHE_MB:
+            _column_cache.popitem(last=False)
+    _column_cache.move_to_end(key)
+    return _column_cache[key][1]
+
+
+def _columns_mb(parts: list) -> float:
+    """Memory of column intervals: their arrays, and those a density drawn on request holds (closure)."""
+    arrays = {}
+    for _rows, _cols, intervals in parts:
+        for value in (v for interval in intervals for v in interval):
+            cells = getattr(value, "__closure__", None) or ()
+            for item in (value, *(cell.cell_contents for cell in cells)):
+                if isinstance(item, np.ndarray):
+                    base = item if item.base is None else item.base
+                    arrays[id(base)] = getattr(base, "nbytes", item.nbytes)
+    return sum(arrays.values()) / 1e6
+
+
 def _deposit_layer(volume: np.ndarray, layer: TissueLayer, grid: _Grid) -> None:
     """A continuous tissue: its stained Z intervals through each pixel center (see TissueLayer)."""
-    coords_um = (np.arange(grid.size_px) - grid.size_px // 2) * grid.pixel_um
-    if hasattr(layer, "column_boxes"):  # made of separate parts, each over its own box
-        parts = layer.column_boxes(coords_um, coords_um)
-    else:
-        parts = [layer.columns(coords_um, coords_um)]
     low_um = grid.z0_um - grid.dz_um / 2
     high_um = low_um + grid.n_z * grid.dz_um
-    for rows, cols, intervals in parts:
+    for rows, cols, intervals in _layer_columns(layer, grid):
         for z_low_um, z_high_um, density_per_um3 in intervals:
             if callable(density_per_um3):  # computed on request, only where the planes are
                 meets = (z_high_um > z_low_um) & (z_high_um > low_um) & (z_low_um < high_um)
