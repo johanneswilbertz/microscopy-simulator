@@ -467,6 +467,34 @@ def test_the_scan_zoom_direction_and_photon_counting_behind_show_all(app):
     app.tab("Camera")
 
 
+def test_the_camera_gain_mode_behind_show_all_resets_with_the_microscope(app):
+    """G1: with Show all, the Camera tab offers the gain mode. 12-bit high gain records at most 4095 grey
+    levels (the canvas saturates there) and the facts say so; hidden, a note names it; a microscope change
+    sets it back to 16-bit (B9)."""
+    show_all, gain = HELP["show_all"].label, HELP["camera_gain_mode"].label
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.checkbox(show_all, True)
+    app.tab("Camera")
+    _choose(app, gain, "12-bit high gain")
+    app.wait(lambda: "12-bit high gain" in app.text() and "4,095" in app.text(), CHANGE_S, "the 12-bit facts")
+    frames, look = app.painted_frame()
+    assert look["sat_adu"] == 4095 and max(int(f.max()) for f in frames.values()) <= 4095
+    assert _shows_a_picture(app)
+    app.tab("Settings")
+    app.checkbox(show_all, False)
+    app.tab("Camera")
+    app.wait(lambda: f"{gain}: 12-bit high gain" in app.text(), CHANGE_S, "the note on the hidden gain mode")
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.LED_MICROSCOPE, PREPARE_S)
+    app.tab("Camera")
+    app.wait(lambda: "16-bit high dynamic range" in app.text() and "65,535" in app.text(), CHANGE_S,
+             "the 16-bit mode again on the other microscope")
+    app.tab("Settings")
+    _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
+    app.tab("Camera")
+
+
 def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
     """A tab clicked while Python is still busy (here rebuilding the controls for another
     microscope) stays open. Before, the redraw already under way showed the old tab, and a

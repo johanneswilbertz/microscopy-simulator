@@ -64,7 +64,7 @@ from .photon_budget import (
 from .presets import (
     CAMERA_PIXEL_SIZE_UM, CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
     THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource,
-    MICROSCOPE_MODELS,
+    MICROSCOPE_MODELS, DEFAULT_CAMERA_GAIN_MODE,
     TEACHING_MICROSCOPE, MicroscopeModel, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
     WATER, ZEBRAFISH_STAGE_LIMIT_UM, Camera, Fluorophore, ImmersionMedium,
@@ -267,6 +267,7 @@ class AcquisitionSettings:
     laser_power_mw: float | tuple[float, ...]  # one value for every line that is on, or one per line
     exposure_ms: float
     binning: int = 1
+    camera_gain_mode: str = DEFAULT_CAMERA_GAIN_MODE  # a key of presets.CAMERA_GAIN_MODES (G1)
     stage_xy_um: tuple[float, float] = (0.0, 0.0)  # specimen point at the field center
     immersion_name: str | None = None  # medium applied on the coverslip; None = the right one
     filter_cube_name: str = "GFP (488 / 525-50)"  # a key of presets.LIGHT_PATHS
@@ -677,8 +678,8 @@ class VirtualMicroscope:
         return photons_per_molecule * density * area_um2 * camera.quantum_efficiency * self.qe_weight(settings, label)
 
     def camera_for(self, settings: AcquisitionSettings) -> Camera:
-        """The camera of the chosen microscope (PROJECT.md H4); on the point scan its detector chain described
-        as a camera (point_detector.equivalent_camera: scale, saturation, QE curve)."""
+        """The camera of the chosen microscope (PROJECT.md H4) in the chosen gain mode (G1); on the point scan
+        its detector chain described as a camera (point_detector.equivalent_camera: scale, saturation, QE curve)."""
         if self._camera_override is not None:
             return self._camera_override
         if settings.point_scan:
@@ -687,7 +688,7 @@ class VirtualMicroscope:
             chain = (counting_camera(detector, scan.bits, scan.pixel_dwell_us, scan.averaging) if scan.photon_counting
                      else equivalent_camera(detector, scan.gain_v, scan.offset_percent, scan.bits, scan.averaging))
             return replace(chain, pixel_size_um=self.sensor_pixel_um(settings))
-        return settings.model.camera
+        return settings.model.camera.in_mode(settings.camera_gain_mode)
 
     def sensor_pixel_um(self, settings: AcquisitionSettings) -> float:
         """Pixel size in the image plane (at the sample x magnification): the camera's; on the point scan the

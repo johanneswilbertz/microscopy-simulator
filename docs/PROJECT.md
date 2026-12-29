@@ -15,15 +15,15 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-28 on computer B.*
+*Last updated: 2026-12-29 on computer B.*
 
 - **`main`:** everything up to PR #166 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
   the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1-4).
-- **Open branch:** `perf/153-faster-filter-spreading`: #153 step 5, numpy only (§3.1b).
+- **Open branch:** `feat/g1-camera-gain-modes`: G1 camera gain modes (§3.2).
 - **Next:** close #153 after step 5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1013 passed, 5 skipped (~17 min); browser 46 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -174,10 +174,9 @@ Phase 3 (education, guided challenges) comes last.
   switch behind *Show all* (ask then).
 - [x] **C1c** — line-time skew of moving samples (#159): the stage moved during a slow point scan shears
   the picture (user's choice, 2026-12-28; DESIGN §5.4).
-- [ ] **G1** — adjustable camera gain (user, 2026-12-28): today only binning can be chosen on the
-  camera. A gain setting (e.g. the sCMOS's high / low gain modes: e- per grey level vs full well and
-  read noise) would teach the dynamic range vs read noise trade-off; the PMT gain exists already. Plan
-  when chosen.
+- [x] **G1** — camera gain modes (this branch; user, 2026-12-29: three modes, typical values to verify,
+  reset on a microscope change): 16-bit high dynamic range (default), 12-bit high gain, 12-bit low gain
+  on the Camera tab behind *Show all*; saturation, Hi/Lo, histogram and metadata follow (DESIGN §2.1).
 - [ ] **C3** — microscope choice at start-up (one app with a chooser; later than the menu, user
   2026-12-18). Design notes: DESIGN §5.3.
 - [x] **N1** — live U2OS cells with single MS2-labelled mRNAs (MCP-GFP), DESIGN §5.1 (#146, #148).

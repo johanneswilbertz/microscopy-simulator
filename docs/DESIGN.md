@@ -103,6 +103,20 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   read noise (P4; the dye-density scan costs ~1.2 s per new specimen).
 - Light collection uses the specimen's index (P1a); focal shift n_sample/n_lens × travel (P1b),
   refined by B22 to best focus.
+- **Camera gain modes (G1, `presets.CAMERA_GAIN_MODES`, `Camera.in_mode`):** the sCMOS reads out in
+  16-bit high dynamic range (0.45 e⁻/ADU, 1.6 e⁻; today's camera, default), 12-bit high gain
+  (0.25 e⁻/ADU, 1.1 e⁻; above the 100-ADU offset (4095 − 100) × 0.25 = 998.75 e⁻ fit, not 4095 × 0.25)
+  or 12-bit low gain (7.5 e⁻/ADU, 1.6 e⁻; 29,962 e⁻, about the full well). Rounding to grey levels is
+  explicit (`camera._digitize`): its noise is Δ²/12 (2.17 e⁻ rms in low gain, more than the read noise)
+  once the signal's own noise spans a level; below that the read noise and faint detail round away (a
+  low-gain dark frame is one value). Measured SNR = S / √(S + σ_read² + Δ²/12) within 1 % from 20 e⁻:
+  at 500 e⁻ the modes agree within 1 % (shot noise rules), at 20 e⁻ high gain 4.3, 16-bit 4.2, low
+  gain 3.8. Binning sums into the same range, so 2 × 2 pixels of 300 e⁻ saturate in high gain (an
+  assumption; cameras differ). The real 16-bit mode merges a high- and a low-gain reading of each
+  pixel, so its dark read noise is near high gain's; here it keeps today's 1.6 e⁻ so that images stay
+  unchanged. Typical values, flagged in the metadata (`camera.gain_mode`, `camera.typical_values`;
+  schema 4). Only noise and digitization change, so a switch is instant. Behind *Show all*; a
+  microscope change resets it (B9).
 
 ### 2.2 Depth engine for thick specimens
 
