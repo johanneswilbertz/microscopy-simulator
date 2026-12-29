@@ -53,6 +53,13 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   made once; its status is a LiveHtml line updated in place.
 - **Live image size (B6):** Python renders on the 512 px grid; the StageView widget scales in the
   browser. Never read the shown size back into Python (it would re-run the frame cell).
+- **Live image painted on the page (#153 step 4):** the live image and its thumbnails are canvases.
+  Python sends raw 16-bit channels; `PAINT_JS` maps them with the arithmetic of
+  `display.to_display_rgb` / `false_color_overlay` (float32, truncation), checked pixel by pixel by a
+  browser test. A contrast, Hi/Lo or thumbnail choice sends only `look`. marimo carries widget bytes
+  as base64 JSON text (~0.25 s per 3-channel frame to hand to the page), so in the browser the data go
+  on a BroadcastChannel private to the tab (`post_frame`, ~5 ms), keyed by frame id; natively in the
+  widget state. Results, side views and kymographs stay PNG pictures (made once, also downloaded).
 - **Quirks:** changing `disabled` recreates a control (use CSS grey-out); `inert` is stripped (use
   opacity + `pointer-events: none`); a control that moves up after a hidden one can render blank (keep
   controls in place, hide content); `run_button` can re-fire after state changes.
@@ -445,6 +452,12 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   per step): their integral needs the samples of hundreds of waves of aberration, and scipy's J0 is
   already faster than its asymptotic form in numpy (0.21 vs 0.67 s on a 931 x 6704 matrix). Ready-made
   tables were dropped: ~2 GB for the teaching microscope alone (user, 2026-12-28).
+- **Live display (#153 step 4, 2026-12-28, computer B, headless Edge):** fixed cells, 3 channels, 40x;
+  key press to picture on screen, timed in the page. Before, Python made the picture: grey and merged
+  RGB, 3 thumbnails and PNGs (~270 ms in the browser: merge 78, merged PNG 120, grey 52, thumbnails 23).
+  A focus step 778 -> ~510 ms; a thumbnail click 776-847 -> 558-574 ms (both including ~0.4 s of the
+  test's mouse moves). Sending the raw data through marimo instead cost ~235 ms (JSON text), hence
+  the frame channel.
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

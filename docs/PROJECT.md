@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-28 on computer B.*
 
-- **`main`:** everything up to PR #161 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #165 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1, 2 and 2b).
-- **Open branch:** `perf/153-faster-optics`: #153 step 3 (§3.1b).
-- **Next:** #153 steps 3-5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1, 2, 2b and 3).
+- **Open branch:** `perf/153-canvas-display`: #153 step 4 (§3.1b).
+- **Next:** #153 steps 4-5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -145,12 +145,13 @@ Phase 3 (education, guided challenges) comes last.
     2b. [x] **Estimated compute time before Acquire** (PR #164; user, 2026-12-28): a "Computing" row in
        the Z-stack table from 5 s on, from the live view's measured sums per focus image x planes x 0.75,
        chunk drawings, frame recording, x 1.25 for the app's timer (DESIGN §4: browser ~23 vs 26 s).
-    3. [x] **B. Faster optics building** (this branch), instead of ready-made tables (~2 GB for the
+    3. [x] **B. Faster optics building** (PR #165), instead of ready-made tables (~2 GB for the
        teaching microscope alone, Pages allows 1 GB; user, 2026-12-28): widefield haze nodes batched,
        geometric ringing below 1e-5 skipped; coverslip optics ~4x faster in the browser (DESIGN §2.2, §4).
        Depth-step optics stay (the slowest part of deep views now).
-    4. **Display:** raw 16-bit channels to one canvas widget (contrast, merge, thumbnails there; ~95 of
-       205 ms per 3-channel frame; not built).
+    4. [x] **Display** (this branch): raw 16-bit channels painted on the page (canvas; contrast, merge,
+       Hi/Lo, thumbnails there), sent past marimo's JSON on a per-tab BroadcastChannel; 3-channel
+       focus step in the browser 778 -> ~510 ms (DESIGN §1.2, §4). Results stay PNG.
     5. **C. Compiled kernel** (optional, numpy stays the fallback; adds a clang build step: ask first).
   - Decided (user, 2026-12-28): keep the 200 MB near-window limit per dye and `BAND_CONTRAST` 1e-3.
     The questions were: lift the 200 MB near-window limit per dye (deep GFP up to 0.3 % of the peak
