@@ -17,13 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-29 on computer B.*
 
-- **`main`:** everything up to PR #168 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #170 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1).
-- **Open branch:** `fix/p7-p10-first-image` (P7, P10).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10).
+- **Open branch:** `perf/thick-view-waits` (U16 step 1).
 - **Next:** ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1017 passed, 5 skipped (~17 min); browser 47 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1019 passed, 5 skipped (~17 min); browser 47 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -207,6 +207,12 @@ Phase 3 (education, guided challenges) comes last.
   test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
   arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 (closed, §3.1b) sped both up;
   this 0-100 µm stack is not re-measured since.
+- [ ] **U16** Thick-specimen views at the default 40x (student session 2026-12-29: worm and zebrafish
+  ~17 s first view, ~11 s per 20 µm focus step in the browser).
+  - [x] Step 1: tissue column intervals kept between chunks of planes (DESIGN §4): worm 20 µm step
+    11.9 -> 6.6 s in the browser, other tissues less.
+  - [ ] Step 2: the zebrafish's first view (21 s in the browser, ~4 s native) and the remaining
+    ~6.5 s steps; the bead block's sums. Profile in the browser first.
 - [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
   window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
   Check whether it is visible before changing anything.

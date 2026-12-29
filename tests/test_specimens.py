@@ -503,3 +503,32 @@ def test_a_layer_density_given_on_request_draws_the_same_and_only_where_needed()
     calls.clear()
     rasterize(Specimen("c", layers=(_SlabLayer(True, calls),)), 40.0, 64, np.arange(30.0, 40.0, 2.0))
     assert calls == []
+
+
+@pytest.mark.parametrize("make", ["worm", "zebrafish"])
+def test_a_tissue_drawn_in_chunks_reuses_its_columns_and_matches_one_drawing(make, monkeypatch):
+    """A thick specimen is drawn in chunks of planes; a tissue's column intervals depend on X and Y only,
+    so they are computed once per layer and grid (specimens._layer_columns), and the chunks equal the
+    planes drawn at once, bit for bit. The zebrafish's vessels come as a generator of parts (column_boxes)."""
+    from microscope_sim import specimens
+    from microscope_sim.worm import c_elegans
+    from microscope_sim.zebrafish import zebrafish_embryo
+    whole = c_elegans(seed=1) if make == "worm" else zebrafish_embryo(seed=1)
+    layers = whole.layers[:1] if make == "worm" else tuple(
+        layer for layer in whole.layers if hasattr(layer, "column_boxes"))[:1]
+    if make == "worm":
+        stage_um, planes_um = layers[0].body.centerline_um[1000], np.arange(0.0, 60.0, 1.0)
+    else:  # over the middle of the first vessel, through its depth
+        path_um = layers[0].paths_um[0]
+        stage_um, planes_um = path_um[len(path_um) // 2], np.arange(50.0, 110.0, 1.0)
+    tissue = Specimen("tissue", layers=tuple(layer.translated(-stage_um[0], -stage_um[1]) for layer in layers))
+    specimens._column_cache.clear()
+    at_once = rasterize(tissue, 500.0, 192, planes_um)
+    computed = []
+    original = specimens._columns_mb
+    monkeypatch.setattr(specimens, "_columns_mb", lambda parts: computed.append(1) or original(parts))
+    specimens._column_cache.clear()
+    chunks = np.concatenate([rasterize(tissue, 500.0, 192, planes_um[k:k + 20]) for k in (0, 20, 40)])
+    assert len(computed) == len(layers)  # one computation for all three chunks
+    assert at_once.sum() > 0
+    np.testing.assert_array_equal(chunks, at_once)
