@@ -937,6 +937,10 @@ GLOW_SPREAD: float = 1.0
 # coverslip surface in focus (up to the objective's parfocal error);
 # positive = objective closer to the sample.
 FOCUS_TRAVEL_UM: tuple[float, float] = (-1000.0, 1000.0)
+# Focus position at the start and after a new specimen is placed: just inside the sample, above the
+# coverslip. A specimen change goes back here (U16 step 2): a thick sample viewed first at the depth
+# the last one was left at needed its deep optics at once (zebrafish 20 vs 12 s in the browser).
+START_FOCUS_UM: float = 1.5
 # Knob sensitivity: (um per pixel dragged, um per mouse-wheel notch or arrow key).
 COARSE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (2.0, 20.0)
 FINE_FOCUS_SENSITIVITY_UM: tuple[float, float] = (0.05, 0.25)

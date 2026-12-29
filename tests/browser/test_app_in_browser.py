@@ -242,6 +242,36 @@ def test_a_fixed_sample_starts_bright_and_live_cells_start_gentle(app):
     app.wait(lambda: app.slider_value(exposure) == "100", CHANGE_S, "the exposure back at 100 ms")
 
 
+def _focal_plane(app) -> str | None:
+    """The Details row 'Focal plane in the sample' (what Python imaged), e.g. '+2.1'; read from the
+    collapsed Details box's text content (the page text holds only what is shown)."""
+    details = app.js("deepAll('details').map(d => d.textContent).join(' ')") or ""
+    found = re.search(r"Focal plane in the sample\s*([+\-−]?\d+\.\d) µm", details)
+    return found.group(1) if found else None
+
+
+def test_a_new_specimen_starts_focused_at_the_coverslip(app):
+    """U16 step 2: a specimen change moves the focus back to its start (the knobs and the image), not
+    the depth the last slide was left at; turning the focus afterwards keeps the specimen (the menus
+    cell must not name the focus drive, or each focus step rebuilt the menus with fixed cells)."""
+    live = "Live cells (Hoechst, EGFP, mito-mCherry)"
+    start_um, start_plane = app.focus_um(), _focal_plane(app)
+    assert start_um == 1.5 and start_plane is not None
+    app.fine_focus(+5)
+    app.wait(lambda: app.focus_um() == 2.75 and _focal_plane(app) not in (None, start_plane), CHANGE_S,
+             "the focus 1.25 um deeper")
+    app.tab("Settings")
+    _choose(app, "Specimen", live, PREPARE_S)
+    app.wait(lambda: app.focus_um() == 1.5, CHANGE_S, "the focus back at the start")
+    app.fine_focus(+1)  # the knobs go on from the new position, on the same specimen
+    app.wait(lambda: app.focus_um() == 1.75, CHANGE_S, "the focus at +1.75 um")
+    app.settle(None, CHANGE_S, "the image at +1.75 um")
+    assert app.selected("Specimen") == live
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.wait(lambda: app.focus_um() == 1.5 and _focal_plane(app) == start_plane, CHANGE_S,
+             "the image at the start focus")
+
+
 def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
     """Issue #151: light damage of live cells is simulated whatever the photobleaching switch says; while
     it is off, the warning says so. 0.05 mW at 40x: damage ~80 s away, within the warning's lead."""
