@@ -16,6 +16,7 @@ import re
 import time
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -23,6 +24,7 @@ import pytest
 from PIL import Image
 
 from app_driver import PREVIEW_TEXT
+from microscope_sim.display import false_color_overlay, to_display_rgb
 from microscope_sim import presets
 from microscope_sim.didactic_help import (
     DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS, MEMORY_HEAVY_NOTE,
@@ -87,6 +89,8 @@ def test_multi_channel_shows_a_color_overlay(app):
     before = app.image_signature()
     app.radio("Acquisition", "Multi-channel")
     app.settle(before, PREPARE_S, "multi-channel")
+    # A frame asked for by the idle work can arrive just before the merge: wait for the colors.
+    app.wait(lambda: app.image().ndim == 3, CHANGE_S, "the color merge")
     picture = app.image()
     assert picture.ndim == 3 and picture.std(axis=-1).max() > 0  # channels in different colors
     before = app.image_signature()
@@ -531,13 +535,13 @@ def test_the_image_fills_its_column_and_notes_do_not_move_what_is_below(app):
     of thumbnails stays reachable. B5: a note appearing under the image (here the closed-shutter
     note) never moves the histogram."""
     app.tab("Live")
-    app.wait(lambda: app.box(".ms-pinned") is not None and app.box("img[draggable=false]") is not None,
+    app.wait(lambda: app.box(".ms-pinned") is not None and app.box("canvas[data-live=image]") is not None,
              CHANGE_S, "the pinned image area")
     assert app.box(".ms-pinned")["position"] == "sticky"  # a tall window: the image stays in view
     part = app.box(".ms-image-part")["width"]
     below_px = 170 if app.js("window.innerWidth") >= 1280 else 400
     expected = max(320, min(part, 800, app.js("window.innerHeight") - below_px))
-    image = app.box("img[draggable=false]")
+    image = app.box("canvas[data-live=image]")
     assert image["width"] == pytest.approx(expected, abs=1) and image["height"] == pytest.approx(image["width"])
     histogram = ("deepAll('svg').filter(visible).sort((a,b)=>b.getBoundingClientRect().width"
                  "-a.getBoundingClientRect().width)[0].getBoundingClientRect().top")  # the widest chart
@@ -554,7 +558,7 @@ def test_a_low_window_does_not_pin_the_image_over_the_controls(app, browser):
     browser.call("Emulation.setDeviceMetricsOverride", width=1366, height=700, deviceScaleFactor=1, mobile=False)
     try:
         app.wait(lambda: app.box(".ms-pinned")["position"] == "static", 10, "the image to be unpinned")
-        assert app.box("img[draggable=false]")["width"] <= 700 - 140 + 1  # it fits the window
+        assert app.box("canvas[data-live=image]")["width"] <= 700 - 140 + 1  # it fits the window
     finally:
         browser.call("Emulation.clearDeviceMetricsOverride")
     app.wait(lambda: app.box(".ms-pinned")["position"] == "sticky", 10, "the image to be pinned again")
@@ -582,6 +586,54 @@ def test_the_review_column_is_beside_the_image_in_wide_windows_and_below_in_narr
         finally:
             browser.call("Emulation.clearDeviceMetricsOverride")
     app.tab("Live")
+
+
+def _reference_picture(frames, look):
+    """What Python's display functions make of the data the live canvas was painted from."""
+    layers = [layer for layer in look["layers"] if layer["name"] in frames]
+    if len(layers) == 1 and layers[0]["color"] is None:  # one grey channel, with Hi/Lo if on
+        camera = SimpleNamespace(saturated_from_adu=look["sat_adu"])
+        layer = layers[0]
+        return to_display_rgb(frames[layer["name"]], layer["black"], layer["white"], camera, hilo=look["hilo"])
+    return false_color_overlay([frames[l["name"]] for l in layers], [(l["black"], l["white"]) for l in layers],
+                               [tuple(l["color"]) for l in layers])
+
+
+def _assert_canvas_matches_python(app, what):
+    frames, look = app.painted_frame()
+    shown = app.live_image()
+    shown = shown if shown.ndim == 3 else np.repeat(shown[..., None], 3, axis=-1)
+    expected = _reference_picture(frames, look)
+    assert shown.shape == expected.shape, what
+    assert int(np.abs(shown.astype(int) - expected).max()) <= 1, what  # float rounding only
+
+
+def test_the_live_canvas_paints_what_the_display_functions_make(app):
+    """#153 step 4: the page paints the raw channels itself. Its pixels must equal
+    display.to_display_rgb (grey, Hi/Lo) and display.false_color_overlay (merge)."""
+    _assert_canvas_matches_python(app, "one grey channel")
+    app.checkbox(HELP["hilo_lut"].label, True)
+    app.wait(lambda: app.painted_frame()[1]["hilo"], CHANGE_S, "Hi/Lo on")
+    time.sleep(1.0)
+    _assert_canvas_matches_python(app, "grey with Hi/Lo")
+    app.tab("Light")
+    before = app.image_signature()
+    app.radio("Acquisition", "Multi-channel")
+    app.settle(before, PREPARE_S, "multi-channel")
+    app.wait(lambda: len(app.thumbnails()) >= 2, CHANGE_S, "the channel thumbnails")
+    time.sleep(1.0)
+    _assert_canvas_matches_python(app, "the color merge")
+    first = app.thumbnails()[0]["name"]
+    app.click_thumbnail(first)
+    app.wait(lambda: app.thumbnails()[0]["name"] == "", CHANGE_S, f"{first} alone")
+    time.sleep(1.0)
+    _assert_canvas_matches_python(app, f"{first} alone, grey with Hi/Lo")
+    app.click_thumbnail(first)
+    app.wait(lambda: app.thumbnails()[0]["name"] != "", CHANGE_S, "the merge again")
+    app.checkbox(HELP["hilo_lut"].label, False)
+    before = app.image_signature()
+    app.radio("Acquisition", "Single channel")
+    app.settle(before, CHANGE_S, "single channel")
 
 
 def test_channel_thumbnails_show_one_channel_alone_and_it_is_saved_so(app, browser, tmp_path):

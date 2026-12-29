@@ -85,6 +85,18 @@ def to_display_rgb(
     return rgb
 
 
+def thumbnail_adu(adu: np.ndarray, size_px: int = 256) -> np.ndarray:
+    """Raw frame shrunk for a channel thumbnail: the mean of each k x k block (k = side // size_px,
+    rounded down), as uint16. A frame at most `size_px` wide is returned unchanged. Averaging keeps
+    the grey levels, so the thumbnail uses the same black and white levels as the image."""
+    k = adu.shape[0] // size_px
+    if k <= 1:
+        return adu
+    n, m = adu.shape[0] // k, adu.shape[1] // k
+    blocks = adu[: n * k, : m * k].reshape(n, k, m, k)
+    return (blocks.sum(axis=(1, 3), dtype=np.uint32) // (k * k)).astype(np.uint16)
+
+
 # Time colours of a time-lapse's track view (T1c): early frames blue, late ones yellow, through a muted
 # grey-blue. Blue-yellow stays distinct for red-green colour blindness (like cividis), and no colour is
 # dark, so early tracks stay visible on black.

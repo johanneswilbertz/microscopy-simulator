@@ -17,6 +17,13 @@ PREVIEW_TEXT = "Preview:"  # shown while the exact optics are still being comput
 # Finds a visible marimo control by the label text it starts with (controls live in shadow DOMs).
 _CONTROL_JS = """
 function visible(el) { return el && el.getClientRects().length > 0; }
+// Pictures on screen: the live image and its thumbnails are canvases painted on the page
+// (#153 step 4); Results, side views and kymographs are PNG images.
+function pictures() {
+  return deepAll('img, canvas').filter(i => (i.tagName === 'CANVAS' ? i.width > 0
+    : i.src.startsWith('data:image/png')) && visible(i));
+}
+function pictureSrc(i) { return i.tagName === 'CANVAS' ? i.toDataURL('image/png') : i.src; }
 function control(label, selector) {
   for (const host of deepAll('marimo-ui-element')) {
     const el = host.firstElementChild, root = el && el.shadowRoot;
@@ -72,15 +79,44 @@ class App:
 
     def image_signature(self) -> str:
         """A short fingerprint of the images shown (it changes whenever a new frame is shown)."""
-        return self.js("deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))"
-                       ".map(i=>i.src.length + ':' + i.src.slice(-48)).join('|')") or ""
+        return self.js("pictures().map(pictureSrc).map(s=>s.length + ':' + s.slice(-48)).join('|')") or ""
 
     def image(self) -> np.ndarray:
         """The main image as the student sees it (grey levels or RGB): the largest one shown, not a
-        channel thumbnail."""
-        src = self.js("deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))"
-                      ".sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0].src")
-        return np.asarray(Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))))
+        channel thumbnail. Grey pictures come back as 2-D arrays, color ones as (H, W, 3)."""
+        return self._decode(self.js("pictureSrc(pictures().sort((a,b)=>b.getBoundingClientRect().width"
+                                    "-a.getBoundingClientRect().width)[0])"))
+
+    def live_image(self) -> np.ndarray:
+        """The live canvas itself (#153 step 4), whatever else is on screen."""
+        return self._decode(self.js("pictureSrc(deepAll('canvas[data-live=image]')[0])"))
+
+    @staticmethod
+    def _decode(src: str) -> np.ndarray:
+        """A PNG data URL as an array: grey pictures 2-D, color ones (H, W, 3)."""
+        picture = np.asarray(Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))))
+        if picture.ndim == 3:  # a canvas gives RGBA: drop the (opaque) alpha; R = G = B is grey
+            picture = picture[..., :3]
+            if np.array_equal(picture[..., 0], picture[..., 1]) and np.array_equal(picture[..., 0], picture[..., 2]):
+                picture = picture[..., 0]
+        return picture
+
+    _PAINTED_PY = """
+import base64, gc, json
+import numpy as np
+view = next(o for o in gc.get_objects() if type(o).__name__ == "StageView")
+f = view.frame
+sent = view.sent_adu  # the frames last sent (in the browser on the frame channel, not in `frame`)
+json.dumps({"look": view.look, "shape": f["shape"], "data": {n: base64.b64encode(
+    np.ascontiguousarray(sent[n], dtype="<u2").tobytes()).decode() for n in f["names"]}})
+"""
+
+    def painted_frame(self) -> tuple[dict[str, np.ndarray], dict]:
+        """The raw channels and display settings Python last sent to the live canvas (#153 step 4)."""
+        sent = json.loads(self.python(self._PAINTED_PY))
+        shape = tuple(sent["shape"])
+        frames = {n: np.frombuffer(base64.b64decode(d), dtype="<u2").reshape(shape) for n, d in sent["data"].items()}
+        return frames, sent["look"]
 
     def settle(self, before: str | None, timeout_s: float, what: str) -> None:
         """After a change: wait for a new image (unless `before` is None), then for the exact one."""
@@ -185,8 +221,8 @@ class App:
 
     def drag_stage(self, dx_px: int, dy_px: int, steps: int = 8) -> None:
         """Drag the live image with the mouse by (dx_px, dy_px), like a student moving the stage."""
-        center = self.js("(()=>{const i=deepAll('img').filter(i=>i.src.startsWith('data:image/png') && visible(i))"
-                         ".sort((a,b)=>b.width-a.width)[0]; if(!i) return null; const r=i.getBoundingClientRect();"
+        center = self.js("(()=>{const i=pictures().sort((a,b)=>b.getBoundingClientRect().width"
+                         "-a.getBoundingClientRect().width)[0]; if(!i) return null; const r=i.getBoundingClientRect();"
                          " return [r.x + r.width/2, r.y + r.height/2]})()")
         assert center, "could not find the live image"
         x, y = center

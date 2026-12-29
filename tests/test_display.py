@@ -6,7 +6,7 @@ import pytest
 
 from microscope_sim.display import (
     HI_COLOR_RGB, LO_COLOR_RGB, auto_contrast_limits, full_range_limits, manual_range_steps_adu,
-    scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
+    scale_bar_label, scale_bar_length_um, snap_range_to_steps, thumbnail_adu, to_display_rgb,
 )
 from microscope_sim.optics import field_of_view_um
 from microscope_sim.presets import IMAGE_SIZE_PX, OBJECTIVES, SCMOS_CAMERA as CAM
@@ -98,3 +98,14 @@ def test_display_clipping_reports_flat_white_or_black_frames():
     assert display_clipping(frame, 5000.0, 6500.0) is None
     half = np.where(np.arange(64)[None, :] < 32, 100.0, 9000.0) * np.ones((64, 1))
     assert display_clipping(half, 1000.0, 2000.0) is None  # half white, half black: the image still shows
+
+
+def test_thumbnail_keeps_the_mean_grey_level_of_each_block():
+    # The thumbnail uses the image's black and white levels, so shrinking must not change grey levels.
+    adu = np.random.default_rng(1).integers(0, CAM.max_adu + 1, (512, 512)).astype(np.uint16)
+    small = thumbnail_adu(adu)
+    assert small.shape == (256, 256) and small.dtype == np.uint16
+    assert small[3, 5] == int(adu[6:8, 10:12].astype(np.int64).sum()) // 4
+    assert abs(float(small.mean()) - float(adu.mean())) < 1.0  # only the rounding down of each block
+    assert thumbnail_adu(adu[:256, :256]).shape == (256, 256)  # 2x2 binning: unchanged
+    assert thumbnail_adu(adu[:128, :128]).shape == (128, 128)  # 4x4 binning: already small

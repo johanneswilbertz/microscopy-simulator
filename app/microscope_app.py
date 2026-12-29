@@ -60,6 +60,37 @@ def _(in_browser):
 
 
 @app.cell
+def _(in_browser, np):
+    # Raw live frames to the page past marimo's messages (#153 step 4). marimo sends widget data as
+    # JSON text, so 16-bit channels travel as base64: ~0.25 s per 3-channel frame in the browser,
+    # most of it handing the text from Python to the page. A BroadcastChannel copies the bytes
+    # themselves (~5 ms); its name is private to this tab, so two open tabs never mix frames.
+    # Natively (marimo run) there is no channel: the data go in the widgets' state instead.
+    import secrets
+
+    _port = {}
+    frame_channel_name = f"microscope-frames-{secrets.token_hex(8)}" if in_browser else ""
+
+    def post_frame(frame_id, full_adu, small_adu):
+        """Browser: post a frame's raw channels (`full`) and thumbnails (`small`) as little-endian
+        16-bit bytes, keyed by `frame_id`, and return True. Natively: False (nothing sent)."""
+        if not in_browser:
+            return False
+        import js
+        from pyodide.ffi import to_js
+
+        if "port" not in _port:
+            _port["port"] = js.BroadcastChannel.new(frame_channel_name)
+        buffers = {key: [to_js(memoryview(np.ascontiguousarray(adu, dtype="<u2")).cast("B")).buffer for adu in arrays]
+                   for key, arrays in (("full", full_adu), ("small", small_adu))}
+        message = to_js({"id": frame_id, **buffers}, dict_converter=js.Object.fromEntries)
+        _port["port"].postMessage(message, to_js(buffers["full"] + buffers["small"]))  # moved, not copied again
+        return True
+
+    return frame_channel_name, post_frame
+
+
+@app.cell
 def _():
     import base64
     import datetime
@@ -98,7 +129,7 @@ def _():
     from microscope_sim.histogram import ChannelHistogram, adu_counts, axis_upper_adu, histogram_svg
     from microscope_sim.display import (
         auto_contrast_limits, display_clipping, false_color_overlay, manual_range_steps_adu,
-        scale_bar_label, scale_bar_length_um, snap_range_to_steps, to_display_rgb,
+        scale_bar_label, scale_bar_length_um, snap_range_to_steps, thumbnail_adu, to_display_rgb,
         TIME_COLOURS_RGB, draw_tracks,
     )
     from microscope_sim.microscope import (
@@ -130,7 +161,7 @@ def _():
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
-        scale_bar_length_um, snap_range_to_steps, snap_stage_um, time, to_display_rgb, traitlets,
+        scale_bar_length_um, snap_range_to_steps, snap_stage_um, thumbnail_adu, time, to_display_rgb, traitlets,
         RESULTS_EMPTY_NOTE, RESULTS_NOTE, TRANSMITTED_PROJECTION_NOTE, ZSTACK_WARNINGS, ZStackPlan, brightest_row_px,
         CAMERA_FACTS, CAMERA_SHOW_ALL_NOTE, GREYED_OUT_REASONS, HIDDEN_SETTING_NOTE, NO_EXCITATION_NOTES, SPECIMEN_NOTES,
         excitation_band_edges_nm, max_intensity_projection, ZStackRecorder, stack_cost, xz_aspect_ratio, xz_section,
@@ -231,7 +262,82 @@ def _(VirtualMicroscope, in_browser, mo):
 
 
 @app.cell
-def _(anywidget, traitlets):
+def _():
+    # Painting raw camera data on the page (#153 step 4), shared by the live image (StageView) and
+    # its channel thumbnails (ChannelThumbs). Python sends each channel's 16-bit grey levels once
+    # per frame; the page maps them to screen pixels with the same arithmetic as
+    # display.to_display_rgb (grey, Hi/Lo) and display.false_color_overlay (color merge): float32
+    # steps (Math.fround) and truncation to 0-255. A contrast, Hi/Lo or channel choice then sends
+    # only a few numbers, and Python no longer builds and compresses RGB pictures for every frame.
+    PAINT_JS = r"""
+    function u16(view) {  // ArrayBuffer or DataView of little-endian 16-bit values -> Uint16Array
+      if (view instanceof ArrayBuffer) return new Uint16Array(view);
+      if (view.byteOffset % 2 === 0) return new Uint16Array(view.buffer, view.byteOffset, view.byteLength >> 1);
+      return new Uint16Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
+    }
+    function frameStore(model, onData) {
+      // Raw frames Python posts on this tab's BroadcastChannel (`channel`; browser only), by frame
+      // id: {id, full: [one buffer per channel], small: [thumbnails]}. The last three are kept,
+      // because a frame's data and its description (`frame`, `tiles`) arrive in either order.
+      // One store per page, shared by every view: marimo may draw a widget anew (e.g. after a
+      // window resize), and the new view must find the frame already on screen.
+      const name = model.get("channel");
+      if (!name) return { frames: new Map(), close: () => {} };
+      const stores = (globalThis.__microscopeFrames ||= {});
+      if (!stores[name]) {
+        const store = (stores[name] = { frames: new Map(), listeners: new Set() });
+        new BroadcastChannel(name).onmessage = (e) => {
+          store.frames.set(e.data.id, e.data);
+          for (const id of store.frames.keys()) if (id < e.data.id - 2) store.frames.delete(id);
+          for (const listener of store.listeners) listener();
+        };
+      }
+      const store = stores[name];
+      store.listeners.add(onData);
+      return { frames: store.frames, close: () => store.listeners.delete(onData) };
+    }
+    function paintPixels(canvas, w, h, layers, hilo, satAdu) {
+      // layers: [{adu, black, white, color}]: one without a color = grey (with Hi/Lo), else a merge.
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      const ctx = canvas.getContext("2d"), image = ctx.createImageData(w, h), px = image.data, n = w * h;
+      const f = Math.fround;
+      if (layers.length === 1 && !layers[0].color) {
+        const { adu, black, white } = layers[0], b = f(black), scale = f(255 / Math.max(white - black, 1e-9));
+        const lut = new Uint8Array(65536);
+        for (let a = 0; a < 65536; a++) lut[a] = Math.min(Math.max(f(f(a - b) * scale), 0), 255);
+        for (let i = 0, j = 0; i < n; i++, j += 4) {
+          const a = adu[i];
+          if (hilo && a <= 0) { px[j] = 0; px[j + 1] = 0; px[j + 2] = 255; }
+          else if (hilo && a >= satAdu) { px[j] = 255; px[j + 1] = 0; px[j + 2] = 0; }
+          else { px[j] = px[j + 1] = px[j + 2] = lut[a]; }
+          px[j + 3] = 255;
+        }
+      } else {
+        const sum = new Float32Array(3 * n);
+        for (const { adu, black, white, color } of layers) {
+          const b = f(black), range = f(Math.max(white - black, 1e-9)), c = color.map(f);
+          const lut = new Float32Array(65536);
+          for (let a = 0; a < 65536; a++) lut[a] = Math.min(Math.max(f(f(a - b) / range), 0), 1);
+          for (let i = 0, j = 0; i < n; i++, j += 3) {
+            const v = lut[adu[i]];
+            sum[j] += f(v * c[0]); sum[j + 1] += f(v * c[1]); sum[j + 2] += f(v * c[2]);
+          }
+        }
+        for (let i = 0, j = 0, k = 0; i < n; i++, j += 4, k += 3) {
+          // "| 0" truncates like numpy's astype(uint8); the page's pixel array would round
+          px[j] = f(Math.min(sum[k], 1) * 255) | 0; px[j + 1] = f(Math.min(sum[k + 1], 1) * 255) | 0;
+          px[j + 2] = f(Math.min(sum[k + 2], 1) * 255) | 0; px[j + 3] = 255;
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+    }
+    """
+    return (PAINT_JS,)
+
+
+@app.cell
+def _(PAINT_JS, anywidget, traitlets):
     class StageView(anywidget.AnyWidget):
         """Camera image that can be dragged with the mouse to move the stage.
 
@@ -250,9 +356,14 @@ def _(anywidget, traitlets):
         records quick preview frames (about 3x faster), and the exact frame
         once the stage is released. Position and drag state travel together,
         so a release costs exactly one exact frame.
+
+        The picture is a canvas painted on the page (#153 step 4): `frame` describes the raw 16-bit
+        channels, `look` how to show them (black/white levels, colors, Hi/Lo). Python sets both at
+        once (hold_sync) and sends `frame` only when the data are new. In the browser the data
+        themselves come on the tab's frame channel (post_frame), natively in `frame["data"]`.
         """
 
-        _esm = r"""
+        _esm = PAINT_JS + r"""
         function render({ model, el }) {
           // Shown size (B6): the column's width, at most 800 px, and (while the image is pinned)
           // small enough to leave room below it for the controls (B1). Python works in units of
@@ -263,8 +374,8 @@ def _(anywidget, traitlets):
           const box = document.createElement("div");
           box.style.cssText = "overflow:hidden;position:relative;" +
             "background:#111;cursor:grab;touch-action:none;user-select:none;border-radius:4px";
-          const img = document.createElement("img");
-          img.draggable = false;
+          const img = document.createElement("canvas");  // the picture, painted from `frame` and `look`
+          img.dataset.live = "image";
           img.style.cssText = "display:block;image-rendering:pixelated";
           const note = document.createElement("div");
           note.textContent = "Moving stage...";
@@ -304,7 +415,24 @@ def _(anywidget, traitlets):
           model.on("change:um_per_display_px", drawBar);
           drawBar();
 
-          let frame = model.get("frame");      // picture on screen: {src, stage_um, um_per_px}
+          let frame = model.get("frame");      // picture on screen: {names, shape, data, stage_um, um_per_px}
+          const paint = () => {
+            const f = model.get("frame"), look = model.get("look");
+            const raw = f.data.length ? f.data : (store.frames.get(f.id) || {}).full;
+            if (f.names.length && !raw) return;  // its data are still on the way: painted when they arrive
+            const data = Object.fromEntries(f.names.map((name, i) => [name, u16(raw[i])]));
+            const layers = look.layers.filter((l) => data[l.name])
+              .map((l) => ({ adu: data[l.name], black: l.black, white: l.white, color: l.color }));
+            paintPixels(img, f.shape[1], f.shape[0], layers, look.hilo, look.sat_adu);
+          };
+          let queued = false;  // `frame` and `look` arrive together: paint once, after both
+          const schedulePaint = () => {
+            if (queued) return;
+            queued = true;
+            queueMicrotask(() => { queued = false; paint(); });
+          };
+          model.on("change:look", schedulePaint);
+          const store = frameStore(model, schedulePaint);
           let target = null;                  // stage position under the pointer while dragging
           let dragFrom = null;                // [pointer x, pointer y, stage x, stage y] at drag start
           let waiting = false, waitTimer = null;
@@ -330,7 +458,7 @@ def _(anywidget, traitlets):
           };
           model.on("change:frame", () => {
             frame = model.get("frame");
-            img.src = frame.src;
+            schedulePaint();
             if (waiting && !differs(frame.stage_um, model.get("stage_um"))) {  // the requested frame is here
               waiting = false;
               clearTimeout(waitTimer);
@@ -340,7 +468,7 @@ def _(anywidget, traitlets):
             request();  // the newest position, or the end of the drag, if not sent yet
             note.style.display = waiting || target ? "block" : "none";
           });
-          img.src = frame.src;
+          paint();
 
           box.addEventListener("pointerdown", (e) => {
             const [x, y] = target || model.get("stage_um");
@@ -390,10 +518,14 @@ def _(anywidget, traitlets):
           new ResizeObserver(resize).observe(el);
           window.addEventListener("resize", resize);
           resize();
+          return () => store.close();
         }
         export default { render };
         """
-        frame = traitlets.Dict({"src": "", "stage_um": [0.0, 0.0], "um_per_px": 0.1}).tag(sync=True)
+        channel = traitlets.Unicode("").tag(sync=True)  # this tab's frame channel (post_frame); "" natively
+        frame = traitlets.Dict({"id": 0, "names": [], "shape": [512, 512], "data": [],
+                                "stage_um": [0.0, 0.0], "um_per_px": 0.1}).tag(sync=True)
+        look = traitlets.Dict({"layers": [], "hilo": False, "sat_adu": 65535}).tag(sync=True)
         display_px = traitlets.Int(512).tag(sync=True)
         um_per_display_px = traitlets.Float(0.1).tag(sync=True)
         stage_limit_um = traitlets.Float(200.0).tag(sync=True)
@@ -584,16 +716,33 @@ def _(anywidget, mo, traitlets):
 
 
 @app.cell
-def _(anywidget, mo, traitlets):
+def _(PAINT_JS, anywidget, frame_channel_name, mo, traitlets):
     class ChannelThumbs(anywidget.AnyWidget):
         """Grey thumbnails of every channel, two per row under the image (B4). Grey on black is the
         best way to judge one channel's levels. A click shows that channel alone in the image
         (`solo`). While one channel is shown alone, a color "Merged" tile comes first (name ""):
         a click on it, or on the outlined channel again, goes back to the merged image. Python sets
-        `tiles` ([{name, src, color}]); the widget is made once, so a click is never lost."""
+        `tiles` ([{name, src, color}]); the widget is made once, so a click is never lost. Live
+        tiles carry raw data instead of `src` (#153 step 4: `shape`, `black`, `white`, `rgb`,
+        `hilo`, `sat_adu`, and `data`, or in the browser `frame` and `index` on the frame channel)
+        and are painted on the page; the "Merged" tile then has `merge: true` and is painted from
+        the channel tiles."""
 
-        _esm = r"""
+        _esm = PAINT_JS + r"""
+        function paintTile(canvas, t, tiles, pixels) {
+          const channels = tiles.filter((c) => c.shape);
+          const layer = (c, color) => ({ adu: pixels(c), black: c.black, white: c.white, color });
+          const layers = t.merge ? channels.map((c) => layer(c, c.rgb)) : [layer(t, null)];
+          if (!layers.length || layers.some((l) => !l.adu)) return;  // data still on the way
+          const ref = t.merge ? channels[0] : t;
+          paintPixels(canvas, ref.shape[1], ref.shape[0], layers, ref.hilo, ref.sat_adu);
+        }
         function render({ model, el }) {
+          const pixels = (c) => {
+            if (c.data) return u16(c.data);
+            const sent = store.frames.get(c.frame);
+            return sent ? u16(sent.small[c.index]) : null;
+          };
           const draw = () => {
             const tiles = model.get("tiles"), solo = model.get("solo");
             el.replaceChildren();
@@ -610,8 +759,8 @@ def _(anywidget, mo, traitlets):
               tile.style.cssText = "all:unset;box-sizing:border-box;cursor:pointer;display:block;text-align:center;" +
                 "font:12px sans-serif;padding:3px;border-radius:5px;" +
                 (on ? "outline:3px solid #2563eb" : "outline:1px solid #e5e7eb");
-              const img = document.createElement("img");
-              img.src = t.src;
+              const img = document.createElement(t.src ? "img" : "canvas");
+              if (t.src) img.src = t.src; else paintTile(img, t, tiles, pixels);
               img.style.cssText = "display:block;width:100%;aspect-ratio:1;border-radius:3px;image-rendering:pixelated";
               const label = document.createElement("div");
               const mark = document.createElement("span");
@@ -628,16 +777,19 @@ def _(anywidget, mo, traitlets):
             hint.style.cssText = "font:12px sans-serif;color:#6b7280;margin-bottom:4px";
             el.append(grid, hint);
           };
+          const store = frameStore(model, draw);
           draw();
           model.on("change:tiles", draw);
           model.on("change:solo", draw);
+          return () => store.close();
         }
         export default { render };
         """
         tiles = traitlets.List([]).tag(sync=True)
         solo = traitlets.Unicode("").tag(sync=True)  # channel shown alone; "" = merged image
+        channel = traitlets.Unicode("").tag(sync=True)  # this tab's frame channel (post_frame); "" natively
 
-    live_thumbnails = mo.ui.anywidget(ChannelThumbs())
+    live_thumbnails = mo.ui.anywidget(ChannelThumbs(channel=frame_channel_name))
     results_thumbnails = mo.ui.anywidget(ChannelThumbs())
     # For the cells that only place them on the page: naming a widget re-runs a cell on every click.
     thumbnails_box = {"live": live_thumbnails, "results": results_thumbnails}
@@ -813,7 +965,10 @@ def _(microscope_menu, mo, open_control_page, presets):
 
 
 @app.cell
-def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, microscope, mo, presets, shown_frames):
+def _(
+    FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, frame_channel_name, microscope, mo, presets,
+    shown_frames,
+):
     # Controls that stay when the microscope changes (B9): stage, focus and display.
     # `display_controls` only changes how a recorded frame is shown, so the frame
     # cell never depends on it (tests/test_app_wiring.py).
@@ -829,7 +984,8 @@ def _(FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, mic
         "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
     })
     # The camera image doubles as the XY stage control (drag to move).
-    stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0])))
+    stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0]),
+                                           channel=frame_channel_name))
     # The same widget in a plain container, for cells that only place or clamp it (B20): marimo
     # re-runs every cell that names a control when the control changes, so a cell that named
     # `stage_view` re-ran on every drag. The menus cell did, rebuilt the microscope menu, and that
@@ -1545,10 +1701,11 @@ def _(
 
 @app.cell
 def _(
-    auto_contrast_limits, compose_image, contact_focus_position_um, display_controls, display_range, field_of_view_um,
-    focus_drive, frames_adu, get_manual_levels, manual_display_range, manual_range_label, microscope, mo, multi_channel,
-    live_thumbnails, pixel_size_at_sample_nm, png_src, presets, scale_bar_label, scale_bar_length_um,
-    set_manual_levels, settings, shown_frames, stage_view, PREVIEW_BADGE, preview_reasons,
+    auto_contrast_limits, contact_focus_position_um, display_controls, display_range, field_of_view_um,
+    focus_drive, frames_adu, get_manual_levels, live_look, manual_display_range, manual_range_label, microscope, mo,
+    multi_channel, live_thumbnails, pixel_size_at_sample_nm, post_frame, presets, raw_bytes, scale_bar_label,
+    scale_bar_length_um, set_manual_levels, settings, shown_frames, stage_view, thumbnail_adu, PREVIEW_BADGE,
+    preview_reasons,
 ):
     camera = microscope.camera_for(settings)  # each microscope has its own camera
     _hilo = display_controls["hilo_lut"].value
@@ -1571,7 +1728,7 @@ def _(
     display_limits = {name: _limits(name, adu) for name, adu in frames_adu.items()}
     shown_frames["adu"] = frames_adu
     # A thumbnail click (live_thumbnails) re-runs only this cell: the display, never a new frame.
-    _rgb, live_thumbnails.widget.tiles = compose_image(
+    _look, _tiles = live_look(
         frames_adu, display_limits, multi_channel, _hilo, camera, live_thumbnails.widget.solo)
     _magnification = presets.OBJECTIVES[settings.objective_name].magnification
     _sample_pixel_um = pixel_size_at_sample_nm(camera.pixel_size_um, _magnification) / 1000.0
@@ -1581,10 +1738,29 @@ def _(
     _bar_um = scale_bar_length_um(field_of_view_um(presets.IMAGE_SIZE_PX, camera.pixel_size_um, _magnification))
     stage_view.widget.scale_bar_um = _bar_um
     stage_view.widget.scale_bar_label = scale_bar_label(_bar_um)
-    # The frame carries the stage position it was recorded at (see StageView).
-    stage_view.widget.frame = {
-        "src": png_src(_rgb), "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
-    }
+    # The frame carries the stage position it was recorded at (see StageView). The page paints the
+    # raw channels (#153 step 4): new data go only with a new frame (in the browser on the frame
+    # channel, post_frame); a contrast, Hi/Lo or thumbnail choice sends just `look`. hold_sync sends
+    # `frame` and `look` in one message, so they never mismatch.
+    _view = stage_view.widget
+    _small = [thumbnail_adu(adu) for adu in frames_adu.values()] if multi_channel else []
+    with _view.hold_sync():
+        if getattr(_view, "sent_adu", None) is not frames_adu:
+            _view.sent_adu = frames_adu
+            _id = _view.frame["id"] + 1
+            _aside = post_frame(_id, list(frames_adu.values()), _small)
+            _shape = next(iter(frames_adu.values())).shape if frames_adu else (presets.IMAGE_SIZE_PX,) * 2
+            _view.frame = {
+                "id": _id, "names": list(frames_adu), "shape": list(_shape),
+                "data": [] if _aside else [raw_bytes(adu) for adu in frames_adu.values()],
+                "stage_um": list(settings.stage_xy_um), "um_per_px": _um_per_display_px,
+            }
+        _view.look = _look
+    # After the image, so the thumbnails never show a newer frame than it.
+    _sent_aside = not _view.frame["data"] and bool(frames_adu)
+    live_thumbnails.widget.tiles = [tile if tile.get("merge") else {
+        **tile, "shape": list(_small[tile["index"]].shape), "frame": _view.frame["id"],
+        **({} if _sent_aside else {"data": raw_bytes(_small[tile["index"]])})} for tile in _tiles]
     stage_view.widget.badge = list(PREVIEW_BADGE) if preview_reasons else ["", ""]  # with its frame (U15)
     # The focus knobs stop where this objective touches the coverslip; `ack` tells
     # them the frame is done, so they may send the next focus position.
@@ -1639,6 +1815,31 @@ def _(
             return grays[solo], [{"name": "", "src": png_src(rgb, 256), "color": "#111827"}] + tiles
         return rgb, tiles
 
+    def raw_bytes(adu):
+        """A frame's little-endian 16-bit grey levels, as the page reads them (PAINT_JS)."""
+        return np.ascontiguousarray(adu, dtype="<u2").tobytes()
+
+    def _layer(name, limits, color=None):
+        black, white = limits[name]
+        return {"name": name, "black": float(black), "white": float(white), "color": color}
+
+    def live_look(frames_adu, limits, multi_channel, hilo, camera, solo=""):
+        """(look, tiles) of the live canvas and its thumbnails (#153 step 4): compose_image's choices
+        as data, painted on the page from the raw channels. A layer without a color is grey (Hi/Lo
+        applies); the merge has every channel in its color. Tile `index` is the channel's place in
+        `frames_adu` (the caller adds its data); while one is shown alone, a "Merged" tile comes first."""
+        base = {"hilo": bool(hilo), "sat_adu": int(camera.saturated_from_adu)}
+        if not multi_channel:
+            return {**base, "layers": [_layer("Camera", limits)]}, []
+        tiles = []
+        for index, name in enumerate(frames_adu):
+            rgb = [float(c) for c in presets.channel_color_rgb(name)]
+            r, g, b = (int(255 * c) for c in rgb)
+            tiles.append({**_layer(name, limits), **base, "rgb": rgb, "color": f"rgb({r},{g},{b})", "index": index})
+        if solo in frames_adu:
+            return {**base, "layers": [_layer(solo, limits)]}, [{"name": "", "color": "#111827", "merge": True}] + tiles
+        return {**base, "layers": [_layer(t["name"], limits, t["rgb"]) for t in tiles]}, tiles
+
     def histogram_html(frames_adu, limits, multi_channel, camera):
         """Overlaid histograms of all frames with brightest value and saturated fraction (`camera`: the one
         that recorded them)."""
@@ -1660,7 +1861,7 @@ def _(
                 + '<div style="font:12px sans-serif;color:#374151;line-height:1.5">' + "<br>".join(summary)
                 + f'<span style="color:#6b7280">{note}</span></div></div>')
 
-    return compose_image, histogram_html, png_src
+    return compose_image, histogram_html, live_look, png_src, raw_bytes
 
 
 @app.cell
