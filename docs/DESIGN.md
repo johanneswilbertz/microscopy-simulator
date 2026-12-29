@@ -142,6 +142,13 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   Blocks of 32 planes bound the memory (per dye ~50 MB of running sums, 32 MB of images). A plane keeps the
   widest band of its blended terms (the live view cuts each lattice image at its own band): tissue agrees
   to ~1e-5 of the peak, the bead block to 0.2 % (both invisible; `tests/test_stack_parity.py`).
+- **Band spreading speed (#153 step 5, `depth_slab.BandExpander`):** spreading a radial OTF over the
+  2D half band was the inner loop of thick-specimen sums (55 % of a deep stack in the browser). Each
+  aliased copy is a box of lookups (weight 0 outside its reach) added as one block instead of point by
+  point; the result is symmetric in row and column, so the top half of each square is computed and the
+  rest mirrored (recursively, down to 128 px); the two nodes around each frequency are read as one 8-byte
+  pair. Same values to 2e-7 of the peak, up to 25 % less lookup memory. Chosen over a compiled C kernel
+  (similar gain expected, but a clang build step and a second code path).
 - **Stack computing estimate (#153 2b, `stack_compute_s`):** measured where the simulator runs, so it is
   the student's own speed. Per thick-specimen dye: planes x 0.75 x the median sums time of its recent live
   focus images (`ONE_PASS_SUMS_PER_IMAGE`) + the chunks of the live window and the stack's span x their
@@ -458,6 +465,11 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   A focus step 778 -> ~510 ms; a thumbnail click 776-847 -> 558-574 ms (both including ~0.4 s of the
   test's mouse moves). Sending the raw data through marimo instead cost ~235 ms (JSON text), hence
   the frame channel.
+- **Band spreading (#153 step 5, 2026-12-29, computer B, headless Edge):** the one-pass stack above
+  (zebrafish 63x oil, 2 dyes, 19 planes): **91 -> 66 s**, longest slice 0.80 -> 0.68 s, live view ready
+  53 -> 51.5 s. Timed parts before: spreading 39.6 s, adding planes 12.7 s (the loops a C kernel would
+  replace: 55 %), drawing chunks 19.0 s, depth-step optics 11.6 s; after: spreading 15.6 s. Native
+  per call 1.53 -> 0.78 ms (bands mostly 200-321 px).
 - **Full browser speed test** (after Phase 1 and 2, 2026-12-24, computer B, headless Edge): zebrafish,
   63x oil, EGFP + mCherry.
   - Z-stack 0-100 um, 2 um steps (51 planes x 2 colours): **641 s (10.7 min)**; first view 35.5 s; planes

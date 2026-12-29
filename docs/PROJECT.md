@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-28 on computer B.*
 
-- **`main`:** everything up to PR #165 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #166 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1, 2, 2b and 3).
-- **Open branch:** `perf/153-canvas-display`: #153 step 4 (§3.1b).
-- **Next:** #153 steps 4-5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155 and #152, #153 steps 1-4).
+- **Open branch:** `perf/153-faster-filter-spreading`: #153 step 5, numpy only (§3.1b).
+- **Next:** close #153 after step 5 (slow deep stacks; user, 2026-12-28), then ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 966 passed, 47 skipped; browser 42 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -149,10 +149,13 @@ Phase 3 (education, guided challenges) comes last.
        teaching microscope alone, Pages allows 1 GB; user, 2026-12-28): widefield haze nodes batched,
        geometric ringing below 1e-5 skipped; coverslip optics ~4x faster in the browser (DESIGN §2.2, §4).
        Depth-step optics stay (the slowest part of deep views now).
-    4. [x] **Display** (this branch): raw 16-bit channels painted on the page (canvas; contrast, merge,
+    4. [x] **Display** (PR #166): raw 16-bit channels painted on the page (canvas; contrast, merge,
        Hi/Lo, thumbnails there), sent past marimo's JSON on a per-tab BroadcastChannel; 3-channel
        focus step in the browser 778 -> ~510 ms (DESIGN §1.2, §4). Results stay PNG.
-    5. **C. Compiled kernel** (optional, numpy stays the fallback; adds a clang build step: ask first).
+    5. [x] **Faster filter spreading, numpy only** (this branch; instead of the compiled kernel C, user
+       2026-12-29): the kernel's loops were 55 % of the deep stack; spreading each plane's radial OTF
+       over the 2D band (`BandExpander`) now works in boxes, computes the symmetric half and reads node
+       pairs: 2.5x faster in the browser; deep stack 91 -> 66 s (DESIGN §2.2, §4). No C, no build step.
   - Decided (user, 2026-12-28): keep the 200 MB near-window limit per dye and `BAND_CONTRAST` 1e-3.
     The questions were: lift the 200 MB near-window limit per dye (deep GFP up to 0.3 % of the peak
     more exact), and a finer `BAND_CONTRAST` for beads (today's 1e-3 makes the bead block differ by ~1.1 %
