@@ -60,13 +60,13 @@ class SnapshotContext:
     photobleaching_on: bool
     preview_names: tuple[str, ...] = ()  # frames shown as a quick preview (approximate optics)
     phototoxicity: PhototoxicityStatus | None = None  # live cells only
-    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = 0 ADU)
+    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = at or below the camera offset)
 
 
 def png_lut_info(hilo_lut: bool) -> str:
     """How image.png's colors were made: the Hi/Lo LUT paints saturated pixels red and
-    0 ADU blue (raw data and TIFFs are unchanged; the LUT is a display choice only)."""
-    return "Hi/Lo: red = saturated, blue = 0 ADU" if hilo_lut else "Normal (no Hi/Lo colors)"
+    pixels at or below the camera offset blue (raw data and TIFFs are unchanged; the LUT is a display choice only)."""
+    return "Hi/Lo: red = saturated, blue = no signal (at or below the camera offset)" if hilo_lut else "Normal (no Hi/Lo colors)"
 
 
 def _lines(values: dict[float, float], digits: int = 4) -> dict[str, float]:
@@ -411,7 +411,7 @@ class StackContext:
     photobleaching_on: bool
     fluorescence_remaining_after: dict[str, float]  # fraction per dye after the stack
     view: str  # what image.png shows, e.g. "Plane 12 of 40 (focus +1.20 um)"
-    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = 0 ADU)
+    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = at or below the camera offset)
 
 
 def stack_tiff_name(channel_name: str) -> str:

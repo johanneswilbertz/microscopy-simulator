@@ -117,6 +117,17 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   unchanged. Typical values, flagged in the metadata (`camera.gain_mode`, `camera.typical_values`;
   schema 4). Only noise and digitization change, so a switch is instant. Behind *Show all*; a
   microscope change resets it (B9).
+- **Start light per specimen (P10, `microscope.default_light`):** fixed samples start clearly visible:
+  fixed cells and the bead block 0.5 mW per laser (~1,000 e⁻ in the brightest pixels at 40x, < 0.05 %
+  saturated at 63x), the cytoskeleton 0.1 mW, beads 2 mW; 50 mW on the spinning disk; LED 100 % (the
+  cytoskeleton 50 %). Living specimens keep each microscope's gentle default (0.02 mW, LED 10 %),
+  which the phototoxicity calibration assumes; the point-scanning confocal keeps its tuned 5 µW. The
+  light sliders live in a cell of their own, so a specimen change resets only them.
+- **LED irradiance estimate (P10, `presets.LED_IRRADIANCE_ESTIMATE_FACTOR` = 4):** 6-20 W/cm² per
+  LED at NA 1.4, i.e. ~3.7 mW at the sample at 40x/0.75 for the 470 nm LED at 100 %, ~3 % of its
+  110 mW nominal output (to verify; replace with a measurement at the sample when one exists).
+- **Hi/Lo (P7):** blue marks pixels at or below the camera offset (100 ADU), where the signal is
+  zero; 0 ADU itself is never reached.
 
 ### 2.2 Depth engine for thick specimens
 

@@ -449,11 +449,13 @@ HELP: dict[str, HelpEntry] = {
     ),
     "hilo_lut": HelpEntry(
         label="Hi/Lo LUT",
-        physics="Colours pixels at the camera's maximum value (65,535 = saturated) red and pixels at "
-        "zero blue.",
-        image="Red pixels have lost information: their true brightness is unknown.",
+        physics="Colours saturated pixels (the camera's top value) red, and pixels at or below the camera "
+        "offset (~100 grey levels: no light measured above the camera's zero) blue.",
+        image="Red pixels have lost information: their true brightness is unknown. Blue speckle in the "
+        "background is normal (noise around zero); blue inside your structures means too little light.",
         trade_offs="Saturated pixels ruin intensity measurements and make objects look bigger. "
-        "Reduce exposure or power until no red remains in structures you want to measure.",
+        "Reduce exposure or power until no red remains in structures you want to measure, "
+        "and raise them if those structures turn blue.",
     ),
     "stage_view": HelpEntry(
         label="XY stage (drag the image)",

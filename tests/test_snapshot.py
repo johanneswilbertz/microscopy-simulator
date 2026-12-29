@@ -252,14 +252,14 @@ def test_metadata_csv_opens_as_two_columns_in_excel():
 
 
 def test_metadata_records_whether_the_png_uses_the_hi_lo_lut():
-    """B17: image.png depends on the Hi/Lo LUT (red = saturated, blue = 0 ADU), so the
+    """B17: image.png depends on the Hi/Lo LUT (red = saturated, blue = at or below the offset), so the
     metadata (JSON and CSV) says which LUT drew it; the raw TIFFs never change."""
     microscope = VirtualMicroscope(seed=0)
     acquisitions = {"Camera": _laser()}
     plain = _metadata(microscope, acquisitions)[0]["image_png_lut"]
     hilo = _metadata(microscope, acquisitions, _context(hilo_lut=True))[0]
     assert plain.startswith("Normal") and hilo["image_png_lut"].startswith("Hi/Lo")
-    assert "image_png_lut;Hi/Lo: red = saturated, blue = 0 ADU" in metadata_csv(hilo).decode("cp1252")
+    assert "image_png_lut;Hi/Lo: red = saturated, blue = no signal (at or below the camera offset)" in metadata_csv(hilo).decode("cp1252")
 
 
 def test_stack_metadata_records_the_hi_lo_lut_of_its_png():

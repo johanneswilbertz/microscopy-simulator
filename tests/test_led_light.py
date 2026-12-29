@@ -88,13 +88,13 @@ def test_each_led_excites_its_own_dye():
 
 
 def test_the_led_is_dimmer_than_the_focused_laser():
-    """A wide-field LED spreads its power over the whole field of number 23 mm: at 63x it bleaches
-    EGFP several times more slowly than the teaching laser at its start power."""
+    """A wide-field LED spreads its power over the whole field of number 23 mm: at 63x, even at 100 %, it
+    bleaches EGFP more slowly than the teaching laser at 1 mW (measured 0.43x with the P10 LED estimate)."""
     microscope = VirtualMicroscope(seed=0)
     gfp = CHANNELS["GFP"]
     laser = AcquisitionSettings(FIXED, "63x / 1.40 Oil", 1.5, 1.0, 100.0,
                                 filter_cube_name=gfp.cube_name, lasers_on_nm=(gfp.laser_nm,))
-    assert microscope.bleach_rates_per_s(_led(percent=100.0))["EGFP"] < 0.2 * microscope.bleach_rates_per_s(laser)["EGFP"]
+    assert microscope.bleach_rates_per_s(_led(percent=100.0))["EGFP"] < 0.6 * microscope.bleach_rates_per_s(laser)["EGFP"]
 
 
 def test_flat_field_is_even_with_mild_corner_falloff_and_dark_outside_the_disc():

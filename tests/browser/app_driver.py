@@ -4,6 +4,7 @@ buttons by their visible labels, press the arrow keys, and read the live image."
 import base64
 import io
 import json
+import re
 import time
 
 import numpy as np
@@ -173,10 +174,18 @@ json.dumps({"look": view.look, "shape": f["shape"], "data": {n: base64.b64encode
         assert done == "ok", f"{label!r} -> {option!r}: {done}"
 
     def slider_value(self, label: str) -> str:
-        """The value a slider labelled `label` shows on its thumb (aria-valuetext, else aria-valuenow)."""
-        finder = f"control({json.dumps(label)}, '[role=slider]')[0]"
+        """The value shown at the end of the slider labelled `label` (its thumb only knows the step index;
+        `label` may be the start of a longer one, e.g. without ", 488 nm"), with a decimal comma (the
+        browser's locale) read as a point: "0,5" -> "0.5"."""
         self._control(label, "[role=slider]")
-        return self.js(f"(()=>{{const s={finder}; return s.getAttribute('aria-valuetext') || s.getAttribute('aria-valuenow')}})()")
+        shown = self.js(f"""(()=>{{for (const host of deepAll('marimo-ui-element')) {{
+            const root = host.firstElementChild && host.firstElementChild.shadowRoot;
+            const text = root ? (root.textContent || '').trim() : '';
+            if (text.startsWith({json.dumps(label)}) && deepAll('[role=slider]', root).some(visible))
+                return text;
+        }} return ''}})()""")
+        number = re.search(r"[-\d.,]+$", shown.strip())
+        return number.group().replace(",", ".") if number else ""
 
     def slider_keys(self, label: str, steps: int) -> None:
         """Move a slider by `steps` positions with the arrow keys on its focused thumb (as a student can)."""

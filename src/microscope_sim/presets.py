@@ -631,13 +631,17 @@ class LedSource:
 
 
 LED_REFERENCE_NA: float = 1.4
-# Zeiss Colibri 7 (7 LEDs). Placeholder irradiances (no power-meter values yet): widefield
-# LED systems give ~1-10 W/cm^2 at high NA (Laissue et al. 2017, Nat. Methods 14:657); green
-# and amber are weaker (the LED "green gap"). Replace with measurements at the sample.
-COLIBRI_7 = LedSource("Colibri 7", (
-    Led(385.0, 15.0, 3.0), Led(420.0, 20.0, 4.0), Led(470.0, 25.0, 5.0), Led(520.0, 35.0, 1.5),
-    Led(567.0, 30.0, 2.5), Led(590.0, 25.0, 1.5), Led(625.0, 20.0, 3.0),
-))
+# Zeiss Colibri 7 (7 LEDs). Placeholder irradiances (no power-meter values yet): widefield LED
+# systems give ~1-10 W/cm^2 (Laissue et al. 2017, Nat. Methods 14:657); green and amber are weaker
+# (the LED "green gap"). P10 (user, 2026-12-29): the first values (470 nm: 5 W/cm^2 at NA 1.4) put
+# only ~3.7 mW at the sample under a 40x / 0.75 at 100 % (Koehler field 23 mm / 40), ~3 % of the
+# 469 nm LED's 110 mW nominal output; all were raised 4x (an estimate: ~15 mW there, ~13 %).
+# Replace with power-meter readings at the sample.
+LED_IRRADIANCE_ESTIMATE_FACTOR: float = 4.0
+COLIBRI_7 = LedSource("Colibri 7", tuple(Led(nm, fwhm_nm, LED_IRRADIANCE_ESTIMATE_FACTOR * e) for nm, fwhm_nm, e in (
+    (385.0, 15.0, 3.0), (420.0, 20.0, 4.0), (470.0, 25.0, 5.0), (520.0, 35.0, 1.5),
+    (567.0, 30.0, 2.5), (590.0, 25.0, 1.5), (625.0, 20.0, 3.0),
+)))
 LED_INTENSITY_STEPS_PERCENT: tuple[float, ...] = (1, 2, 5, 10, 20, 30, 50, 70, 100)
 DEFAULT_LED_INTENSITY_PERCENT: float = 50.0
 # Zeiss filter set 90 HE: one quad-band cube for DAPI/GFP/RFP/Cy5 (beamsplitter 405/493/575/653

@@ -20,10 +20,10 @@ in the [README](../README.md).
 - **`main`:** everything up to PR #168 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
   the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1).
-- **Open branch:** none.
+- **Open branch:** `fix/p7-p10-first-image` (P7, P10).
 - **Next:** ask the user: C2b, C3, U8, the P5-P10 cleanup.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1013 passed, 5 skipped (~17 min); browser 46 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1017 passed, 5 skipped (~17 min); browser 47 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -215,11 +215,11 @@ Phase 3 (education, guided challenges) comes last.
 
 - [ ] **P5** Far-defocus blur uses the design NA (2.7x too wide for an oil lens in air). The grid already uses
   the NA the medium passes (`ImagingSetup.sampling_numerical_aperture`, 2026-12-22).
-- [ ] **P7** The Hi/Lo "Lo" colour is unreachable (offset 100 ADU); mark pixels at the offset.
+- [x] **P7** The Hi/Lo "Lo" colour is unreachable (offset 100 ADU); mark pixels at the offset.
 - [ ] **P8** The immersion-mismatch model removes the focus shift (documented simplification).
 - [ ] **P9** Text fixes: `liquid_on_dry_lens` says "oil" also for water; `FOCUS_RANGE_UM` comment;
   misplaced immersion-warnings comment.
-- [ ] **P10** Retune default laser power and exposure after P1a (ask; dry lenses became ~2x dimmer).
+- [x] **P10** Retune default laser power and exposure after P1a (ask; dry lenses became ~2x dimmer).
 
 ### 3.6 Paper readiness
 
@@ -296,6 +296,9 @@ This is a separate repository now which I use for paper drafting, do not put rel
   predicted peak), generic wording without MB numbers; it asks to download results and reload (B15,
   Phase 1 step 2).
 - Focus readout is objective travel, not depth; no permanent depth readout next to the image (G3).
+- Start light (P10, 2026-12-29): per specimen on all four microscopes; fixed samples clearly visible,
+  living cells keep 0.02 mW; the point-scanning confocal stays as tuned; LED irradiance estimate ×4
+  until the user measures the power at the sample.
 - Photobleaching: toggle default off, live shutter doses in real time, no reset button.
 - Phototoxicity: live EGFP / mito-mCherry / Hoechst cells; dose × wavelength; mitochondrial
   fragmentation, then blebbing; ~1 min onset.
@@ -352,7 +355,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 - C3: is one app with a chooser acceptable (DESIGN §5.3)?
 - Specimen refractive indices: cells in medium 1.36? bead slide in mountant 1.52 or water 1.33?
-- D3 (Cy5 colour), U7 (objective name next to the image), P10 (retune default power).
+- D3 (Cy5 colour), U7 (objective name next to the image).
+- The LED power at the sample: a measurement would replace the ×4 estimate (P10).
 
 ## 8. Done (one line each, newest first)
 
@@ -360,6 +364,8 @@ Details are in each pull request (`gh pr view NNN`) and in git history.
 
 - **Water-lens crash fix** (2026-12-25): damaged live cells under the 40x/1.20 W lens are imaged (the
   thick-specimen engine adds the stress signs, ~2-4 s per damage step natively).
+- **P7 + P10 first image** (2026-12-29): Hi/Lo marks the camera offset blue; each specimen starts with
+  its own light (fixed samples clearly visible, living cells gentle), LED irradiance estimate ×4.
 - **N1a mRNA engine** (#146, 2026-12-25): live U2OS cells with single MS2/MCP-GFP mRNAs; moving spots
   drawn on the cached image.
 - **U15 preview badge + single-precision drawing** (2026-12-22): the live image says when it is a

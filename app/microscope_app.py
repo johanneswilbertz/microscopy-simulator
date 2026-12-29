@@ -134,7 +134,7 @@ def _():
     )
     from microscope_sim.microscope import (
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
-        browser_heap_mb, disk_pinhole_au, scan_pinhole_um, scan_sampling, snap_stage_um,
+        default_light, browser_heap_mb, disk_pinhole_au, scan_pinhole_um, scan_sampling, snap_stage_um,
     )
     from microscope_sim.optics import field_of_view_um, pixel_size_at_sample_nm
     from microscope_sim.snapshot import (
@@ -157,7 +157,7 @@ def _():
         IMMERSION_LIQUIDS, IMMERSION_WARNINGS, Image,
         PHOTOTOXICITY_WARNING_LEAD_S, PHOTOTOXICITY_WARNINGS, PREVIEW_BADGE, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE,
         MEMORY_HEAVY_NOTE, SPECIMEN_FACTORIES, VirtualMicroscope, WAIT_MESSAGES, acquisition_time_s, anywidget, browser_heap_mb,
-        default_channels,
+        default_channels, default_light,
         adu_counts, auto_contrast_limits, axis_upper_adu, display_clipping, base64, channel_acquisitions, contact_focus_position_um, false_color_overlay,
         field_of_view_um, histogram_svg, html, illumination_schedule, illumination_time_s, io,
         is_saturated, manual_range_steps_adu, mo, np, pixel_size_at_sample_nm, presets, scale_bar_label,
@@ -296,7 +296,7 @@ def _():
       store.listeners.add(onData);
       return { frames: store.frames, close: () => store.listeners.delete(onData) };
     }
-    function paintPixels(canvas, w, h, layers, hilo, satAdu) {
+    function paintPixels(canvas, w, h, layers, hilo, satAdu, loAdu) {
       // layers: [{adu, black, white, color}]: one without a color = grey (with Hi/Lo), else a merge.
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
@@ -308,7 +308,7 @@ def _():
         for (let a = 0; a < 65536; a++) lut[a] = Math.min(Math.max(f(f(a - b) * scale), 0), 255);
         for (let i = 0, j = 0; i < n; i++, j += 4) {
           const a = adu[i];
-          if (hilo && a <= 0) { px[j] = 0; px[j + 1] = 0; px[j + 2] = 255; }
+          if (hilo && a <= loAdu) { px[j] = 0; px[j + 1] = 0; px[j + 2] = 255; }
           else if (hilo && a >= satAdu) { px[j] = 255; px[j + 1] = 0; px[j + 2] = 0; }
           else { px[j] = px[j + 1] = px[j + 2] = lut[a]; }
           px[j + 3] = 255;
@@ -423,7 +423,7 @@ def _(PAINT_JS, anywidget, traitlets):
             const data = Object.fromEntries(f.names.map((name, i) => [name, u16(raw[i])]));
             const layers = look.layers.filter((l) => data[l.name])
               .map((l) => ({ adu: data[l.name], black: l.black, white: l.white, color: l.color }));
-            paintPixels(img, f.shape[1], f.shape[0], layers, look.hilo, look.sat_adu);
+            paintPixels(img, f.shape[1], f.shape[0], layers, look.hilo, look.sat_adu, look.lo_adu);
           };
           let queued = false;  // `frame` and `look` arrive together: paint once, after both
           const schedulePaint = () => {
@@ -525,7 +525,7 @@ def _(PAINT_JS, anywidget, traitlets):
         channel = traitlets.Unicode("").tag(sync=True)  # this tab's frame channel (post_frame); "" natively
         frame = traitlets.Dict({"id": 0, "names": [], "shape": [512, 512], "data": [],
                                 "stage_um": [0.0, 0.0], "um_per_px": 0.1}).tag(sync=True)
-        look = traitlets.Dict({"layers": [], "hilo": False, "sat_adu": 65535}).tag(sync=True)
+        look = traitlets.Dict({"layers": [], "hilo": False, "sat_adu": 65535, "lo_adu": 0}).tag(sync=True)
         display_px = traitlets.Int(512).tag(sync=True)
         um_per_display_px = traitlets.Float(0.1).tag(sync=True)
         stage_limit_um = traitlets.Float(200.0).tag(sync=True)
@@ -735,7 +735,7 @@ def _(PAINT_JS, anywidget, frame_channel_name, mo, traitlets):
           const layers = t.merge ? channels.map((c) => layer(c, c.rgb)) : [layer(t, null)];
           if (!layers.length || layers.some((l) => !l.adu)) return;  // data still on the way
           const ref = t.merge ? channels[0] : t;
-          paintPixels(canvas, ref.shape[1], ref.shape[0], layers, ref.hilo, ref.sat_adu);
+          paintPixels(canvas, ref.shape[1], ref.shape[0], layers, ref.hilo, ref.sat_adu, ref.lo_adu);
         }
         function render({ model, el }) {
           const pixels = (c) => {
@@ -1060,12 +1060,12 @@ def _(HELP, mo, presets):
 
 
 @app.cell
-def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
+def _(HELP, default_channels, default_light, microscope_menu, mo, presets, specimen_menu):
     # The multi-channel cards in a cell of their own (G1): it reads the specimen and microscope menus,
     # so a new specimen switches on the channels its labels need (the cytoskeleton's microtubules sit
     # in Cy5), and a new microscope starts from its defaults (B9), while every other control stays.
     _on = default_channels(specimen_menu.value)
-    _laser_mw = presets.MICROSCOPES[microscope_menu.value].default_laser_power_mw
+    _laser_mw, _led_percent = default_light(specimen_menu.value, presets.MICROSCOPES[microscope_menu.value])  # P10
     _laser_steps = list(presets.MICROSCOPES[microscope_menu.value].laser_power_steps_mw)
     channel_controls = mo.ui.dictionary({
         # One row per channel: on/off, laser power and exposure (presets.CHANNELS).
@@ -1094,7 +1094,7 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
                     label=HELP["led_channel_on"].label.format(channel=channel.name, led_nm=channel.led_nm),
                 ),
                 "led_intensity_percent": mo.ui.slider(
-                    steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=presets.DEFAULT_LED_INTENSITY_PERCENT,
+                    steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=_led_percent,
                     show_value=True, full_width=True, label=HELP["channel_led_intensity_percent"].label,
                 ),
                 "exposure_ms": mo.ui.slider(
@@ -1106,6 +1106,32 @@ def _(HELP, default_channels, microscope_menu, mo, presets, specimen_menu):
         }),
     })
     return (channel_controls,)
+
+
+@app.cell
+def _(HELP, default_light, microscope_menu, mo, presets, specimen_menu):
+    # Single-channel light (P10): one power slider per laser line, one intensity slider per LED. A cell of
+    # their own that reads the specimen and microscope menus: a fixed sample starts clearly visible, a living
+    # one with the gentle default, and a specimen change resets only these (every other control stays).
+    _model = presets.MICROSCOPES[microscope_menu.value]
+    _laser_mw, _led_percent = default_light(specimen_menu.value, _model)
+    light_controls = mo.ui.dictionary({
+        "laser_power_mw": mo.ui.dictionary({
+            f"{nm:.0f} nm": mo.ui.slider(
+                steps=list(_model.laser_power_steps_mw), value=_laser_mw, show_value=True, full_width=True,
+                label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
+            )
+            for nm in presets.LASER_LINES_NM
+        }),
+        "led_intensity_percent": mo.ui.dictionary({
+            f"{nm:.0f} nm": mo.ui.slider(
+                steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=_led_percent,
+                show_value=True, full_width=True, label=f"{HELP['led_intensity_percent'].label}, {nm:.0f} nm",
+            )
+            for nm in presets.COLIBRI_7.lines_nm
+        }),
+    })
+    return (light_controls,)
 
 
 @app.cell
@@ -1164,27 +1190,12 @@ def _(EXCITATION_MODES, HELP, ILLUMINATIONS, SCAN_MODES, microscope_menu, mo, po
             options={f"{nm:.0f} nm": nm for nm in presets.LASER_LINES_NM}, value=["488 nm"],
             label=HELP["laser_lines"].label,
         ),
-        # Single-channel mode: every laser line has its own power slider.
-        "laser_power_mw": mo.ui.dictionary({
-            f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(_model.laser_power_steps_mw), value=_model.default_laser_power_mw, show_value=True,
-                full_width=True,
-                label=f"{HELP['laser_power_mw'].label}, {nm:.0f} nm",
-            )
-            for nm in presets.LASER_LINES_NM
-        }),
+        # Single-channel laser powers and LED intensities: light_controls (P10, they follow the specimen).
         # LED microscope, single channel: the LEDs and one intensity slider per LED.
         "leds": mo.ui.multiselect(
             options={f"{nm:.0f} nm": nm for nm in presets.COLIBRI_7.lines_nm}, value=["470 nm"],
             label=HELP["leds"].label,
         ),
-        "led_intensity_percent": mo.ui.dictionary({
-            f"{nm:.0f} nm": mo.ui.slider(
-                steps=list(presets.LED_INTENSITY_STEPS_PERCENT), value=presets.DEFAULT_LED_INTENSITY_PERCENT,
-                show_value=True, full_width=True, label=f"{HELP['led_intensity_percent'].label}, {nm:.0f} nm",
-            )
-            for nm in presets.COLIBRI_7.lines_nm
-        }),
         "exposure_ms": mo.ui.slider(
             steps=list(presets.EXPOSURE_STEPS_MS), value=100, show_value=True, full_width=True,
             label=HELP["exposure_ms"].label,
@@ -1558,7 +1569,7 @@ def _(HELP, levels_from_image, mo, set_manual_levels):
 @app.cell
 def _(
     AcquisitionSettings, ChannelSetting, LED_SEQUENTIAL, ScanSettings, acquisition_time_s, channel_acquisitions,
-    channel_controls, controls,
+    channel_controls, controls, light_controls,
     focus_drive, immersion, microscope, microscope_menu, objective_menu, photobleaching, shutter, specimen_menu,
     stage_view,
 ):
@@ -1593,7 +1604,7 @@ def _(
         specimen_name=specimen_menu.value,
         objective_name=objective_menu.value,
         focus_um=float(focus_drive.widget.position_um),
-        laser_power_mw=tuple(float(controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
+        laser_power_mw=tuple(float(light_controls["laser_power_mw"].value[f"{nm:.0f} nm"]) for nm in _lasers_nm),
         exposure_ms=float(controls["exposure_ms"].value),
         binning=int(controls["binning"].value),
         camera_gain_mode=controls["camera_gain_mode"].value,
@@ -1602,7 +1613,7 @@ def _(
         filter_cube_name=_cube if _cube in _model.filter_cube_names else _model.filter_cube_names[0],
         lasers_on_nm=_lasers_nm,
         leds_on_nm=_leds_nm,
-        led_intensity_percent=tuple(float(controls["led_intensity_percent"].value[f"{nm:.0f} nm"]) for nm in _leds_nm),
+        led_intensity_percent=tuple(float(light_controls["led_intensity_percent"].value[f"{nm:.0f} nm"]) for nm in _leds_nm),
         illumination="Transmitted light" if transmitted else "Fluorescence",
         lamp_percent=float(controls["lamp_percent"].value),
         condenser_na=round(float(controls["condenser_na"].value), 2),
@@ -1833,7 +1844,7 @@ def _(
         as data, painted on the page from the raw channels. A layer without a color is grey (Hi/Lo
         applies); the merge has every channel in its color. Tile `index` is the channel's place in
         `frames_adu` (the caller adds its data); while one is shown alone, a "Merged" tile comes first."""
-        base = {"hilo": bool(hilo), "sat_adu": int(camera.saturated_from_adu)}
+        base = {"hilo": bool(hilo), "sat_adu": int(camera.saturated_from_adu), "lo_adu": int(camera.offset_adu)}
         if not multi_channel:
             return {**base, "layers": [_layer("Camera", limits)]}, []
         tiles = []
@@ -2004,7 +2015,7 @@ def _(
     DISK_GREYED_OUT_REASONS, PINHOLE_READOUT, disk_pinhole_au,
     DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SCAN_MODES, SCAN_PINHOLE_READOUT, point_detector, scan,
     scan_pinhole_um, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING, scan_sampling,
-    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, immersion, microscope_menu,
+    HIDDEN_SETTING_NOTE, LED_SEQUENTIAL_NOTE, SPECIMEN_NOTES, channel_controls, controls, light_controls, immersion, microscope_menu,
     objective_menu,
     specimen_menu,
     DISPLAY_BLEACHING_NOTE, acquire_button, acquire_cancel, display_controls, display_range, focus_drive, html, live_acquire,
@@ -2141,11 +2152,11 @@ def _(
         _shown(_item("filter_cube"), not _led and not _scan), _shown(_item("scan_window"), _scan),
         _shown(_fixed_cube, _led),
         _shown(_item("laser_lines"), not _led), _shown(_item("leds"), _led)] + [
-        _shown(with_help("laser_power_mw", controls["laser_power_mw"][label], hints_on), label in _on and not _led)
-        for label in controls["laser_power_mw"]] + [
-        _shown(with_help("led_intensity_percent", controls["led_intensity_percent"][label], hints_on),
+        _shown(with_help("laser_power_mw", light_controls["laser_power_mw"][label], hints_on), label in _on and not _led)
+        for label in light_controls["laser_power_mw"]] + [
+        _shown(with_help("led_intensity_percent", light_controls["led_intensity_percent"][label], hints_on),
                label in _leds_on and _led)
-        for label in controls["led_intensity_percent"]], gap=1.1)
+        for label in light_controls["led_intensity_percent"]], gap=1.1)
     _multi_fluorescence = mo.vstack(
         [_shown(_advanced("excitation_mode", (SCAN_MODES if _scan else EXCITATION_MODES)[0],
                           controls["excitation_mode"].value), not _led),
