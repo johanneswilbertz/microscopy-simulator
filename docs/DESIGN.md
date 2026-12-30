@@ -528,6 +528,11 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   App session, 60 s idle before each choice, choice to exact image: worm 12.2 -> 11.1 s, zebrafish
   11.6 -> 6.6 s, Arabidopsis 10.1 -> 7.1 s; idle stalls max 687 -> 670 ms. What is left of a first
   thick view is drawing the specimen.
+- **Band-only chunk FFTs (tried and dropped, 2026-12-30, computer B, native):** a deep chunk keeps only
+  its band of the 2D spectrum, so a two-pass transform (rows, then only the band's columns) would skip
+  work. Same images, but slower: the bands are mostly wide (108-302 of 321 columns at 40x), and per chunk
+  band 108 15.9 -> 12.6 ms, 220 18.3 -> 18.6, 300 19.5 -> 21.9 ms. Zebrafish 40x at 41.5 um: the 47 chunks'
+  transforms 0.72 -> 0.93 s, while drawing them takes 1.53 s; drawing is the target if this matters.
 - **Lens prefetch (U12, 2026-12-29, computer B, headless Edge):** a lens's first view waited for its
   diffraction integral (`ProfileBuilder`, 1-5 MB per lens, medium and colour; 63x under air 6.4 s of
   7.9 s in Pyodide). When the view's own work is done, the idle cell now runs

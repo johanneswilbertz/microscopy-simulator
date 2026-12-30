@@ -15,15 +15,15 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-29 on computer B.*
+*Last updated: 2026-12-30 on computer B.*
 
-- **`main`:** everything up to PR #173 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #174 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1 and 2, U12).
-- **Open branch:** `perf/thick-coverslip-prefetch` (U16 step 3).
-- **Next:** ask the user: C2b, C3, U8, the P5-P10 cleanup.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12).
+- **Open branch:** `docs/drop-deep-chunk-fft`.
+- **Next:** the P5-P11 cleanup (user, 2026-12-30); then ask: C2b, C3, U8.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1019 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1030 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -218,7 +218,8 @@ Phase 3 (education, guided challenges) comes last.
   - [x] Step 3: coverslip optics shared between specimens and built while idle for the next thick
     specimen in the menu (user, 2026-12-29); thick peak dye densities precomputed (DESIGN §4):
     zebrafish after the worm 11.6 -> 6.6 s, Arabidopsis after it 10.1 -> 7.1 s in the browser.
-  - [ ] Later, if wanted: smaller deep-chunk FFTs (2.4 s at 41.5 µm); the bead block's sums.
+  - [x] Dropped: smaller deep-chunk FFTs (tried 2026-12-30, slower; DESIGN §4).
+  - [ ] Later, if wanted: faster drawing of deep chunks (the larger cost); the bead block's sums.
 - [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
   window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
   Check whether it is visible before changing anything.
