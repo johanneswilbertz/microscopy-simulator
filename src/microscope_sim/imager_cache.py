@@ -153,8 +153,20 @@ class ImagerCache:
             if plan is None:  # half rows: the OTF is radially symmetric, OTF(-fy) = OTF(fy)
                 self._builders[key] = OtfBuilder(setup, otf_defocus_um(*key), profiles, half_rows=True)
             else:
-                self._builders[key] = SlabOptics(setup, plan, haze_max_offset(*key), profiles)
+                max_offset = haze_max_offset(*key)
+                self._builders[key] = (self._shared_slab_optics(setup, plan, max_offset)
+                                       or SlabOptics(setup, plan, max_offset, profiles))
         return self._builders[key]
+
+    def _shared_slab_optics(self, setup: ImagingSetup, plan: SlabPlan, max_offset: int) -> SlabOptics | None:
+        """A thick specimen's optics built (or being built) for another specimen with the same setup and
+        plan, if its haze table reaches `max_offset`; else None. The near OTFs depend on setup and plan only,
+        and the haze nodes are one geometric series from the near window's edge, so the table of a larger
+        offset holds a smaller one's rows exactly (the zebrafish's EGFP serves Arabidopsis and the bead block)."""
+        tables = [b for b in self._builders.values() if isinstance(b, SlabOptics)]
+        tables += [im.otfs for im in self._imagers.values() if isinstance(im, SlabImager)]
+        return next((t for t in tables if not t.quick and t.setup == setup and t.plan == plan
+                     and t.max_offset >= max_offset), None)
 
     def shared_profiles(self, key: tuple, group: tuple[tuple, ...] | None) -> ProfileBuilder | None:
         """The diffraction integral the optics of `key` (setup, specimen, focus range) share with the other
@@ -277,6 +289,10 @@ class ImagerCache:
         """Memory of the cached imagers with these keys (setup, specimen, focus range, stage
         position), counting shared optics once; keys not cached count nothing."""
         return self._memory_of([self._imagers[k] for k in keys if k in self._imagers], [], [])
+
+    def memory_mb_of_builders(self, optics_keys: set[tuple]) -> float:
+        """Memory of the optics being built (or kept as builders) for these keys, shared ones counted once."""
+        return self._memory_of([], [self._builders[k] for k in optics_keys if k in self._builders], [])
 
     @staticmethod
     def light_memory_mb(imagers: list) -> float:

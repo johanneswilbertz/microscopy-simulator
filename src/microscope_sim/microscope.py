@@ -63,7 +63,7 @@ from .photon_budget import (
 )
 from .presets import (
     CAMERA_PIXEL_SIZE_UM, CONDENSER_DEFAULT_NA, DIC_DEFAULT_BIAS_NM, DIC_POSITION, DIC_SHEAR_ANGLE_DEG, DIC_SHEAR_FRACTION, EGFP, FLUOROPHORES, LAMP_DEFAULT_PERCENT, LIGHT_PATHS, FOCUS_RANGE_UM, IMAGE_SIZE_PX,
-    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource,
+    THICK_SPECIMEN_UM, FOCUS_MARGIN_ABOVE_UM, START_FOCUS_UM, LASER_LINES_NM, DEFAULT_LED_INTENSITY_PERCENT, LedSource,
     MICROSCOPE_MODELS, DEFAULT_CAMERA_GAIN_MODE,
     TEACHING_MICROSCOPE, MicroscopeModel, PLANCK_CONSTANT_J_S, SPEED_OF_LIGHT_M_S,
     IMMERSION_MEDIA, MOUNTANT, OBJECTIVES, PHASE_RINGS, SCMOS_CAMERA, STAGE_LIMIT_UM, TRANSMITTED_WAVELENGTH_NM, WORM_STAGE_LIMIT_UM,
@@ -193,6 +193,18 @@ class StartLight:
 FIXED_CELLS = "Fixed cells (DAPI, EGFP, mCherry)"
 BEADS = "Multi-color beads (sub-resolution)"
 BEAD_BLOCK = "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)"
+def _peak_density_table() -> dict[tuple[str, str], float]:
+    """The thick specimens' precomputed peak dye densities (scripts/make_peak_densities.py), {} if missing."""
+    try:
+        from .peak_densities import DENSITIES
+    except ImportError:
+        return {}
+    return DENSITIES
+
+
+# Specimens deeper than THICK_SPECIMEN_UM, drawn by the thick-specimen engine (slab_imaging), known without
+# creating them (`next_thick_settings`; a test checks the list).
+THICK_SPECIMENS = (BEAD_BLOCK, WORM, ZEBRAFISH, ARABIDOPSIS)
 FIXED_SAMPLE_LIGHT: dict[str, StartLight] = {
     FIXED_CELLS: StartLight(laser_mw=0.5, disk_laser_mw=50.0, led_percent=100.0),
     CYTOSKELETON: StartLight(laser_mw=0.1, disk_laser_mw=10.0, led_percent=50.0),  # LED 100 %: 0.5 % saturated at 63x
@@ -242,6 +254,9 @@ PREVIEW_CACHE_SIZE = 8
 # Idle prefetch of the next lenses' diffraction integrals (U12) stops at this share of the profile
 # budget, so a table being finished (up to ~5 MB) never pushes out one in use.
 PREFETCH_PROFILES_FRACTION = 0.8
+# Idle build of the next thick specimen's coverslip optics (SlabOptics at depth 0, 30-45 MB per dye at
+# 40x): at most this much, and never past the imager cache's budget (user, 2026-12-29).
+THICK_PREFETCH_MB = 100.0
 # ... and at most this much memory (the previews of the frames on screen are always kept): a
 # thick specimen's previews take 20-80 MB each, outside the imager cache's memory budget.
 PREVIEW_MEMORY_MB = 100.0
@@ -370,7 +385,10 @@ class VirtualMicroscope:
         seed: int = 0,
         memory_budget_mb: float = 800.0,
         fluorophores: dict[str, Fluorophore] = FLUOROPHORES,
+        peak_density_table: dict[tuple[str, str], float] | None = None,
     ) -> None:
+        # Precomputed peak dye densities (peak_densities.py); {} computes them all live (the script, tests).
+        self._density_table = peak_density_table if peak_density_table is not None else _peak_density_table()
         # The camera comes from the microscope (`camera_for`); `camera` replaces it (tests).
         # All have 6.5 um pixels: self.camera serves pixel sizes and the digitizer range.
         self._camera_override = camera
@@ -387,6 +405,7 @@ class VirtualMicroscope:
         self._excited: OrderedDict[AcquisitionSettings, dict[str, float]] = OrderedDict()  # peak k tau (C1b)
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
+        self._next_thick_keys: set[tuple] = set()  # optics keys built for the next thick specimen (kept)
         self._textures_ready: set[str] = set()  # specimens whose stain textures are generated
         self._bleach_maps: dict[tuple[str, str], BleachMap] = {}  # (specimen, dye) -> bleaching so far
         self._illumination: dict[float, np.ndarray] = {}  # sample pixel size -> beam profile
@@ -748,7 +767,9 @@ class VirtualMicroscope:
 
     def dye_peak_density_per_um2(self, name: str, label: str) -> float:
         """Peak molecules per um^2 of one dye, seen from above (specimens.peak_column_density_per_um2;
-        computed once per specimen and dye)."""
+        computed once per specimen and dye; the thick specimens' are precomputed, 0.1-0.4 s per dye)."""
+        if (name, label) not in self._peak_densities and (name, label) in self._density_table:
+            self._peak_densities[(name, label)] = self._density_table[(name, label)]  # precomputed (thick)
         if (name, label) not in self._peak_densities:
             low_um, high_um = self.focus_range_um(name)
             self._peak_densities[(name, label)] = peak_column_density_per_um2(
@@ -1180,7 +1201,7 @@ class VirtualMicroscope:
         worked = False  # any step done in this call
         jobs = [(settings, label) for settings in frames for label in self.exact_dyes(settings)]
         keep = len(jobs)  # every imager of these frames (each job is used once per call, see below)
-        self._imagers.keep_builders(self._wanted_optics(frames + self._view_frames))
+        self._imagers.keep_builders(self._wanted_optics(frames + self._view_frames) | self._next_thick_keys)
         for settings, label in jobs:
             setup, stage_um = self._imager_key(settings, label)
             specimen = self.dye_specimen(settings.specimen_name, label)
@@ -1662,6 +1683,39 @@ class VirtualMicroscope:
                     return False
                 profiles.advance(remaining_ms)
         return True
+
+    def next_thick_settings(self, settings: AcquisitionSettings) -> AcquisitionSettings | None:
+        """The next thick specimen in the menu after this one (wrapping round), at the start focus, the rest
+        as now: students go down the menu (worm, zebrafish, Arabidopsis). None if there is none."""
+        names = list(SPECIMEN_FACTORIES)
+        here = names.index(settings.specimen_name)
+        name = next((n for n in names[here + 1:] + names[:here] if n in THICK_SPECIMENS), None)
+        return None if name is None else replace(settings, specimen_name=name, focus_um=START_FOCUS_UM)
+
+    def prefetch_thick_optics(self, settings: AcquisitionSettings, time_budget_ms: float = 100.0) -> bool:
+        """Use idle time for up to `time_budget_ms` to build the coverslip optics (SlabOptics) of the next
+        thick specimen's exact dyes: ~4.7 s of a first zebrafish view in the browser. Built under that
+        specimen's own optics keys and kept by `build_optics`, or shared with the tables in use
+        (ImagerCache, same setup and plan). Stops at THICK_PREFETCH_MB, or when the cache is full (it never
+        pushes an imager out). The first call creates that specimen (0.1-2 s, once). True when done."""
+        deadline_s = time.perf_counter() + time_budget_ms / 1000.0
+        upcoming = self.next_thick_settings(settings)
+        keys = [] if upcoming is None else [self._optics_key(upcoming, label) for label in self.exact_dyes(upcoming)]
+        self._next_thick_keys = {key for key in keys if slab_plan(*key) is not None}
+        for key in [k for k in keys if k in self._next_thick_keys]:
+            builder = self._imagers.builder(*key, group=self._optics_group(upcoming))
+            while not builder.done:
+                if self._next_thick_mb() > THICK_PREFETCH_MB or self._imagers.memory_mb > self._imagers.memory_budget_mb:
+                    return True  # full: the rest is computed when it is chosen
+                remaining_ms = (deadline_s - time.perf_counter()) * 1000.0
+                if remaining_ms <= 0:
+                    return False
+                builder.advance(remaining_ms)
+        return True
+
+    def _next_thick_mb(self) -> float:
+        """Memory of the optics built for the next thick specimen (shared tables counted once)."""
+        return self._imagers.memory_mb_of_builders(self._next_thick_keys)
 
     def _shared_profiles_of(self, settings: AcquisitionSettings) -> list:
         """The shared profile tables an image at these settings would use: one for the dyes at depth 0,

@@ -513,6 +513,21 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   focus to `presets.START_FOCUS_UM` (+1.5 um; user, 2026-12-29): the zebrafish after the worm 21.1 ->
   12.6 s. Lesson: the menus cell reaches the focus drive through `stage_box`; naming it made marimo
   re-run the menus on every focus step, which reset the specimen to fixed cells.
+- **Coverslip optics (U16 step 3, 2026-12-29, computer B, headless Edge):** a thick specimen's depth-0
+  optics (`SlabOptics`: exact near OTFs + haze table, 30-45 MB and 1-1.9 s native per dye at 40x) were
+  built per specimen. (1) Shared: the near OTFs depend on setup and plan only, and the haze nodes are one
+  geometric series from the near window's edge, so the table of a larger offset holds a smaller one's rows
+  exactly (`ImagerCache._shared_slab_optics`): the zebrafish's EGFP table serves Arabidopsis and the bead
+  block, bit for bit. (2) While idle, after the view and the U12 lens integrals,
+  `VirtualMicroscope.prefetch_thick_optics` builds the tables of the next thick specimen in the menu
+  (`next_thick_settings`), kept by `build_optics`, at most `THICK_PREFETCH_MB` 100 and never past the
+  cache budget (after a worm view at 40x the cache holds ~330 of 400 MB). (3) Choosing its exact dyes
+  rasterized each dye for its peak density (Arabidopsis 1.7 s native, one unsliced block); the thick
+  specimens' values are now precomputed (`peak_densities.py`, scripts/make_peak_densities.py; a test
+  fails on a stale table). Native: zebrafish after the worm 4.9 -> 1.9 s, longest idle slice 318 ms.
+  App session, 60 s idle before each choice, choice to exact image: worm 12.2 -> 11.1 s, zebrafish
+  11.6 -> 6.6 s, Arabidopsis 10.1 -> 7.1 s; idle stalls max 687 -> 670 ms. What is left of a first
+  thick view is drawing the specimen.
 - **Lens prefetch (U12, 2026-12-29, computer B, headless Edge):** a lens's first view waited for its
   diffraction integral (`ProfileBuilder`, 1-5 MB per lens, medium and colour; 63x under air 6.4 s of
   7.9 s in Pyodide). When the view's own work is done, the idle cell now runs
