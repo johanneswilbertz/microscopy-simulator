@@ -687,7 +687,21 @@ def _(anywidget, mo, traitlets):
         """
 
         _esm = r"""
+        // Hover cards (help_css) open below their control; where the window has no room below,
+        // open them above it (class ms-up). Installed once per page, by the first LiveHtml shown.
+        function flipCards() {
+          if (window.__msCardFlip) return;
+          window.__msCardFlip = true;
+          document.addEventListener("mouseover", (event) => {
+            const help = event.composedPath().find((n) => n.classList && n.classList.contains("ms-help"));
+            const card = help && [...help.children].find((c) => c.classList.contains("ms-card"));
+            if (!card) return;
+            const box = help.getBoundingClientRect(), need = card.offsetHeight + 8;
+            help.classList.toggle("ms-up", box.bottom + need > window.innerHeight && box.top > need);
+          }, true);
+        }
         function render({ model, el }) {
+          flipCards();
           const show = () => {
             // Keep collapsible sections (<details data-key=...>) open across updates.
             const open = new Set([...el.querySelectorAll("details[data-key]")]
@@ -2032,17 +2046,20 @@ def _(
     mo, photobleaching, presets, shutter, show_all, zstack_mode, zstack_set_bottom, zstack_set_top,
     zstack_step_um, live_timelapse, timelapse_frames, timelapse_interval_s, timelapse_mode,
 ):
-    # Compact hover cards: appear after a short pause over a control, never
-    # block clicks (pointer-events: none) and use a small font.
+    # Hover cards: appear after a short pause over a control and never block
+    # clicks (pointer-events: none); 13 px text in three spaced parts, no wider than the window.
     help_css = """<style>
     .ms-help { position: relative; }
     .ms-card { visibility: hidden; opacity: 0; position: absolute; left: 0; top: 100%; z-index: 100;
-      width: 300px; margin-top: 4px; padding: 7px 9px; font-size: 11.5px; line-height: 1.35;
+      width: 340px; max-width: calc(100vw - 32px); box-sizing: border-box; margin-top: 4px; padding: 8px 10px;
+      font-size: 13px; line-height: 1.4;
       color: #1f2937; background: #fffdf5; border: 1px solid #e5d9a8; border-radius: 6px;
       box-shadow: 0 4px 12px rgba(0,0,0,.12); pointer-events: none;
       transition: opacity .1s, visibility 0s .1s; }
     .ms-help:hover > .ms-card { visibility: visible; opacity: 1; transition-delay: .5s; }
     .ms-card b { color: #92400e; }
+    .ms-card-part + .ms-card-part { margin-top: 5px; }
+    .ms-up > .ms-card { top: auto; bottom: 100%; margin: 0 0 4px 0; }  /* set where no room below */
     </style>"""
 
     def with_help(control_id, element, hints_on):
@@ -2051,9 +2068,9 @@ def _(
             return element
         entry = HELP[control_id]
         card = (
-            f"<b>What it does:</b> {html.escape(entry.physics)}<br>"
-            f"<b>In the image:</b> {html.escape(entry.image)}<br>"
-            f"<b>Watch out:</b> {html.escape(entry.trade_offs)}"
+            f'<div class="ms-card-part"><b>What it does:</b> {html.escape(entry.physics)}</div>'
+            f'<div class="ms-card-part"><b>In the image:</b> {html.escape(entry.image)}</div>'
+            f'<div class="ms-card-part"><b>Watch out:</b> {html.escape(entry.trade_offs)}</div>'
         )
         return mo.Html(f'<div class="ms-help">{element.text}<div class="ms-card">{card}</div></div>')
 

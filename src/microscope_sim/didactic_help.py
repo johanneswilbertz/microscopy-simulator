@@ -21,37 +21,33 @@ class HelpEntry:
 HELP: dict[str, HelpEntry] = {
     "specimen": HelpEntry(
         label="Specimen",
-        physics="Fixed cells: DAPI nuclei, EGFP vesicles, mCherry cytoplasm. Live cells: Hoechst, EGFP, mCherry "
-        "mitochondria. Cytoskeleton: DAPI, Alexa 488 actin, Alexa 647 tubulin (Cy5 cube). Beads carry all dyes; "
-        "the bead block: one-color beads in 100 µm gel. Worm, zebrafish, leaf: live. "
-        "Microspheres: unstained.",
-        image="Beads and fibres look as wide as the PSF: ~0.2 µm at NA 1.4, ~1 µm at NA 0.3. Thick samples add haze "
-        "from every depth, and blur deeper down when the immersion differs from the sample (oil lens in "
-        "water); a mountant hides silica spheres.",
-        trade_offs="Two fibres closer than ~λ/2NA merge: use high NA and fine pixels. "
-        "Light harms live cells: use as little as the image allows. New slides start at "
-        "the coverslip.",
+        physics="Chooses the sample: fixed cells, live cells, live cells with single mRNAs, the "
+        "cytoskeleton, beads or microspheres. The menu names the dyes. Worm, zebrafish, leaf and the "
+        "bead block are thick, so light comes from many depths.",
+        image="Small beads and fibres look as wide as the blur spot of the lens: ~0.2 µm at NA 1.4, "
+        "~1 µm at NA 0.3.",
+        trade_offs="Use a high NA to separate fine detail: two fibres closer than ~λ/2NA merge into "
+        "one.",
     ),
     "microscope": HelpEntry(
         label="Microscope",
-        physics="Which microscope you sit at; all have the same lenses. Teaching: lasers, cubes, camera. LED "
-        "widefield: LEDs, one quad-band cube. Spinning disk (CSU-W1 type): the lasers through a disk of "
-        "pinholes onto the camera. Point-scanning confocal: one laser spot scans the field; a pinhole and a "
-        "PMT detector record each pixel.",
-        image="Sample, lens, stage and focus stay: you compare the same spot. The confocals remove most "
-        "out-of-focus haze; LED, disk and scan light is even.",
-        trade_offs="The disk needs more laser power and sections well only at high NA. The point scan "
-        "takes ~0.4 s per frame and lets you choose the pinhole.",
+        physics="Chooses the microscope. Teaching: lasers and filter cubes. LED widefield: LEDs and "
+        "one quad-band cube. Spinning disk: lasers through a spinning disk of pinholes. "
+        "Point-scanning confocal: one laser spot scans the field, and a detector behind a pinhole "
+        "records each pixel.",
+        image="Lens, sample, stage and focus stay the same. The confocals remove most haze.",
+        trade_offs="Expect the disk to need more laser power and to section well only at high NA. The "
+        "point scan is slow (~0.4 s per frame), but you choose its pinhole.",
     ),
     "pinhole_readout": HelpEntry(
         label="Pinhole size",
-        physics="The disk's pinholes are 50 µm wide; the lens shrinks them onto the sample. In Airy units "
-        "(1 AU = 1.22 λ / NA, the size of a point's image) the same pinhole is a different size with every "
-        "lens and color.",
-        image="Near 1 AU (100x) the pinhole passes the focus and blocks the haze: thin optical sections. At "
-        "about 2.3 AU (10x, 40x water) far more haze passes.",
-        trade_offs="A confocal mainly improves axial resolution and contrast, hardly lateral sharpness. In "
-        "thick, dense samples light from the neighbouring pinholes brings some haze back (crosstalk).",
+        physics="The disk's pinholes are 50 µm wide, and the lens shrinks them onto the sample. In "
+        "Airy units (1 AU = 1.22 λ / NA, the size of a point's image) the same pinhole differs with "
+        "every lens and color.",
+        image="Near 1 AU (100x) the pinhole passes the focus and blocks haze: thin optical sections. "
+        "At about 2.3 AU (10x, 40x water) far more haze passes.",
+        trade_offs="Expect better axial resolution and contrast, hardly sharper lateral detail. In "
+        "thick, dense samples the neighboring pinholes let some haze back in (crosstalk).",
     ),
     "scan_window": HelpEntry(
         label="Detection window",
@@ -73,70 +69,60 @@ HELP: dict[str, HelpEntry] = {
     ),
     "objective": HelpEntry(
         label="Objective",
-        physics="Magnification (M) sets how large the sample appears on the camera; numerical "
-        "aperture (NA = n sin θ) sets the cone of light collected and the resolution, ~0.61 λ/NA.",
-        image="Higher NA gives sharper detail, a thinner in-focus layer and much more collected light. "
-        "Higher M shows a smaller field of view with finer pixels.",
-        trade_offs="At the same laser power, a higher-M objective concentrates the light on a smaller "
-        "area (M²): brighter, but more bleaching. Oil objectives (NA > 1) need immersion oil. "
-        "'Ph' lenses carry a phase ring for phase contrast; it costs ~3-9 % of fluorescence light.",
+        physics="Magnification (M) sets how large the sample appears on the camera. Numerical "
+        "aperture (NA = n sin θ) sets the cone of collected light and the resolution, ~0.61 λ/NA.",
+        image="Higher NA: sharper detail, a thinner sharp layer and much more light. Higher M: a "
+        "smaller field of view with finer pixels.",
+        trade_offs="Expect faster bleaching at higher M: the same laser power falls on a smaller area "
+        "(M²). Oil objectives (NA > 1) need oil. 'Ph' lenses carry a phase ring that costs ~3-9 % of "
+        "the fluorescence.",
     ),
     "immersion": HelpEntry(
         label="Immersion medium",
-        physics="The liquid placed between coverslip and lens. Oil (n = 1.52) matches the glass, so "
-        "steep light rays pass straight into an oil objective; an NA above 1.0 only exists with oil "
-        "or water. Long-distance dry lenses (10x) never touch the drop.",
-        image="Right medium: sharp and bright. Oil objective without oil: steep rays are totally "
-        "reflected at the glass (usable NA <= 1.0) and the rest is badly aberrated - a dim, "
-        "mushy blur that no focusing can fix.",
-        trade_offs="Apply oil before swinging in an oil lens. A dry 40x turned into the oil gets oil "
-        "on its front lens and blurs - clean it (choose 'None'). The 40x/1.2 water lens needs water: "
-        "in watery samples it stays sharp deep down, while an oil lens blurs with depth.",
+        physics="The liquid between coverslip and lens. Oil (n = 1.52) matches the glass, so steep "
+        "light rays pass straight into an oil objective. An NA above 1.0 needs oil or water.",
+        image="Right medium: sharp and bright. An oil objective in air loses its steep rays (usable "
+        "NA ≤ 1.0) and blurs. No focusing can fix this.",
+        trade_offs="Apply oil before you turn in an oil lens. Use water with the 40x/1.2 water lens: "
+        "it stays sharp deep in watery samples.",
     ),
     "focus_drive": HelpEntry(
         label="Focus",
-        physics="Both knobs move the objective on one drive: coarse in big steps, fine in small ones "
-        "(drag or scroll; anywhere, Left/Right arrow = fine, Shift + arrow = coarse); up moves the lens "
-        "closer. The readout is lens travel, not depth: in watery samples the focus moves ~1.46 µm per "
-        "µm of travel with the dry 40x (refraction pushes it deeper), ~1.0 with the water 40x, ~0.74 "
-        "with oil. Details shows the depth.",
-        image="The focal plane is sharp; other planes add haze. Far from focus only an even glow remains.",
-        trade_offs="Find the sample at 10x first (in-focus layer ~8 µm; 63x: ~0.5 µm); touch up the fine "
-        "focus after switching objectives. The 63x (working distance 0.14 mm) can hit the coverslip: "
-        "watch the 'Lens-coverslip gap'.",
+        physics="Both knobs move the objective: coarse in big steps, fine in small ones. The readout "
+        "is lens travel, not depth. In watery samples the focus moves ~1.46 µm per µm of travel with "
+        "the dry 40x, ~1.0 with the water 40x and ~0.74 with oil.",
+        image="The focal plane is sharp. Light from other planes adds haze.",
+        trade_offs="Find the sample at 10x first, then switch objectives and correct with the fine "
+        "focus. Watch the 'Lens-coverslip gap': the 63x can hit the coverslip.",
     ),
     "illumination": HelpEntry(
         label="Illumination",
-        physics="Fluorescence: lasers excite the dyes and only their emitted light is imaged. Transmitted "
-        "light: a lamp shines through the sample via the condenser (green filter, 550 nm); the "
-        "condenser turret selects brightfield, phase contrast or DIC.",
-        image="Unstained cells and beads absorb almost no light: in brightfield they show up only through "
-        "how they bend and delay it. In perfect focus they nearly vanish; slightly defocused they "
-        "appear with bright or dark rims.",
-        trade_offs="Brightfield needs no stain and the dim lamp light is harmless (no bleaching), but "
-        "transparent cells give little contrast. Beginners close the condenser to see them - "
-        "that costs resolution (see 'Condenser aperture').",
+        physics="Fluorescence: lasers or LEDs excite the dyes, and only their light is imaged. "
+        "Transmitted light: lamp light passes through the sample, as brightfield, phase contrast or DIC.",
+        image="Unstained cells nearly vanish in brightfield when in perfect focus. Slightly out of "
+        "focus, they show bright or dark rims.",
+        trade_offs="Choose transmitted light for unstained samples: it causes no bleaching. Do not "
+        "close the condenser for contrast: that costs resolution.",
     ),
     "condenser": HelpEntry(
         label="Condenser turret",
-        physics="Brightfield: an open aperture. Ph1 / Ph2 / Ph3: an annulus that the phase objective's ring "
-        "dims and shifts by a quarter wave. DIC: prisms split polarized light into two beams a "
-        "fraction of a micron apart, which the analyzer recombines.",
-        image="Phase (matching Ph number): cells dark on grey with bright halos. DIC: cells look like "
-        "reliefs lit from one side, sharp and halo-free, with a thin in-focus layer.",
-        trade_offs="A wrong annulus misses the ring: the phase effect is gone. DIC only shows changes along "
-        "one diagonal (edges along the other one fade), loses much light in the polarizers, and its "
-        "relief is not a real height map.",
+        physics="Brightfield: an open aperture. Ph1 / Ph2 / Ph3: a ring of light that the matching "
+        "ring in the objective dims and delays by a quarter wave. DIC: prisms split polarized light "
+        "into two close beams.",
+        image="Phase contrast: cells dark on grey, with bright halos. DIC: cells look like reliefs "
+        "lit from one side, without halos.",
+        trade_offs="Match the Ph number to the objective, or the phase effect is gone. In DIC, edges "
+        "along one diagonal fade, and the relief is not a real height map.",
     ),
     "dic_bias_nm": HelpEntry(
         label="DIC bias (nm), 0 = darkest",
-        physics="Path difference between the two DIC beams, set by sliding the objective prism (or a "
-        "de Senarmont compensator). 0 = crossed polarizers: the two beams cancel on the background.",
-        image="0: dark background, edges glow on both sides. Small bias (~50-80 nm): grey background, "
-        "strongest 3D shadow-cast look. Large bias: bright and flat. The sign swaps the lit and "
-        "shadowed side of every cell.",
-        trade_offs="Near zero the relief is strongest but the image is very dark (more lamp or exposure, "
-        "more noise). The shadows come from the bias, not from real light direction or height.",
+        physics="Path difference between the two DIC beams, set by sliding the objective prism. At 0 "
+        "the polarizers are crossed and the two beams cancel on the background.",
+        image="0: dark background, edges glow on both sides. ~50-80 nm: grey background, the "
+        "strongest 3D shadow look. Large bias: bright and flat. The sign swaps the lit and shadowed "
+        "sides.",
+        trade_offs="Raise lamp or exposure near 0: the relief is strongest there, but the image is "
+        "dark and noisy. The shadows come from the bias, not from real light direction or height.",
     ),
     "lamp_percent": HelpEntry(
         label="Lamp intensity (%)",
@@ -149,13 +135,13 @@ HELP: dict[str, HelpEntry] = {
     ),
     "condenser_na": HelpEntry(
         label="Condenser aperture (NA)",
-        physics="The condenser aperture diaphragm sets the cone of illumination angles (NA_c). "
-        "Resolution limit ~ lambda / (NA_objective + NA_condenser).",
-        image="Closed (small NA_c): more contrast and a deeper in-focus layer, transparent cells stand "
-        "out, with halos and fringes around edges. Open: finer detail but faint, washed-out contrast.",
-        trade_offs="Brightfield: about 70-80 % of the objective NA; closing it fully trades resolution "
-        "for contrast - a classic beginner habit. Phase contrast: open it fully, or it cuts off the "
-        "annulus. DIC: open it wide (70-90 % of the objective NA) for the thinnest in-focus layer.",
+        physics="The aperture diaphragm sets the cone of light angles from the condenser (NA_c). "
+        "Resolution ~ λ / (NA_objective + NA_c).",
+        image="Closed: more contrast and a deeper sharp layer, but halos and fringes at edges. Open: "
+        "finer detail, but faint contrast.",
+        trade_offs="Brightfield: set it to about 70-80 % of the objective NA. Closing it fully trades "
+        "resolution for contrast. Phase contrast: open it fully, or it cuts the light ring. DIC: open "
+        "it wide (70-90 %).",
     ),
     "filter_cube": HelpEntry(
         label="Filter cube",
@@ -186,11 +172,11 @@ HELP: dict[str, HelpEntry] = {
     ),
     "leds": HelpEntry(
         label="LEDs (Colibri 7)",
-        physics="Switches the LEDs on or off. Each LED emits a band ~15-35 nm wide; the filter cube passes "
-        "only the parts inside its excitation bands (set 90 HE: 385, 470, 567 and 625 nm get through, "
-        "420, 520 and 590 nm are mostly blocked).",
-        image="LED light fills the field evenly (only ~10 % dimmer at the corners). One LED lights its "
-        "own dye but also, weakly, its neighbors, which the quad-band cube passes to the camera.",
+        physics="Switches the LEDs on or off. Each LED emits a band ~15-35 nm wide. The cube passes "
+        "only the parts inside its excitation bands: 385, 470, 567 and 625 nm get through, while 420, "
+        "520 and 590 nm are mostly blocked.",
+        image="LED light fills the field evenly. One LED excites its own dye, and weakly its "
+        "neighbors, which the quad-band cube also passes.",
         trade_offs="Switch on one LED per image: with several on, all their dyes land in the same "
         "picture. A blocked LED gives a dark image.",
     ),
@@ -215,13 +201,13 @@ HELP: dict[str, HelpEntry] = {
     "excitation_mode": HelpEntry(
         label="Excitation",
         physics="Sequential: each channel uses its own filter cube and only its own laser. "
-        "Simultaneous excitation: all channel lasers stay on through a quad-band dichroic, and a fast "
-        "filter wheel in front of the camera picks each channel's emission.",
-        image="Simultaneous excitation adds bleed-through: e.g. DAPI, lit by 405 nm during the GFP "
-        "frame, leaks into the GFP channel.",
-        trade_offs="Simultaneous is faster (filter wheel ~0.05 s vs. cube turret ~0.5 s per switch) but "
-        "lights every dye during every frame: more bleaching, more crosstalk. Sequential is the safer "
-        "choice for quantification.",
+        "Simultaneous: all channel lasers stay on through one quad-band mirror, and a fast filter "
+        "wheel picks each channel's emission.",
+        image="Simultaneous adds bleed-through: for example, DAPI lit by 405 nm during the GFP frame "
+        "leaks into the GFP channel.",
+        trade_offs="Choose sequential for quantification. Simultaneous is faster (filter wheel ~0.05 "
+        "s, cube turret ~0.5 s per switch), but every dye is lit in every frame: more bleaching and "
+        "crosstalk.",
     ),
     "channel_on": HelpEntry(
         label="{channel} ({laser_nm:.0f} nm)",
@@ -265,12 +251,12 @@ HELP: dict[str, HelpEntry] = {
     ),
     "transmitted_channel_on": HelpEntry(
         label="Transmitted light (lamp)",
-        physics="Adds a transmitted-light frame (brightfield, phase contrast or DIC, as set by the turret "
-        "below) to each multi-channel image, taken through an empty filter position.",
-        image="Shows the cells' outlines in grey under the fluorescence, so stains can be placed in their cells.",
-        trade_offs="Costs a light-path change per image; with DIC also an analyzer move (it would dim "
-        "fluorescence by ~60 % if left in), during which lasers in simultaneous mode stay on. The lamp "
-        "itself does not bleach. A Ph objective dims fluorescence a little.",
+        physics="Adds a transmitted-light frame (brightfield, phase contrast or DIC, as set by the "
+        "turret) to each multi-channel image, taken through an empty filter position.",
+        image="Shows the cells' outlines in grey under the fluorescence, so you see which cell each "
+        "stain is in.",
+        trade_offs="Expect one light-path change per image. With DIC the analyzer also moves: left "
+        "in, it would dim the fluorescence by ~60 %. The lamp itself does not bleach.",
     ),
     "transmitted_channel_exposure_ms": HelpEntry(
         label="Exposure (ms)",
@@ -358,50 +344,47 @@ HELP: dict[str, HelpEntry] = {
     ),
     "scan_direction": HelpEntry(
         label="Scan direction",
-        physics="One way: each line is recorded left to right, then the mirror flies back with the laser "
-        "blanked. Both ways: the next line is recorded on the way back, so only a short turn is lost.",
-        image="The same image (each pixel still gets one dwell) up to twice as fast at short dwell times; "
-        "little gain at long dwell, where the return is a small part of each line.",
-        trade_offs="A real scanner must match the two directions to a fraction of a pixel (the phase), or "
-        "lines zigzag; the simulator assumes it is calibrated. More frames per second, more light per second.",
+        physics="One way: each line is recorded left to right, then the mirror flies back with the "
+        "laser off. Both ways: the next line is recorded on the way back, so only a short turn is "
+        "lost.",
+        image="The same image, up to twice as fast at short dwell times. At long dwell the gain is "
+        "small, because the return is a small part of each line.",
+        trade_offs="Expect more light per second with more frames per second. A real scanner must "
+        "align the two directions, or lines zigzag. The simulator assumes it is aligned.",
     ),
     "photon_counting": HelpEntry(
         label="Detection mode",
-        physics="Analog: the detector's amplified current is averaged into grey levels. Photon counting: each "
-        "photoelectron's pulse is counted once, so a grey level is one detected photon.",
-        image="Counting removes the gain's extra noise and the offset: the cleanest images of dim samples, "
-        "with exact photon numbers. Bright pixels fall short: after each pulse the counter is blind for a "
-        "few ns, so it saturates at a few hundred counts per µs of dwell.",
-        trade_offs="Use counting for dim samples, analog for bright ones. Gain and offset do not apply. With "
-        "averaging the counts add up instead of being averaged.",
+        physics="Analog: the detector's amplified current is averaged into grey levels. Photon "
+        "counting: each detected photon's pulse is counted once, so one grey level is one photon.",
+        image="Counting removes the gain's extra noise and the offset: the cleanest images of dim "
+        "samples. Bright pixels fall short, because the counter is blind for a few ns after each "
+        "pulse.",
+        trade_offs="Use counting for dim samples and analog for bright ones. Gain and offset do not "
+        "apply. With averaging, the counts add up instead of being averaged.",
     ),
     "shutter": HelpEntry(
         label="Shutter",
-        physics="Opens or closes the excitation light path. Open (live): the lasers or LEDs light the "
-        "sample continuously while the camera streams images. Closed: no light reaches the sample.",
-        image="With the shutter closed the camera sees only its own dark noise (a black image). With "
-        "photobleaching on, an open shutter makes the image fade over time.",
-        trade_offs="Light bleaches the sample even while you are only reading, thinking or in another "
-        "tab (that time counts in full): close the shutter whenever you are not looking. In live mode, "
-        "shorter exposures do not save light; the light stays on between frames. Closing it stops "
-        "further light damage to live cells, but "
-        "damage already done keeps developing.",
+        physics="Opens or closes the excitation light path. Open: light hits the sample continuously. "
+        "Closed: no light reaches it.",
+        image="Closed: black, with only camera noise. Open, with photobleaching on: the image slowly "
+        "fades.",
+        trade_offs="Close it whenever you are not looking: the sample bleaches even while you read. "
+        "In live mode, shorter exposures do not help, because the light stays on between frames. "
+        "Damage already done to live cells keeps developing.",
     ),
     "photobleaching": HelpEntry(
         label="Photobleaching",
-        physics="Every absorbed photon has a small chance of destroying the dye molecule for good "
-        "(EGFP survives ~400,000 absorptions on average, DAPI far fewer). The dose that matters is "
-        "laser power x time, concentrated on the field of view: at the same power, 100x bleaches "
-        "~6x faster than 40x.",
-        image="The field dims fastest in the middle, where the round laser beam is strongest, and "
-        "through the whole depth. The beam is wider than the view: move the stage to see a round "
-        "bleached spot with a soft edge.",
-        trade_offs="Off at start (practice); real samples always bleach. Light damage to live cells is "
-        "simulated even when off. On sets the display to Manual (fading shows). Use the lowest usable power.",
+        physics="Each absorbed photon may destroy a dye molecule for good. EGFP survives ~400,000 "
+        "absorptions on average, DAPI far fewer. At the same power, 100x bleaches ~6x faster than "
+        "40x: its light falls on a smaller field.",
+        image="The middle fades first, where the light is strongest. Move the stage to see the round "
+        "bleached spot.",
+        trade_offs="Turn it on to see how fast your sample fades. On switches the display to Manual, so "
+        "the fading shows. Light damage to live cells is simulated even when off.",
     ),
     "binning": HelpEntry(
         label="Camera binning",
-        physics="2 x 2 binning adds the signal of four neighbouring pixels into one bigger pixel.",
+        physics="2 x 2 binning adds the signal of four neighboring pixels into one bigger pixel.",
         image="Four times the signal per pixel and a smoother image, but half as many pixels per axis "
         "(blockier, lower resolution).",
         trade_offs="Useful for very dim samples or faster imaging. Each original pixel still adds "
@@ -409,36 +392,31 @@ HELP: dict[str, HelpEntry] = {
     ),
     "camera_gain_mode": HelpEntry(
         label="Camera gain mode",
-        physics="How many electrons make one grey level. High gain: 0.25 e⁻ per level, lowest read noise; "
-        "above the 100-level offset, 4095 levels hold ~1,000 e⁻. Low gain: 7.5 e⁻ per level, the full well "
-        "fits. 16-bit reads each pixel at both gains and merges them.",
-        image="High gain: bright parts saturate early (Hi/Lo red), also when binned pixels are summed. "
-        "Low gain: dim images look flat and stepped.",
-        trade_offs="Gain creates no signal: photons do. From a few hundred e⁻ the modes give the same "
-        "signal-to-noise ratio (shot noise rules); for dim signals of tens of e⁻ high gain is clearly "
-        "better, low gain worst. Typical datasheet values.",
+        physics="Sets how many electrons (e⁻) make one grey level. High gain (0.25 e⁻ per level) has "
+        "the lowest read noise, but only ~1,000 e⁻ fit. Low gain (7.5 e⁻ per level) holds the full "
+        "well. 16-bit merges both readings.",
+        image="High gain: bright parts saturate early (red in Hi/Lo). Low gain: dim images look flat "
+        "and stepped.",
+        trade_offs="Choose high gain for dim signals of tens of e⁻. From a few hundred e⁻ all modes "
+        "give the same signal-to-noise ratio. Gain creates no signal: only photons do.",
     ),
     "display_range": HelpEntry(
         label="Display range",
-        physics="Maps the camera's 0-65,535 grey levels to the 256 levels of the screen. "
-        "This changes only the display, never the recorded data.",
-        image="'Auto contrast' (the default in the live view) re-stretches every frame from its darkest "
-        "to brightest pixels. 'Manual' keeps the black and white levels fixed (one pair per channel, "
-        "first set from the image); the live view switches to it while photobleaching is on.",
-        trade_offs="Auto contrast can make a noisy, nearly empty image look bright, hides saturation, "
-        "and hides fading (it re-brightens a bleaching sample). Use Manual to compare frames. Judge "
-        "exposure from the numbers (max ADU) and the Hi/Lo LUT, not the display.",
+        physics="Maps the camera's grey levels (0-65,535 in 16-bit mode, 0-4,095 in the 12-bit modes) to "
+        "the 256 levels of the screen. Only the display changes, never the recorded data.",
+        image="Auto contrast stretches each frame from its darkest to its brightest pixel. Manual "
+        "keeps the levels fixed. Photobleaching switches the live view to Manual.",
+        trade_offs="Use Manual to compare frames: Auto contrast hides saturation and fading. Judge "
+        "the exposure from the max ADU readout and the Hi/Lo colors, not from the display.",
     ),
     "manual_display_range": HelpEntry(
         label="Black / white (ADU)",
-        physics="Pixels at or below the black level are shown black, pixels at or above the white "
-        "level white, and everything between as a linear grey ramp. The recorded data are unchanged.",
-        image="Raising black hides the camera offset and background; lowering white brightens dim "
-        "structures. The levels stay fixed from frame to frame, so a bleaching sample visibly darkens. "
-        "In multi-channel mode each channel has its own slider, so a dim channel can be shown as "
-        "brightly as a strong one.",
-        trade_offs="Same levels = fair comparison between frames, fields or samples. Setting white far "
-        "below the brightest pixels makes them look saturated on screen although the camera is not.",
+        physics="Sets the black and white levels in camera grey values (ADU). Between them, the grey "
+        "rises linearly. The recorded data do not change.",
+        image="The levels stay fixed from frame to frame, so a bleaching sample visibly darkens. In "
+        "multi-channel mode each channel has its own slider.",
+        trade_offs="Keep the same levels to compare frames or samples fairly. Do not set white far "
+        "below the brightest pixels: they then look saturated, although the camera is not.",
     ),
     "manual_display_from_image": HelpEntry(
         label="Set from image",
@@ -450,34 +428,31 @@ HELP: dict[str, HelpEntry] = {
     ),
     "hilo_lut": HelpEntry(
         label="Hi/Lo LUT",
-        physics="Colours saturated pixels (the camera's top value) red, and pixels at or below the camera "
-        "offset (~100 grey levels: no light measured above the camera's zero) blue.",
-        image="Red pixels have lost information: their true brightness is unknown. Blue speckle in the "
-        "background is normal (noise around zero); blue inside your structures means too little light.",
-        trade_offs="Saturated pixels ruin intensity measurements and make objects look bigger. "
-        "Reduce exposure or power until no red remains in structures you want to measure, "
-        "and raise them if those structures turn blue.",
+        physics="A color table (look-up table, LUT). Saturated pixels (the camera's top value) turn "
+        "red. Pixels at or below the camera offset (~100 grey levels: no light measured) turn blue.",
+        image="Red pixels have lost their true brightness. Blue speckle in the background is normal "
+        "noise. Blue inside your structures means too little light.",
+        trade_offs="Lower exposure or power until no red remains where you want to measure. Raise "
+        "them if your structures turn blue. Saturation ruins measurements and makes objects look "
+        "bigger.",
     ),
     "stage_view": HelpEntry(
         label="XY stage (drag the image)",
-        physics="Dragging moves the motorized stage, so a different part of the slide lies under "
-        "the objective. The image moves with the sample, as when you use the stage joystick.",
+        physics="Dragging moves the motorized stage, so another part of the slide lies under the "
+        "objective. The image moves with the sample.",
         image="New cells come into view. At high magnification the same mouse movement moves the "
-        "stage much less, because the field of view is smaller. The scale bar shows true size at the sample.",
-        trade_offs="Find interesting regions at low magnification first, then switch to a high-NA "
-        "objective. Every new position is exposed to light: survey quickly and with low power. On the "
+        "stage less, because the field of view is smaller.",
+        trade_offs="Survey quickly and with low power: every new position gets light. On the "
         "point-scanning confocal, moving the stage during a slow scan shears the image.",
     ),
     "histogram": HelpEntry(
         label="Pixel intensity histogram",
-        physics="Counts how many camera pixels have each grey level (ADU), one curve per channel. The "
-        "count axis is logarithmic, so the many background pixels and the few bright ones both show.",
-        image="Left peak: camera offset (~100 ADU) plus background and noise. Tail to the right: your "
-        "structures. A red bar at the right end: saturated pixels. Dashed lines: the display black and "
-        "white levels.",
-        trade_offs="A good exposure spreads the signal well away from the offset peak without reaching "
-        "the camera maximum. A bright-looking image can still be a tiny tail: auto contrast hides this, "
-        "the histogram does not.",
+        physics="Counts how many pixels have each grey level (ADU), one curve per channel. The count "
+        "axis is logarithmic, so the many dark pixels and the few bright ones both show.",
+        image="Left peak: camera offset (~100 ADU), background and noise. Tail to the right: your "
+        "structures. Red bar at the right end: saturated pixels. Dashed lines: the display levels.",
+        trade_offs="Expose so the signal lies well away from the offset peak, without reaching the "
+        "camera maximum. A bright-looking image can still be only a tiny tail.",
     ),
     "didactic_hints": HelpEntry(
         label="Didactic hints",
@@ -513,7 +488,7 @@ HELP: dict[str, HelpEntry] = {
     "zstack_step_um": HelpEntry(
         label="Z step (µm)",
         physics="Distance the focus moves between planes. A widefield image changes along Z only up to "
-        "a finest axial detail; the axial Nyquist step lambda / (2 (n - sqrt(n² - NA²))) samples it fully.",
+        "a finest axial detail; the axial Nyquist step λ / (2 (n − √(n² − NA²))) samples it fully.",
         image="Smaller steps give more planes and a smoother side view; larger steps skip what lies "
         "between the planes.",
         trade_offs="Steps above the Nyquist step lose axial detail for good. Steps far below it cost "
@@ -530,13 +505,12 @@ HELP: dict[str, HelpEntry] = {
     ),
     "acquire": HelpEntry(
         label="Acquire",
-        physics="Takes a real exposure with the current settings: one frame of every active channel, the "
-        "Z-stack (Acquire as Z-stack on) or the time-lapse (Acquire as time-lapse on). The line below says "
-        "what it will record.",
-        image="The result goes to the Results tab, where you inspect it and choose what to download. "
-        "After a frame, live view goes on; after a stack or a time-lapse it stops.",
-        trade_offs="Every acquisition costs light: it bleaches the dyes and doses live cells like live "
-        "viewing. With the shutter closed you record dark frames (camera noise only).",
+        physics="Takes a real exposure with the current settings: one frame of every active channel, "
+        "or the Z-stack or time-lapse if that mode is on. The line below says what it will record.",
+        image="The result goes to the Results tab. After a frame, live view goes on. After a stack or "
+        "a time-lapse, it stops.",
+        trade_offs="Every acquisition costs light, like live viewing: it bleaches the dyes and doses "
+        "live cells. With the shutter closed you record dark frames (camera noise only).",
     ),
     "acquire_cancel": HelpEntry(
         label="Cancel",
@@ -545,17 +519,16 @@ HELP: dict[str, HelpEntry] = {
         image="A cancelled stack is not saved: with planes missing at the top it would look complete but is "
         "not. A stopped time-lapse keeps the frames recorded so far (shorter, but each frame is real).",
         trade_offs="The light the recorded frames gave the sample is not undone: the dyes stay bleached and "
-        "live cells keep their dose. Check the cost table in its tab before you start.",
+        "live cells keep their dose.",
     ),
     "snapshot_download": HelpEntry(
         label="Download frame (.zip)",
-        physics=("Saves the chosen frame as one ZIP: image.png as shown here (with scale bar), one 16-bit TIFF per "
-                 "channel with the raw camera values (ADU) and the pixel size for Fiji, and metadata.json and "
-                 "metadata.csv with objective, light, exposure, camera, focus and stage."),
-        image="Nothing changes on screen; the files hold exactly this frame, noise included.",
-        trade_offs=("Measure only in the TIFFs: the PNG is stretched to 8 bits by the display levels, so its values "
-                    "mean nothing. The TIFF values include the camera offset: subtract it before comparing signals. "
-                    "With the shutter closed you save dark frames."),
+        physics="Saves the chosen frame as one ZIP file: image.png as shown here, one 16-bit TIFF per "
+        "channel with the raw camera values and the pixel size for Fiji, and the settings in "
+        "metadata.json and metadata.csv.",
+        image="Nothing changes on screen. The files hold exactly this frame, noise included.",
+        trade_offs="Measure only in the TIFFs: the PNG is scaled by the display levels. Subtract the "
+        "camera offset before you compare signals.",
     ),
     "show_all": HelpEntry(
         label="Show all",
@@ -581,23 +554,22 @@ HELP: dict[str, HelpEntry] = {
     ),
     "zstack_download": HelpEntry(
         label="Download Z-stack (.zip)",
-        physics=("Saves the chosen stack as one ZIP: the picture shown here (with scale bar), one multi-page 16-bit "
-                 "TIFF per channel with every plane in raw camera values (ADU), calibrated for Fiji in X, Y and Z, "
-                 "and metadata.json and metadata.csv with settings, Z range, step, duration and dose."),
-        image="Nothing changes on screen. Fiji opens each TIFF as a Z-stack (Image > Stacks > Z Project redoes the MIP).",
-        trade_offs=("The Z spacing is the focus-drive step. If the immersion and the sample's refractive index differ, "
-                    "the focal plane moves more or less than that in the sample (see z_step_in_sample_um), so Fiji's "
-                    "Z distances are off by that factor. Large stacks take seconds to pack."),
+        physics="Saves the stack as one ZIP file: the picture shown here, one 16-bit TIFF per channel "
+        "with every plane in raw camera values, and the settings in metadata.json and metadata.csv. "
+        "Fiji reads the X, Y and Z scale.",
+        image="Nothing changes on screen. Fiji opens each TIFF as a Z-stack.",
+        trade_offs="Check the Z step before you measure depths: if the immersion and the sample "
+        "differ in refractive index, Fiji's Z distances are off (see z_step_in_sample_um).",
     ),
     "live_thumbnails": HelpEntry(
         label="Channel thumbnails",
-        physics="Each channel's camera frame on its own, in grey: white is bright, black is dark, with "
-        "that channel's display levels. Click one to show it alone in the large image; a color "
-        "\"Merged\" tile then appears first: click it for all channels together again.",
-        image="Grey on black shows a channel's levels best: faint signal, clipped blacks and "
-        "saturated whites are easier to judge than in the color overlay.",
-        trade_offs="Only the display changes: the camera records the same frames. In the merged image a "
-        "bright channel can hide a dim one; check each channel alone before you acquire.",
+        physics="Each channel's camera frame on its own, in grey, with that channel's display levels. "
+        "Click one to show it alone in the large image. Click the color 'Merged' tile to see all "
+        "channels again.",
+        image="Grey on black shows a channel best: faint signal, clipped blacks and saturation are "
+        "easier to judge than in the color overlay.",
+        trade_offs="Check each channel alone before you acquire: in the merge a bright channel can "
+        "hide a dim one. Only the display changes, never the recorded frames.",
     ),
     "results_thumbnails": HelpEntry(
         label="Channel thumbnails",
@@ -613,8 +585,7 @@ HELP: dict[str, HelpEntry] = {
         physics="Chooses which acquired frame or Z-stack is shown, newest first. Each name lists specimen, "
         "objective, channels and, for a stack, the number of planes.",
         image="The picture, histogram and table below all describe the chosen acquisition.",
-        trade_offs="Compare acquisitions with Manual display levels; Auto contrast hides real brightness "
-        "differences between them.",
+        trade_offs="Check the name before you download: the downloads save the acquisition chosen here.",
     ),
     "results_channel_on": HelpEntry(
         label="{channel}",
@@ -627,23 +598,24 @@ HELP: dict[str, HelpEntry] = {
     ),
     "results_view": HelpEntry(
         label="View",
-        physics="Single plane: one recorded focus position. Max intensity projection: every pixel "
-        "takes its brightest value over all planes. XZ side view: the stack cut along one image row, "
-        "Z upwards as focus travel: a dry lens in water shows depths 25 % too short (oil: 14 % too long).",
-        image="The projection shows all in-focus structures at once, but its background is brighter "
-        "and grainier and out-of-focus haze adds up. The side view shows that haze directly.",
-        trade_offs="A projection hides depth: two objects above each other look like one. Never "
-        "measure intensities on a projection; use the planes.",
+        physics="Single plane: one focus position. Max intensity projection: each pixel's brightest "
+        "value over all planes. XZ side view: the stack cut along one image row, with Z as focus "
+        "travel.",
+        image="The projection shows all sharp structures at once, but haze adds up in its background. "
+        "The side view shows the haze directly. A dry lens in water shows depths ~31 % too short (oil: "
+        "~36 % too long).",
+        trade_offs="Use the planes to judge depth and to measure intensities: in a projection, two "
+        "objects above each other look like one.",
     ),
     "results_xz_row": HelpEntry(
         label="XZ line (image row)",
         physics="Chooses the image row the side view cuts through, marked by the yellow line on the "
         "plane above. It starts at the row with the most signal.",
-        image="In widefield, a point looks stretched along Z (the axial PSF is 3-4x longer than the "
-        "lateral one, more at low NA), with cones of out-of-focus light above and below. Each plane "
-        "is one band, as thick as the Z step.",
-        trade_offs="Coarse Z steps make the side view blocky and can skip a small object entirely. "
-        "The stretch is optics, not the shape of the specimen: do not measure heights from it.",
+        image="In widefield a point looks stretched along Z: its blur spot is 3-4x longer than wide, "
+        "more at low NA, with cones of haze above and below. Each plane is one band, as thick as the "
+        "Z step.",
+        trade_offs="Do not measure heights from the side view: the stretch is optics, not the "
+        "specimen's shape. Coarse Z steps make it blocky and can skip small objects.",
     ),
     "zstack_plane": HelpEntry(
         label="Plane",
@@ -651,27 +623,26 @@ HELP: dict[str, HelpEntry] = {
         "you browse.",
         image="Planes above and below the cells show the widefield blur of out-of-focus light. The "
         "numbers below the image describe the plane shown.",
-        trade_offs="Later planes can be dimmer because earlier ones bleached the sample. Compare "
-        "planes with fixed (Manual) display levels: Auto contrast hides the fading.",
+        trade_offs="Later planes can be dimmer because earlier ones bleached the sample.",
     ),
     "timelapse_mode": HelpEntry(
         label="Acquire as time-lapse",
-        physics="On: Acquire records the same field again and again, every channel at each time point, at the "
-        "interval below, in real time. The light is on only during the exposures, never in between.",
-        image="Each new frame appears in the live image. Afterwards live view stops and the series opens in "
-        "the Results tab, with a frame slider, a projection over time and a kymograph.",
-        trade_offs="Every frame bleaches and doses the cells: frames x light is the budget. Check the cost "
-        "table first. Live cells keep changing between frames, and light damage keeps developing.",
+        physics="On: Acquire records the same field again and again at the interval below, every "
+        "channel at each time point, in real time. The light is on only during the exposures.",
+        image="Each new frame appears in the live image. Afterwards live view stops and the series "
+        "opens in Results, with a frame slider, a projection over time and a kymograph.",
+        trade_offs="Check the cost table first: every frame bleaches and doses the cells, so frames × "
+        "light is the budget. Live cells keep changing between frames.",
     ),
     "timelapse_interval_s": HelpEntry(
         label="Interval",
-        physics="Time from the start of one frame to the next. As fast as possible: one frame right after "
-        "the other (the interval is then one exposure of every channel).",
-        image="Short intervals follow moving mRNAs from frame to frame; at long intervals they jump so far "
-        "that you cannot tell which spot is which. Slow changes need long intervals, not many frames.",
-        trade_offs="Match the interval to the speed of the biology: shorter than needed only adds light. "
-        "The browser computes ~3-4 frames per second: shorter intervals record slower than real time, "
-        "but each frame still shows the sample at its own time.",
+        physics="Time from the start of one frame to the next. As fast as possible: one frame right "
+        "after the other.",
+        image="Short intervals follow moving mRNAs from frame to frame. At long intervals they jump "
+        "so far that you cannot tell which spot is which.",
+        trade_offs="Match the interval to the speed of the biology: shorter only adds light. The "
+        "browser computes ~3-4 frames per second, so short intervals record slower than real time. "
+        "Each frame still shows the sample at its own time.",
     ),
     "timelapse_frames": HelpEntry(
         label="Frames",
@@ -684,27 +655,26 @@ HELP: dict[str, HelpEntry] = {
         label="Frame",
         physics="Chooses which time point of the recorded series is shown; its time is in the caption. No "
         "light reaches the sample while you browse.",
-        image="Replay the movie by dragging the slider, or click it and step with the ← / → keys; follow single "
-        "spots along their tracks. The numbers below describe the frame shown.",
-        trade_offs="Later frames can be dimmer because earlier ones bleached the sample. Compare frames with "
-        "fixed (Manual) display levels: Auto contrast hides the fading.",
+        image="Replay the movie by dragging the slider, or click it and step with the ← / → keys. The "
+        "numbers below describe the frame shown.",
+        trade_offs="Follow single spots along their tracks. Later frames can be dimmer because earlier ones "
+        "bleached the sample.",
     ),
     "results_series_view": HelpEntry(
         label="View",
-        physics="Single frame: one time point. Tracks: spots found in every frame and joined to the nearest "
-        "spot of the next frame, on the dimmed max projection over time (one channel). Kymograph: one image "
-        "row (the yellow line) through time, time downwards.",
-        image="Each step of a track has the colour of its frame's time: blue at the start, yellow at the end. "
-        "In the kymograph a still spot is a vertical line, a moving one a slanted or wandering line.",
-        trade_offs="Tracks are approximate: a spot lost for one frame starts a new track, close spots can swap, "
-        "and long intervals or weak light break or mix up tracks. A kymograph shows only its row.",
+        physics="Single frame: one time point. Tracks: each spot joined to the nearest spot in the "
+        "next frame. Kymograph: the row under the yellow line through time, with time running down.",
+        image="Track colors show time: blue at the start, yellow at the end. In a kymograph a still "
+        "spot makes a vertical line and a moving spot a slanted one.",
+        trade_offs="Treat tracks as approximate: a spot lost for one frame starts a new track, and "
+        "close spots can swap. A kymograph shows only its own row.",
     ),
     "results_show_tracks": HelpEntry(
         label="Show tracks",
         physics="Draws the approximate tracks (spots found in every frame, joined to the nearest spot of the "
         "next frame) half transparent over the frame shown; one channel at a time.",
         image="Step through the frames with the slider or ← / →: each spot should move along its track, and "
-        "the track's colour where the spot sits matches the marker on the colour bar.",
+        "the track's color where the spot sits matches the marker on the color bar.",
         trade_offs="Check the tracks against the data: a spot that leaves its track, or a track without a "
         "spot, shows a wrong link or a missed spot. Switch it off to see the data alone.",
     ),
@@ -719,12 +689,12 @@ HELP: dict[str, HelpEntry] = {
     ),
     "timelapse_download": HelpEntry(
         label="Download time-lapse (.zip)",
-        physics=("Saves the chosen time-lapse as one ZIP: the picture shown here (with scale bar), one multi-page "
-                 "16-bit TIFF per channel with every frame in raw camera values (ADU), calibrated for Fiji in X, Y "
-                 "and time, and metadata.json and metadata.csv with settings, interval, frame times and dose."),
-        image="Nothing changes on screen. Fiji opens each TIFF as a time series (Plugins > Tracking for spots).",
-        trade_offs=("Frame times are sample times: if the recording was slower than real time, they are still "
-                    "correct. Large series take seconds to pack."),
+        physics="Saves the chosen time-lapse as one ZIP file: the picture shown here, one 16-bit TIFF "
+        "per channel with every frame in raw camera values, and the settings, frame times and dose in "
+        "metadata.json and metadata.csv. Fiji reads the X, Y and time scale.",
+        image="Nothing changes on screen. Fiji opens each TIFF as a time series.",
+        trade_offs="Trust the frame times: they are sample times, correct even if the recording ran "
+        "slower than real time. Large series take seconds to pack.",
     ),
 }
 
