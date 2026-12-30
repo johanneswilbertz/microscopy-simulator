@@ -65,6 +65,18 @@ def test_geometric_blur_grows_linearly_and_with_na():
     assert geometric_blur_sigma_um(OBJ_63X, 10.0) > 5 * geometric_blur_sigma_um(OBJ_10X, 10.0)
 
 
+def test_geometric_blur_uses_the_na_the_medium_passes():
+    """P5: an oil lens in air passes NA 1.0, so its far-defocus disk is ~2.7x narrower than with 1.40."""
+    from microscope_sim.aberrations import effective_numerical_aperture
+    from microscope_sim.presets import AIR
+
+    na_in_air = effective_numerical_aperture(OBJ_63X, AIR)
+    assert na_in_air == pytest.approx(1.0)
+    ratio = geometric_blur_sigma_um(OBJ_63X, 10.0) / geometric_blur_sigma_um(OBJ_63X, 10.0, na_in_air)
+    assert ratio == pytest.approx(2.7, abs=0.1)
+    assert geometric_blur_sigma_um(OBJ_63X, 10.0, OBJ_63X.numerical_aperture) == geometric_blur_sigma_um(OBJ_63X, 10.0)
+
+
 def test_far_defocus_blur_conserves_light_and_becomes_uniform():
     image = np.zeros((64, 64), dtype=np.float32)
     image[10, 20] = 100.0

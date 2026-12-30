@@ -902,8 +902,8 @@ IMAGE_SIZE_PX: int = 512
 
 # --- Control ranges for the interactive UI ---------------------------------
 
-# Focal-plane range simulated in full detail (from 3 um below the coverslip
-# surface to 3.5 um above the tallest cells). Further out, the image is the
+# Focal-plane range simulated in full detail for thin specimens (from 3 um below the
+# coverslip surface to 8 um above it, 1.5 um above the tallest cells). Further out, the image is the
 # edge image with extra geometric defocus blur (focus.blur_far_defocus).
 FOCUS_RANGE_UM: tuple[float, float] = (-3.0, 8.0)
 # Specimens taller than this (tissue, gel blocks) are simulated in detail through their

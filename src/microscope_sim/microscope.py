@@ -1337,7 +1337,8 @@ class VirtualMicroscope:
             return image
         objective = OBJECTIVES[settings.objective_name]
         pixel_um = pixel_size_at_sample_nm(self.sensor_pixel_um(settings), objective.magnification) / 1000.0
-        return blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / pixel_um)
+        sigma_um = geometric_blur_sigma_um(objective, extra_um, self.effective_numerical_aperture(settings))
+        return blur_far_defocus(image, sigma_um / pixel_um)
 
     def _dye_image(self, settings: AcquisitionSettings, label: str, quick: bool, blocks: bool, edge_um: float):
         """(image of one dye's molecules at the focus edge, image of its moving mRNAs or None), on the
@@ -1485,7 +1486,8 @@ class VirtualMicroscope:
         prism = self.dic_prism(settings)
         image = relative_image(cells, spheres, optics, edge_um, prism)
         if extra_um != 0.0:
-            image = blur_far_defocus(image, geometric_blur_sigma_um(objective, extra_um) / cells.pixel_um)
+            sigma_um = geometric_blur_sigma_um(objective, extra_um, self.effective_numerical_aperture(settings))
+            image = blur_far_defocus(image, sigma_um / cells.pixel_um)
         background = background_photons_per_pixel(
             settings.lamp_percent, optics, objective.magnification, settings.exposure_ms, self.camera.pixel_size_um,
             polarized=prism is not None,

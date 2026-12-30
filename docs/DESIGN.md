@@ -128,6 +128,16 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   110 mW nominal output (to verify; replace with a measurement at the sample when one exists).
 - **Hi/Lo (P7):** blue marks pixels at or below the camera offset (100 ADU), where the signal is
   zero; 0 ADU itself is never reached.
+- **Far defocus (P5):** beyond the focus range the edge image gets a geometric blur with the NA the
+  medium under the lens passes (`focus.geometric_blur_sigma_um`): an oil lens in air 1.0, a disk
+  ~2.7x narrower than with the design 1.40.
+- **Wrong immersion medium (P8, user, 2026-12-30):** its focus shift (~100 µm for an oil lens in air)
+  stays left out (`aberrations.py` item 3); the immersion warnings say so.
+- **Haze hand-over below deep windows (P11, checked 2026-12-30):** where a depth step's exact rows
+  hand over to its haze nodes, the haze OTF steps 7-9 % per plane against 6-9 % for neighbouring planes
+  (63x oil at 30 µm, 40x at 41.5 µm). Replacing the edge planes' OTFs by their neighbours' mean changes
+  the zebrafish image at 40x, 41.5 µm by 0.001 % rms (0.008 % at most); at 63x the edges lie outside
+  the tissue. Not visible: left as it is.
 
 ### 2.2 Depth engine for thick specimens
 

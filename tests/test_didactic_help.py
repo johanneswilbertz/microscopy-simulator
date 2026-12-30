@@ -159,6 +159,9 @@ def test_immersion_notes_name_the_objectives_own_liquid():
         liquid, lens = IMMERSION_LIQUIDS["Water"]
         text = IMMERSION_WARNINGS[status].format(liquid=liquid, lens=lens, na_eff=1.0, rms_waves=19.0)
         assert "water" in text and "oil" not in text, text
+    for medium, other in (("Water", "oil"), ("Immersion oil", "water")):  # P9: names the drop applied
+        text = IMMERSION_WARNINGS["liquid_on_dry_lens"].format(liquid=IMMERSION_LIQUIDS[medium][0], rms_waves=2.0)
+        assert IMMERSION_LIQUIDS[medium][0] in text and other not in text, text
 
 
 def test_download_buttons_have_short_labels_and_list_the_contents_in_the_tooltip():

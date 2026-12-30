@@ -20,10 +20,10 @@ in the [README](../README.md).
 - **`main`:** everything up to PR #174 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
   the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12).
-- **Open branch:** `docs/drop-deep-chunk-fft`.
-- **Next:** the P5-P11 cleanup (user, 2026-12-30); then ask: C2b, C3, U8.
+- **Open branch:** `fix/p5-p11-cleanup` (P5, P8, P9, P11; on top of PR #175).
+- **Next:** ask the user: C2b, C3, U8.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1030 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1031 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -220,18 +220,17 @@ Phase 3 (education, guided challenges) comes last.
     zebrafish after the worm 11.6 -> 6.6 s, Arabidopsis after it 10.1 -> 7.1 s in the browser.
   - [x] Dropped: smaller deep-chunk FFTs (tried 2026-12-30, slower; DESIGN §4).
   - [ ] Later, if wanted: faster drawing of deep chunks (the larger cost); the bead block's sums.
-- [ ] **P11** Below a deep widefield window the haze OTF steps 6-8x more where it switches from the
-  window's exact rows to its haze nodes than between neighbouring planes (on main too; step 4 check).
-  Check whether it is visible before changing anything.
+- [x] **P11** The haze OTF step below deep widefield windows: checked, not visible (0.001 % rms of the
+  image; DESIGN §2.1); left as it is.
 
 ### 3.5 Backlog: physics and text cleanup (one branch, any time)
 
-- [ ] **P5** Far-defocus blur uses the design NA (2.7x too wide for an oil lens in air). The grid already uses
-  the NA the medium passes (`ImagingSetup.sampling_numerical_aperture`, 2026-12-22).
+- [x] **P5** Far-defocus blur uses the NA the medium passes (was the design NA, 2.7x too wide for an oil
+  lens in air).
 - [x] **P7** The Hi/Lo "Lo" colour is unreachable (offset 100 ADU); mark pixels at the offset.
-- [ ] **P8** The immersion-mismatch model removes the focus shift (documented simplification).
-- [ ] **P9** Text fixes: `liquid_on_dry_lens` says "oil" also for water; `FOCUS_RANGE_UM` comment;
-  misplaced immersion-warnings comment.
+- [x] **P8** The wrong-medium focus shift stays left out (user, 2026-12-30); the immersion warnings say so.
+- [x] **P9** Text fixes: the dry-lens warning names the drop applied (was always "oil"); `FOCUS_RANGE_UM`
+  comment; misplaced immersion-warnings comment.
 - [x] **P10** Retune default laser power and exposure after P1a (ask; dry lenses became ~2x dimmer).
 
 ### 3.6 Paper readiness
