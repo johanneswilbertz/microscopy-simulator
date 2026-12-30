@@ -20,7 +20,7 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
 ### 1.1 Layers and rules
 
 - **Three layers** (CLAUDE.md): physics in `src/microscope_sim/` (no UI imports); all help text in
-  `didactic_help.py` (plain data; tooltips and notes < 700 characters, tested); UI in `app/` (marimo,
+  `didactic_help.py` (plain data; tooltips at most 500 characters, specimen notes < 700, tested); UI in `app/` (marimo,
   no physics). Unit suffixes, dataclasses, functions < 40 lines, `np.random.default_rng(seed)`.
 - **Runs in the browser** (Pyodide, `marimo export html-wasm`, GitHub Pages). Runtime packages: numpy,
   scipy, pillow, marimo, anywidget; ask before adding anything. The browser is **32-bit**: index
@@ -60,6 +60,11 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   as base64 JSON text (~0.25 s per 3-channel frame to hand to the page), so in the browser the data go
   on a BroadcastChannel private to the tab (`post_frame`, ~5 ms), keyed by frame id; natively in the
   widget state. Results, side views and kymographs stay PNG pictures (made once, also downloaded).
+- **Help cards (tooltips):** `help_css` and `with_help` in the app; 13 px text, 340 px wide (never wider
+  than the window), `pointer-events: none`. A card opens below its control; where the window has no
+  room below, it opens above (class `ms-up`), set by one page-wide mouseover listener that the
+  LiveHtml widget's script installs once. Tooltip texts: short sentences, one idea per field, a
+  trade-off starting with an action, each piece of advice at the control where it is decided.
 - **Quirks:** changing `disabled` recreates a control (use CSS grey-out); `inert` is stripped (use
   opacity + `pointer-events: none`); a control that moves up after a hidden one can render blank (keep
   controls in place, hide content); `run_button` can re-fire after state changes.

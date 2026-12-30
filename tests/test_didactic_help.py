@@ -76,7 +76,7 @@ def test_help_entries_answer_all_three_questions(control_id):
     entry = HELP[control_id]
     for text in (entry.label, entry.physics, entry.image, entry.trade_offs):
         assert text.strip()
-    assert len(entry.physics + entry.image + entry.trade_offs) < 700  # stays readable in a tooltip
+    assert len(entry.physics + entry.image + entry.trade_offs) <= 500  # stays readable in a tooltip
 
 
 def test_greyed_out_reasons_belong_to_controls_and_fill_in():
