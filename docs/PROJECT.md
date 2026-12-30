@@ -17,10 +17,10 @@ in the [README](../README.md).
 
 *Last updated: 2026-12-30 on computer B.*
 
-- **`main`:** everything up to PR #174 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #176 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12).
-- **Open branch:** `fix/p5-p11-cleanup` (P5, P8, P9, P11; on top of PR #175).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup).
+- **Open branch:** `feat/shorter-tooltips` (U17).
 - **Next:** ask the user: C2b, C3, U8.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 1031 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
@@ -193,6 +193,9 @@ Phase 3 (education, guided challenges) comes last.
 - [ ] **U6** Didactic-hints toggle in the header (SPEC); revisit grouping with the confocal controls.
 - [ ] **U7** The objective's name next to the image (ask whether still wanted).
 - [ ] **U8** Readouts for resolution, in-focus depth and Nyquist status in *Details*.
+- [x] **U17** Shorter tooltips (user, 2026-12-30): every help entry at most 500 characters, short sentences,
+  one idea per field, advice only where it is decided; 13 px cards that open upward where the window has
+  no room below (DESIGN §1.2).
 - [ ] **U10** Accessible tooltips (`:focus-within`, tap-to-pin), focus knobs with aria values,
   colour-blind-safe Hi/Lo option.
 - [ ] **D3** The app shows Cy5 red next to green GFP (not colour-blind safe; the figures use magenta).
@@ -376,6 +379,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
+- **U17 shorter tooltips** (2026-12-30): every help entry at most 500 characters (was < 700), easier cards.
+- **P5-P11 cleanup** (2026-12-30, #176): far-defocus blur with the usable NA; immersion texts; P11 not visible.
 - **Water-lens crash fix** (2026-12-25): damaged live cells under the 40x/1.20 W lens are imaged (the
   thick-specimen engine adds the stress signs, ~2-4 s per damage step natively).
 - **P7 + P10 first image** (2026-12-29): Hi/Lo marks the camera offset blue; each specimen starts with
