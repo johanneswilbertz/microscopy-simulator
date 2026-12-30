@@ -784,8 +784,6 @@ WAIT_MESSAGES: dict[str, tuple[str, str]] = {
 }
 
 
-# Warnings shown above the image when the immersion medium is wrong. Keys match
-# aberrations.immersion_status(); "{na_eff}" and "{rms_waves}" are filled in.
 # Shown whatever the hints setting: on a real microscope you would feel and hear it.
 FOCUS_WARNINGS: dict[str, str] = {
     "lens_touching": "Crunch! The objective is pressing against the coverslip and cannot move further "
@@ -793,16 +791,24 @@ FOCUS_WARNINGS: dict[str, str] = {
     "the coverslip or scratches the front lens. Turn the coarse focus back down.",
 }
 
-# {liquid} and {lens}: the objective's own medium, from IMMERSION_LIQUIDS.
+# Warnings shown with the image when the immersion medium is wrong. Keys match
+# aberrations.immersion_status(); "{na_eff}" and "{rms_waves}" are filled in.
+# {liquid} and {lens}: words from IMMERSION_LIQUIDS for the objective's own medium, or for
+# 'liquid_on_dry_lens' the liquid applied.
+# P8 (user, 2026-12-30): the focus shift of a wrong medium is left out (aberrations.py item 3); say so.
+IMMERSION_FOCUS_NOTE = ("On a real microscope the focal plane would also move, often by tens of µm; "
+                        "here the focus stays where it was, so only the blur and the dimming remain.")
 IMMERSION_WARNINGS: dict[str, str] = {
     "missing": "No {liquid} under this {lens} objective! Light steeper than the critical angle "
     "is lost (usable NA {na_eff:.2f}) and the rest suffers {rms_waves:.0f} waves of spherical "
-    "aberration: the image is dim and blurred however you focus. Apply {liquid}.",
+    "aberration: the image is dim and blurred however you focus. Apply {liquid}. "
+    + IMMERSION_FOCUS_NOTE,
     "wrong_liquid": "Wrong immersion liquid: this objective needs {liquid} (usable NA {na_eff:.2f}, "
-    "{rms_waves:.0f} waves of spherical aberration). Use the medium written on the objective.",
+    "{rms_waves:.0f} waves of spherical aberration). Use the medium written on the objective. "
+    + IMMERSION_FOCUS_NOTE,
     "liquid_on_dry_lens": "This dry objective dips into the immersion liquid: {rms_waves:.1f} waves "
-    "of spherical aberration blur the image, and oil on a dry lens must be cleaned off. "
-    "Remove the drop (choose 'None') when using dry objectives.",
+    "of spherical aberration blur the image, and {liquid} on a dry lens must be cleaned off. "
+    "Remove the drop (choose 'None') when using dry objectives. " + IMMERSION_FOCUS_NOTE,
 }
 # Design medium of an immersion objective (presets.IMMERSION_MEDIA name) -> (liquid, lens) words.
 IMMERSION_LIQUIDS: dict[str, tuple[str, str]] = {

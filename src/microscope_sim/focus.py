@@ -82,10 +82,12 @@ def limit_focus_position(objective: Objective, focus_position_um: float) -> tupl
     return focus_position_um, False
 
 
-def geometric_blur_sigma_um(objective: Objective, defocus_um: float) -> float:
-    """Per-axis rms width (um) of the geometric defocus disk, sigma = |dz| tan(theta) / 2."""
+def geometric_blur_sigma_um(objective: Objective, defocus_um: float, numerical_aperture: float | None = None) -> float:
+    """Per-axis rms width (um) of the geometric defocus disk, sigma = |dz| tan(theta) / 2, with
+    sin(theta) = NA / n_immersion. `numerical_aperture`: the NA the medium under the lens passes
+    (an oil lens in air: 1.0, not 1.40; aberrations.effective_numerical_aperture); default the design NA."""
     n = objective.immersion.refractive_index
-    na = objective.numerical_aperture
+    na = objective.numerical_aperture if numerical_aperture is None else numerical_aperture
     return abs(defocus_um) * na / math.sqrt(n**2 - na**2) / 2.0
 
 

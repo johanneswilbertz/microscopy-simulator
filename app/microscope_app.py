@@ -2327,7 +2327,10 @@ def _(
     # Warnings follow the didactic-hints switch: with hints off, students must
     # recognize a missing immersion medium from the image alone.
     _status = microscope.immersion_status(settings)
-    _liquid, _lens = IMMERSION_LIQUIDS.get(presets.OBJECTIVES[settings.objective_name].immersion.name, ("", ""))
+    _named_medium = presets.OBJECTIVES[settings.objective_name].immersion  # the liquid the warning names
+    if _status == "liquid_on_dry_lens":
+        _named_medium = microscope.lens_medium(settings)  # the drop on the dry lens
+    _liquid, _lens = IMMERSION_LIQUIDS.get(_named_medium.name, ("", ""))
     _warning = "" if _status == "ok" or not hints_on else mo.callout(
         mo.md(IMMERSION_WARNINGS[_status].format(
             liquid=_liquid, lens=_lens, na_eff=microscope.effective_numerical_aperture(settings),
