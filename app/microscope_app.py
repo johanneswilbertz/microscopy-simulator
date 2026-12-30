@@ -3250,7 +3250,8 @@ def _(
     #   channel is ready, the image cell re-runs and shows it exactly;
     # - otherwise: generate the cell textures of the specimen (once), finish
     #   the remaining optics and precompute nearby focus positions for every channel;
-    #   then the diffraction integrals of the lenses the student may pick next (U12).
+    #   then the diffraction integrals of the lenses the student may pick next (U12),
+    #   then the coverslip optics of the next thick specimen in the menu.
     # Optics and prefetch run on timer ticks only: a run after a new frame (a focus step, a slider)
     # does only the light dose, so the next click is not queued behind a 0.4 s slice (a deep focus
     # walk blocked ~1 s per key press, 0.4 s of it this slice); the next tick comes <= 0.5 s later.
@@ -3307,7 +3308,13 @@ def _(
                 break
         _left_ms = _budget_ms - (time.monotonic() - _start_s) * 1000.0
         if _view_done and _textures_done and _left_ms > 20.0:
-            microscope.prefetch_optics(next(iter(acquisitions.values())), time_budget_ms=_left_ms)
+            _first = next(iter(acquisitions.values()))
+            _start_s = time.monotonic()
+            if microscope.prefetch_optics(_first, time_budget_ms=_left_ms):
+                # Then the coverslip optics of the next thick specimen in the menu.
+                _left_ms -= (time.monotonic() - _start_s) * 1000.0
+                if _left_ms > 20.0:
+                    microscope.prefetch_thick_optics(_first, time_budget_ms=_left_ms)
     return
 
 
