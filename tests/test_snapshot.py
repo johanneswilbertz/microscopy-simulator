@@ -11,6 +11,7 @@ from PIL import Image
 
 from microscope_sim import __version__, presets
 from microscope_sim.channels import SEQUENTIAL, ChannelSetting, channel_acquisitions
+from microscope_sim.display import HILO_OFF, HILO_SAFE
 from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
 from microscope_sim.optics import field_of_view_um
 from microscope_sim.snapshot import (
@@ -260,6 +261,9 @@ def test_metadata_records_whether_the_png_uses_the_hi_lo_lut():
     hilo = _metadata(microscope, acquisitions, _context(hilo_lut=True))[0]
     assert plain.startswith("Normal") and hilo["image_png_lut"].startswith("Hi/Lo")
     assert "image_png_lut;Hi/Lo: red = saturated, blue = no signal (at or below the camera offset)" in metadata_csv(hilo).decode("cp1252")
+    safe = _metadata(microscope, acquisitions, _context(hilo_lut=HILO_SAFE))[0]["image_png_lut"]  # U10
+    assert safe == "Hi/Lo: magenta = saturated, cyan = no signal (at or below the camera offset)"
+    assert _metadata(microscope, acquisitions, _context(hilo_lut=HILO_OFF))[0]["image_png_lut"] == plain
 
 
 def test_stack_metadata_records_the_hi_lo_lut_of_its_png():

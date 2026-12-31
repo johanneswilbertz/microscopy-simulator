@@ -34,6 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import __version__
 from .camera import is_saturated
+from .display import HILO_COLORS, HILO_SAFE, hilo_colors
 from .microscope import AcquisitionSettings, PhototoxicityStatus, VirtualMicroscope
 from .optics import field_of_view_um
 from .photon_budget import per_line
@@ -60,13 +61,18 @@ class SnapshotContext:
     photobleaching_on: bool
     preview_names: tuple[str, ...] = ()  # frames shown as a quick preview (approximate optics)
     phototoxicity: PhototoxicityStatus | None = None  # live cells only
-    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = at or below the camera offset)
+    hilo_lut: bool | str = False  # image.png's Hi/Lo LUT: a display.HILO_* choice (True = red / blue)
 
 
-def png_lut_info(hilo_lut: bool) -> str:
-    """How image.png's colors were made: the Hi/Lo LUT paints saturated pixels red and
-    pixels at or below the camera offset blue (raw data and TIFFs are unchanged; the LUT is a display choice only)."""
-    return "Hi/Lo: red = saturated, blue = no signal (at or below the camera offset)" if hilo_lut else "Normal (no Hi/Lo colors)"
+def png_lut_info(hilo_lut) -> str:
+    """How image.png's colors were made: the Hi/Lo LUT paints saturated pixels red (or magenta) and
+    pixels at or below the camera offset blue (or cyan); raw data and TIFFs are unchanged, the LUT is a
+    display choice only. `hilo_lut`: a display.HILO_* choice, or True / False for red / blue or none."""
+    colors = hilo_colors(hilo_lut)
+    if colors is None:
+        return "Normal (no Hi/Lo colors)"
+    hi, lo = ("magenta", "cyan") if colors == HILO_COLORS[HILO_SAFE] else ("red", "blue")
+    return f"Hi/Lo: {hi} = saturated, {lo} = no signal (at or below the camera offset)"
 
 
 def _lines(values: dict[float, float], digits: int = 4) -> dict[str, float]:
@@ -279,7 +285,7 @@ def snapshot_metadata(
 
 
 def with_display(
-    metadata: dict, display_limits: dict[str, tuple[float, float]], hilo_lut: bool, shows: str | None = None,
+    metadata: dict, display_limits: dict[str, tuple[float, float]], hilo_lut: bool | str, shows: str | None = None,
 ) -> dict:
     """A copy of a frame's metadata with the display used for image.png at download time.
 
@@ -411,7 +417,7 @@ class StackContext:
     photobleaching_on: bool
     fluorescence_remaining_after: dict[str, float]  # fraction per dye after the stack
     view: str  # what image.png shows, e.g. "Plane 12 of 40 (focus +1.20 um)"
-    hilo_lut: bool = False  # image.png drawn with the Hi/Lo LUT (red = saturated, blue = at or below the camera offset)
+    hilo_lut: bool | str = False  # image.png's Hi/Lo LUT: a display.HILO_* choice (True = red / blue)
 
 
 def stack_tiff_name(channel_name: str) -> str:

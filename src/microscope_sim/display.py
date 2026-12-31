@@ -10,7 +10,8 @@ Hi/Lo look-up table: detector-saturated pixels (information lost) are shown
 in red, pixels at or below the camera offset (no signal measured above the
 camera's zero level, P7) in blue, so clipping and underexposure are visible
 even when the display stretch hides them. The offset keeps raw values above
-0 ADU, so blue at 0 ADU (before P7) never appeared.
+0 ADU, so blue at 0 ADU (before P7) never appeared. A color-blind-safe
+variant (U10) uses magenta and cyan: red reads as dark grey to red-weak eyes.
 """
 
 import numpy as np
@@ -19,6 +20,28 @@ from .presets import Camera
 
 HI_COLOR_RGB = (255, 0, 0)
 LO_COLOR_RGB = (0, 0, 255)
+SAFE_HI_COLOR_RGB = (255, 0, 255)  # magenta: dark against white, also for red-weak eyes
+SAFE_LO_COLOR_RGB = (0, 255, 255)  # cyan: bright against black
+
+# The Hi/Lo LUT choices (the display menu) and their (saturated, no signal) colors.
+HILO_OFF = "Off"
+HILO_RED_BLUE = "Red / blue"
+HILO_SAFE = "Magenta / cyan (color-blind safe)"
+HILO_OPTIONS = (HILO_OFF, HILO_RED_BLUE, HILO_SAFE)
+HILO_COLORS: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
+    HILO_RED_BLUE: (HI_COLOR_RGB, LO_COLOR_RGB),
+    HILO_SAFE: (SAFE_HI_COLOR_RGB, SAFE_LO_COLOR_RGB),
+}
+
+
+def hilo_colors(hilo) -> tuple[tuple[int, int, int], tuple[int, int, int]] | None:
+    """(saturated, no signal) colors of a Hi/Lo choice, or None for no Hi/Lo. Takes a menu choice,
+    True (the red / blue LUT) or False, or a (hi, lo) color pair as the live canvas carries it."""
+    if isinstance(hilo, str):
+        return HILO_COLORS.get(hilo)
+    if isinstance(hilo, (list, tuple)):
+        return tuple(tuple(int(c) for c in color) for color in hilo)
+    return HILO_COLORS[HILO_RED_BLUE] if hilo else None
 
 
 def full_range_limits(camera: Camera) -> tuple[float, float]:
@@ -75,15 +98,16 @@ def to_display_rgb(
     black_adu: float,
     white_adu: float,
     camera: Camera,
-    hilo: bool = False,
+    hilo=False,
 ) -> np.ndarray:
-    """Linear grey display of raw ADU, optionally with the Hi/Lo LUT. Returns (H, W, 3) uint8."""
+    """Linear grey display of raw ADU, optionally with a Hi/Lo LUT (see hilo_colors). Returns (H, W, 3) uint8."""
     scale = 255.0 / max(white_adu - black_adu, 1e-9)
     gray = np.clip((adu.astype(np.float32) - black_adu) * scale, 0.0, 255.0).astype(np.uint8)
     rgb = np.repeat(gray[..., None], 3, axis=-1)
-    if hilo:
-        rgb[adu >= camera.saturated_from_adu] = HI_COLOR_RGB  # saturated (camera.is_saturated)
-        rgb[adu <= camera.offset_adu] = LO_COLOR_RGB  # no signal above the camera's zero level
+    colors = hilo_colors(hilo)
+    if colors:
+        rgb[adu >= camera.saturated_from_adu] = colors[0]  # saturated (camera.is_saturated)
+        rgb[adu <= camera.offset_adu] = colors[1]  # no signal above the camera's zero level
     return rgb
 
 
