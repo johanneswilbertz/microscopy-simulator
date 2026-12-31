@@ -120,7 +120,7 @@ def _():
         DETECTOR_FACTS, FRAME_TIME_READOUT, LSCM_GREYED_OUT_REASONS, SATURATION_NOTE, SATURATION_NOTE_FRACTION,
         SCAN_PINHOLE_READOUT, COUNTING_FACTS, SCAN_DIRECTIONS, SCAN_PIXEL_READOUT, SCAN_SAMPLING,
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE,
-        TRACKS_NOTE, ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS,
+        TRACKS_NOTE, ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS, PIXEL_SAMPLING,
     )
     from microscope_sim.tracking import find_tracks
     from microscope_sim import point_detector, scan
@@ -177,7 +177,7 @@ def _():
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
         kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
         TIME_COLOURS_RGB, TRACKS_VIEW, draw_tracks, find_tracks, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE, TRACKS_NOTE,
-        ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS,
+        ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS, PIXEL_SAMPLING,
     )
 
 
@@ -1904,10 +1904,41 @@ def _(
 
 
 @app.cell
+def _():
+    def resolution_rows(microscope, acquisitions, verdicts):
+        """Details rows (U8): Rayleigh resolution, in-focus depth and pixel against Nyquist, one entry
+        per recorded dye (microscope.resolution_facts); no depth row on the confocals."""
+        facts = {}
+        for s in acquisitions:
+            facts.update(microscope.resolution_facts(s))
+        if not facts:
+            return ""
+
+        def _verdict(f):
+            ratio = f.pixel_nm / f.nyquist_pixel_nm if f.verdict == "under" else f.nyquist_pixel_nm / f.pixel_nm
+            return verdicts[f.verdict].format(ratio=ratio)
+
+        def each(text):
+            return " · ".join(text(name, f) for name, f in facts.items())
+
+        pixel_nm = next(iter(facts.values())).pixel_nm
+        rows = ("| Resolution (Rayleigh, 0.61 λ/NA) | "
+                + each(lambda n, f: f"{n} {f.resolution_nm / 1000:.2f} µm ({f.wavelength_nm:.0f} nm, NA {f.numerical_aperture:.2f})")
+                + " |\n")
+        if all(f.in_focus_depth_um is not None for f in facts.values()):
+            rows += "| In-focus depth (widefield) | " + each(lambda n, f: f"{n} {f.in_focus_depth_um:.2f} µm") + " |\n"
+        rows += (f"| Pixel against Nyquist (λ/4NA) | {pixel_nm:.0f} nm: "
+                 + each(lambda n, f: f"{n} needs ≤ {f.nyquist_pixel_nm:.0f} nm, {_verdict(f)}") + " |\n")
+        return rows
+
+    return (resolution_rows,)
+
+
+@app.cell
 def _(
-    acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode, field_of_view_um,
-    frames_adu, illumination_time_s, is_saturated, light_schedule, microscope, mo, multi_channel, np,
-    pixel_size_at_sample_nm, presets, settings, shutter_open, snap_stage_um,
+    PIXEL_SAMPLING, acquisition_time_s, acquisitions, channel_settings, display_limits, excitation_mode,
+    field_of_view_um, frames_adu, illumination_time_s, is_saturated, light_schedule, microscope, mo, multi_channel,
+    np, pixel_size_at_sample_nm, presets, resolution_rows, settings, shutter_open, snap_stage_um,
 ):
     _camera = microscope.camera_for(settings)
     _objective = presets.OBJECTIVES[settings.objective_name]
@@ -2011,6 +2042,7 @@ def _(
             f"{_scan.averaging}x averaging, {'bidirectional' if _scan.bidirectional else 'unidirectional'}, "
             f"zoom {_scan.zoom:g}x{', photon counting' if _scan.photon_counting else ''}) |\n"
             f"| Molecules excited at the spot centre | {_excited_text} |\n")
+    _resolution_rows = resolution_rows(microscope, acquisitions.values(), PIXEL_SAMPLING)
     _offset_label = "Detector" if settings.point_scan else "Camera"
     _wd_note = (", typical value" if "working_distance_mm" in presets.OBJECTIVE_TYPICAL_VALUES.get(_objective.name, ())
                 else "")
@@ -2023,7 +2055,7 @@ def _(
 | Field of view | {_fov_um:.0f} x {_fov_um:.0f} µm |
 | Pixel size at sample | {_pixel_nm * settings.binning:.0f} nm |
 | Usable NA (objective NA) | {microscope.effective_numerical_aperture(settings):.2f} ({_objective.numerical_aperture:.2f}) |
-| Spherical aberration | {microscope.rms_aberration_waves(settings):.1f} waves rms |
+{_resolution_rows}| Spherical aberration | {microscope.rms_aberration_waves(settings):.1f} waves rms |
 | Lens-coverslip gap | {microscope.lens_gap_um(settings):,.1f} µm (working distance {_objective.working_distance_mm:g} mm{_wd_note}) |
 | Focal plane in the sample | {microscope.focal_plane_um(settings):+.1f} µm above the coverslip ({microscope.axial_scale(settings):.2f} µm per µm of lens travel) |
 | Stage position (x, y) | {_x_um:+.1f}, {_y_um:+.1f} µm |

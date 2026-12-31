@@ -133,6 +133,13 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   110 mW nominal output (to verify; replace with a measurement at the sample when one exists).
 - **Hi/Lo (P7):** blue marks pixels at or below the camera offset (100 ADU), where the signal is
   zero; 0 ADU itself is never reached.
+- **Resolution readouts (U8, `microscope.resolution_facts`):** per recorded dye, at its imaging wavelength
+  and the NA its PSF uses (`ImagingSetup.usable_numerical_aperture`: an oil lens into the cells' PBS
+  1.31, in air 1.0): Rayleigh 0.61 λ/NA (user's choice over Abbe λ/2NA); the widefield depth of field
+  (`optics.depth_of_field_um`, the lens medium's index, the binned pixel; not on the confocals, whose
+  pinhole sets the section); the binned pixel at the sample (point scan: / zoom) against λ/(4 NA), with
+  the verdict rule of the scan readout (too coarse above it, finer than needed below half of it).
+  Transmitted light: the 550 nm lamp light. Shown in Details only (user, 2026-12-30).
 - **Far defocus (P5):** beyond the focus range the edge image gets a geometric blur with the NA the
   medium under the lens passes (`focus.geometric_blur_sigma_um`): an oil lens in air 1.0, a disk
   ~2.7x narrower than with the design 1.40.

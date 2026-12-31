@@ -272,6 +272,31 @@ def test_a_new_specimen_starts_focused_at_the_coverslip(app):
              "the image at the start focus")
 
 
+def _details(app) -> str:
+    """The collapsed Details box's text content (the page text holds only what is shown)."""
+    return app.js("deepAll('details').map(d => d.textContent).join(' ')") or ""
+
+
+def _sampling(app, dye: str) -> str | None:
+    """A dye's verdict in the Details row 'Pixel against Nyquist', e.g. 'fine enough'."""
+    found = re.search(rf"{dye} needs ≤ \d+ nm, (.*?(?:fine enough|detail is lost|no more detail))",
+                      " ".join(_details(app).split()))
+    return found.group(1) if found else None
+
+
+def test_details_show_resolution_depth_and_nyquist(app):
+    """U8: Details name the Rayleigh resolution, the in-focus depth and the pixel against Nyquist per dye:
+    at 40x/0.75 the 162 nm pixel samples EGFP finely enough but DAPI's shorter light too coarsely.
+    Read at the start view only, without clicking a tab: switching lenses or tabs here made later tab tests flaky."""
+    app.tab("Settings")
+    _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
+    app.wait(lambda: _sampling(app, "EGFP") == "fine enough", CHANGE_S, "the 40x pixel fine enough for EGFP")
+    text = _details(app)
+    assert all(row in text for row in ("Resolution (Rayleigh, 0.61 λ/NA)", "In-focus depth", "Pixel against Nyquist"))
+    assert "EGFP 0.42 µm (522 nm, NA 0.75)" in " ".join(text.split())  # the start lens, 40x / 0.75
+    assert (_sampling(app, "DAPI") or "").endswith("too coarse: finer detail is lost")
+
+
 def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
     """Issue #151: light damage of live cells is simulated whatever the photobleaching switch says; while
     it is off, the warning says so. 0.05 mW at 40x: damage ~80 s away, within the warning's lead."""
