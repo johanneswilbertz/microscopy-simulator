@@ -1002,6 +1002,13 @@ SCAN_DIRECTIONS = {False: "one way", True: "both ways"}
 SCAN_PIXEL_READOUT = (
     "Pixel at the sample **{pixel_nm:.0f} nm**, field {field_um:.0f} µm (zoom {zoom:g}x). The {objective} "
     "needs pixels of at most {nyquist_nm:.0f} nm for {window_nm:.0f} nm light (Nyquist): {verdict}.")
+# Details, "Pixel against Nyquist" row (U8): the binned pixel at the sample against each dye's Nyquist pixel
+# lambda / (4 NA) (microscope.ResolutionFacts.verdict); {ratio}: pixel / Nyquist (under) or Nyquist / pixel (over).
+PIXEL_SAMPLING: dict[str, str] = {
+    "under": "{ratio:.1f}x too coarse: finer detail is lost",
+    "good": "fine enough",
+    "over": "{ratio:.1f}x finer than needed: no more detail",
+}
 SCAN_SAMPLING = {
     "under": "the pixels are too coarse for the finest detail; zoom in",
     "good": "fine enough",

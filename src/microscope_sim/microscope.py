@@ -55,7 +55,7 @@ from .confocal import (
     saturation_step,
 )
 from .didactic_help import DEPTH_DETAIL_NOTE
-from .optics import lateral_nyquist_pixel_nm, pixel_size_at_sample_nm
+from .optics import depth_of_field_um, lateral_nyquist_pixel_nm, lateral_resolution_nm, pixel_size_at_sample_nm
 from .photon_budget import (
     excitation_rate_per_s, excitation_rate_through_cube_per_s, focused_peak_irradiance_mw_per_um2, fov_area_um2,
     irradiance_mw_per_um2, irradiance_w_per_cm2,
@@ -159,6 +159,28 @@ class ScanSampling:
     verdict: str  # "under" (pixels too coarse), "good", "over" (finer than half the Nyquist pixel)
 
 
+def sampling_verdict(pixel_nm: float, nyquist_nm: float) -> str:
+    """'under' if the pixel exceeds the Nyquist pixel, 'over' if it is below half of it, else 'good'."""
+    return "under" if pixel_nm > nyquist_nm else ("over" if pixel_nm < nyquist_nm / 2.0 else "good")
+
+
+@dataclass(frozen=True)
+class ResolutionFacts:
+    """U8: what one dye's image (or the lamp light's) can resolve, and how finely the pixels sample it."""
+
+    wavelength_nm: float  # the imaging wavelength (lamp: TRANSMITTED_WAVELENGTH_NM)
+    numerical_aperture: float  # the NA its point spread function uses (ImagingSetup.usable_numerical_aperture)
+    resolution_nm: float  # Rayleigh, 0.61 lambda / NA (optics.lateral_resolution_nm)
+    in_focus_depth_um: float | None  # optics.depth_of_field_um; None on the confocals (the pinhole sets it)
+    pixel_nm: float  # at the sample, binned (point scan: / zoom)
+    nyquist_pixel_nm: float  # lambda / (4 NA) (optics.lateral_nyquist_pixel_nm)
+
+    @property
+    def verdict(self) -> str:
+        """'under', 'good' or 'over' (sampling_verdict)."""
+        return sampling_verdict(self.pixel_nm, self.nyquist_pixel_nm)
+
+
 def scan_sampling(objective_name: str, window_name: str, zoom: float) -> ScanSampling:
     """How finely a zoomed scan samples: pixel = camera pixel / (M zoom), the same 512 pixels across
     field / zoom; Nyquist lambda / (4 NA) at the detection window's centre, with the objective's NA."""
@@ -166,8 +188,8 @@ def scan_sampling(objective_name: str, window_name: str, zoom: float) -> ScanSam
     window_nm = LIGHT_PATHS[window_name].emission_bands_nm[0][0]
     pixel_nm = pixel_size_at_sample_nm(CAMERA_PIXEL_SIZE_UM / zoom, objective.magnification)
     nyquist_nm = lateral_nyquist_pixel_nm(window_nm, objective.numerical_aperture)
-    verdict = "under" if pixel_nm > nyquist_nm else ("over" if pixel_nm < nyquist_nm / 2.0 else "good")
-    return ScanSampling(pixel_nm, IMAGE_SIZE_PX * pixel_nm / 1000.0, nyquist_nm, window_nm, verdict)
+    return ScanSampling(pixel_nm, IMAGE_SIZE_PX * pixel_nm / 1000.0, nyquist_nm, window_nm,
+                        sampling_verdict(pixel_nm, nyquist_nm))
 
 
 def default_channels(specimen_name: str) -> tuple[str, ...]:
@@ -784,6 +806,28 @@ class VirtualMicroscope:
         if self._led_source(settings) is not None:  # one cube for all channels: one detected wavelength
             return detected_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
         return imaging_wavelength_nm(self.fluorophores[label], LIGHT_PATHS[settings.filter_cube_name])
+
+    def resolution_facts(self, settings: AcquisitionSettings) -> dict[str, ResolutionFacts]:
+        """U8, per visible dye (transmitted light: 'Lamp light'): Rayleigh resolution at its imaging
+        wavelength and the NA its PSF uses, the widefield in-focus depth (with the lens medium's index),
+        and the binned pixel at the sample against the Nyquist pixel."""
+        objective = OBJECTIVES[settings.objective_name]
+        lens_index = (self.lens_medium(settings) or objective.immersion).refractive_index
+        pixel_um = self.sensor_pixel_um(settings) * settings.binning
+        confocal = settings.point_scan or settings.model.disk_unit is not None
+        waves = ({"Lamp light": TRANSMITTED_WAVELENGTH_NM} if settings.transmitted else
+                 {label: self.imaging_wavelength_nm(settings, label) for label in self.visible_dyes(settings)})
+        facts = {}
+        for label, wavelength_nm in waves.items():
+            na = ImagingSetup(objective, wavelength_nm, lens_medium=self.lens_medium(settings),
+                              sample_index=self.specimen(settings.specimen_name).medium.refractive_index,
+                              ).usable_numerical_aperture
+            depth_um = None if confocal else depth_of_field_um(wavelength_nm, na, lens_index, objective.magnification,
+                                                              pixel_um)
+            facts[label] = ResolutionFacts(wavelength_nm, na, lateral_resolution_nm(wavelength_nm, na), depth_um,
+                                           pixel_size_at_sample_nm(pixel_um, objective.magnification),
+                                           lateral_nyquist_pixel_nm(wavelength_nm, na))
+        return facts
 
     def own_channel(self, settings: AcquisitionSettings, label: str) -> bool:
         """True if this light path shows the dye in one of its own channels, not as bleed-through.
