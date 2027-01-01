@@ -48,8 +48,11 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   (`stage_box`, `thumbnails_box`). `tests/test_app_wiring.py` checks nothing a student sets is
   downstream of `stage_view`.
 - **Widgets that get clicked must not be rebuilt (PR #97):** a click on its way to a replaced widget is
-  lost. The control tab bar is rebuilt only when the microscope changes (to call the camera tab
-  "Detector" on the point scan); the open page survives in `open_control_page`. The Acquire button is
+  lost. The control tab bar (`TabBar`, an anywidget) is made once and never rebuilt: a microscope
+  change only renames its tabs (`labels`; "Detector" on the point scan), and the open page is its
+  `value`. A marimo tab bar rebuilt with the microscope lost the race with a tab clicked meanwhile:
+  Python got the click, but the page drew the new bar with the old tab open (bar on Settings, page
+  on Objective; ~1 switch in 5 in a stress test, 2026-12-31). The Acquire button is
   made once; its status is a LiveHtml line updated in place.
 - **Live image size (B6):** Python renders on the 512 px grid; the StageView widget scales in the
   browser. Never read the shown size back into Python (it would re-run the frame cell).

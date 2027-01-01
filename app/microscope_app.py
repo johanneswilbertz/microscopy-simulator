@@ -1014,26 +1014,69 @@ def _(anywidget, mo, traitlets):
 
 
 @app.cell
-def _():
-    # Which control page is open, kept across a rebuild of the tab bar (a plain dict: setting it
-    # re-runs nothing). The panel cell writes it whenever a tab is clicked.
-    open_control_page = {"page": "Settings"}
-    return (open_control_page,)
+def _(anywidget, mo, traitlets):
+    class TabBar(anywidget.AnyWidget):
+        """The control panel's tab bar, made once and never rebuilt. A marimo tab widget had to be
+        rebuilt when the microscope changed (the point scan calls its camera tab "Detector"); a tab
+        clicked while Python was busy then reached Python, but the page drew the new bar with the
+        old tab open: the bar showed one tab and the panel another. Here Python only renames tabs
+        (`labels`, [[page, label]]); `value` is the open page, set by a click or the arrow keys."""
+
+        _esm = r"""
+        function render({ model, el }) {
+          const bar = document.createElement("div");
+          bar.setAttribute("role", "tablist");
+          bar.dataset.msControls = "yes";  // the control panel's bar (the browser tests wait for its page)
+          bar.style.cssText = "display:inline-flex;gap:2px;padding:4px;border-radius:8px;background:#f1f5f9;"
+            + "font:500 14px sans-serif;flex-wrap:wrap";
+          const choose = (page) => { if (model.get("value") !== page) { model.set("value", page); model.save_changes(); } };
+          const draw = () => {
+            const open = model.get("value");
+            bar.replaceChildren(...model.get("labels").map(([page, label], i, all) => {
+              const tab = document.createElement("button");
+              const on = page === open;
+              tab.type = "button";
+              tab.textContent = label;
+              tab.setAttribute("role", "tab");
+              tab.setAttribute("aria-selected", on ? "true" : "false");
+              tab.tabIndex = on ? 0 : -1;
+              tab.style.cssText = "border:0;border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit;"
+                + (on ? "background:#fff;color:#111827;box-shadow:0 1px 2px rgba(0,0,0,.12)"
+                      : "background:transparent;color:#6b7280");
+              tab.addEventListener("click", () => choose(page));
+              tab.addEventListener("keydown", (e) => {  // Left / Right move between tabs (WAI-ARIA tabs)
+                const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+                if (!step) return;
+                e.preventDefault();
+                choose(all[(i + step + all.length) % all.length][0]);
+                setTimeout(() => bar.querySelector("[aria-selected=true]")?.focus(), 0);
+              });
+              return tab;
+            }));
+          };
+          draw();
+          model.on("change:labels", draw);
+          model.on("change:value", draw);
+          el.appendChild(bar);
+        }
+        export default { render };
+        """
+        labels = traitlets.List([]).tag(sync=True)
+        value = traitlets.Unicode("Settings").tag(sync=True)
+
+    # The pages; the point-scanning confocal calls its camera page "Detector" (C1a). Six tabs did not fit.
+    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z & time")
+    control_tabs = mo.ui.anywidget(TabBar(labels=[[name, name] for name in CONTROL_TABS], value=CONTROL_TABS[0]))
+    return CONTROL_TABS, control_tabs
 
 
 @app.cell
-def _(microscope_menu, mo, open_control_page, presets):
-    # The control tab bar, rebuilt only when the microscope changes; the open tab's page is shown
-    # below it. A tab widget rebuilt with its pages (every time a control changed) lost
-    # clicks that came while Python was still busy: the click went to the replaced
-    # widget, and the panel stayed on, or later jumped to, another tab. The point-scanning
-    # confocal calls its camera page "Detector" (C1a); the page keys stay CONTROL_TABS.
-    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z & time")  # six tabs did not fit the panel
+def _(CONTROL_TABS, control_tabs, microscope_menu, presets):
+    # The tab labels follow the microscope; the tab bar itself is never rebuilt (TabBar).
     _point_scan = presets.MICROSCOPES[microscope_menu.value].scan_head is not None
     control_tab_labels = {name: "Detector" if name == "Camera" and _point_scan else name for name in CONTROL_TABS}
-    control_tabs = mo.ui.tabs({label: mo.Html("") for label in control_tab_labels.values()},
-                              value=control_tab_labels[open_control_page["page"]])
-    return CONTROL_TABS, control_tab_labels, control_tabs
+    control_tabs.widget.labels = [[name, label] for name, label in control_tab_labels.items()]
+    return (control_tab_labels,)
 
 
 @app.cell
@@ -2422,13 +2465,16 @@ def _(
 
 
 @app.cell
-def _(CONTROL_TABS, control_tab_labels, control_tabs, mo, open_control_page, panel_pages, panel_strip):
+def _(CONTROL_TABS, control_tabs, html, mo, panel_pages, panel_strip):
     # The open control tab's page below the tab bar (re-runs when a tab is clicked).
     if set(panel_pages) != set(CONTROL_TABS):
         raise ValueError(f"control tab pages {sorted(panel_pages)} do not match the tab bar {CONTROL_TABS}")
-    _page = {label: name for name, label in control_tab_labels.items()}.get(control_tabs.value, CONTROL_TABS[0])
-    open_control_page["page"] = _page
-    panel = mo.vstack([panel_strip, control_tabs, panel_pages[_page]], gap=0.6)
+    _page = control_tabs.widget.value if control_tabs.widget.value in CONTROL_TABS else CONTROL_TABS[0]
+    # The tab bar answers a click at once, the page when Python is free: the label on the page says
+    # which tab it belongs to (the browser tests wait for it).
+    _label = dict(map(tuple, control_tabs.widget.labels)).get(_page, _page)
+    _shown_page = mo.Html(f'<div data-ms-page="{html.escape(_label)}">{panel_pages[_page].text}</div>')
+    panel = mo.vstack([panel_strip, control_tabs, _shown_page], gap=0.6)
     return (panel,)
 
 

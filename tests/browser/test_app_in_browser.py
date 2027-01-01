@@ -606,17 +606,22 @@ def test_the_camera_gain_mode_behind_show_all_resets_with_the_microscope(app):
 
 def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
     """A tab clicked while Python is still busy (here rebuilding the controls for another
-    microscope) stays open. Before, the redraw already under way showed the old tab, and a
-    later redraw could jump to yet another one (the B9 and B14 tests failed this way in CI)."""
+    microscope) stays open, the bar and the page agreeing. Before, the redraw already under way
+    showed the old tab, and a later redraw could jump to yet another one (the B9 and B14 tests
+    failed this way in CI); then a tab bar rebuilt with the microscope could show Settings over
+    the Objective page (fixed by the never-rebuilt TabBar; one switch in ~5 failed before)."""
     medium = HELP["immersion"].label
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
-    before = app.image_signature()
-    app.select("Microscope", presets.LED_MICROSCOPE)  # Python is busy for a few seconds now
-    app.tab("Objective")  # clicked at once, while it works
-    app.settle(before, PREPARE_S, "the other microscope")
-    app.wait(lambda: "Objective" in app.open_tabs(), CHANGE_S, "the Objective tab to be open after the redraw")
-    app.selected(medium)  # its controls are shown
+    scopes = (presets.LED_MICROSCOPE, presets.TEACHING_MICROSCOPE)
+    for k, tab in enumerate(("Objective", "Light", "Camera", "Objective")):
+        app.tab("Settings")
+        before = app.image_signature()
+        app.select("Microscope", scopes[k % 2])  # Python is busy for a few seconds now
+        app.tab(tab)  # clicked at once, while it works
+        app.settle(before, PREPARE_S, f"the other microscope ({k})")
+        app.wait(lambda: tab in app.open_tabs(), CHANGE_S, f"the {tab} tab to be open after the redraw ({k})")
+    app.selected(medium)  # the Objective page's controls are shown under the Objective tab
     app.tab("Settings")
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
 
