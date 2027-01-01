@@ -774,6 +774,7 @@ def _(anywidget, mo, traitlets):
 
     # Not student controls: the parts of the page that change with every frame.
     live_notes = mo.ui.anywidget(LiveHtml())
+    live_lens = mo.ui.anywidget(LiveHtml())  # U7: the objective and microscope, above the image
     live_details = mo.ui.anywidget(LiveHtml())
     live_readout = mo.ui.anywidget(LiveHtml())
     live_zstack = mo.ui.anywidget(LiveHtml())  # Z-stack cost table and warnings
@@ -782,8 +783,8 @@ def _(anywidget, mo, traitlets):
     live_acquire = mo.ui.anywidget(LiveHtml())  # under Acquire: what a click records now, or why not
     live_results_info = mo.ui.anywidget(LiveHtml())  # Results tab: histogram, notes, settings table
     return (
-        live_acquire, live_details, live_notes, live_readout, live_results, live_results_info, live_timelapse,
-        live_zstack,
+        live_acquire, live_details, live_lens, live_notes, live_readout, live_results, live_results_info,
+        live_timelapse, live_zstack,
     )
 
 
@@ -1027,8 +1028,8 @@ def _(anywidget, mo, traitlets):
           const bar = document.createElement("div");
           bar.setAttribute("role", "tablist");
           bar.dataset.msControls = "yes";  // the control panel's bar (the browser tests wait for its page)
-          bar.style.cssText = "display:inline-flex;gap:2px;padding:4px;border-radius:8px;background:#f1f5f9;"
-            + "font:500 14px sans-serif;flex-wrap:wrap";
+          bar.style.cssText = "display:inline-flex;gap:0;padding:4px;border-radius:8px;background:#f1f5f9;"
+            + "font:14px sans-serif;flex-wrap:wrap";  // one line in the 360 px panel, as marimo's tabs
           const choose = (page) => { if (model.get("value") !== page) { model.set("value", page); model.save_changes(); } };
           const draw = () => {
             const open = model.get("value");
@@ -1040,7 +1041,7 @@ def _(anywidget, mo, traitlets):
               tab.setAttribute("role", "tab");
               tab.setAttribute("aria-selected", on ? "true" : "false");
               tab.tabIndex = on ? 0 : -1;
-              tab.style.cssText = "border:0;border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit;"
+              tab.style.cssText = "border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit;"
                 + (on ? "background:#fff;color:#111827;box-shadow:0 1px 2px rgba(0,0,0,.12)"
                       : "background:transparent;color:#6b7280");
               tab.addEventListener("click", () => choose(page));
@@ -1096,8 +1097,10 @@ def _(
 
     display_controls = mo.ui.dictionary({
         "hilo_lut": mo.ui.dropdown(options=list(HILO_OPTIONS), value=HILO_OFF, label=HELP["hilo_lut"].label),
-        "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
     })
+    # U6: the hints switch sits in the page header, apart from the image display: switching it
+    # redraws the page with or without help cards, never the image.
+    didactic_hints = mo.ui.switch(value=True, label=HELP["didactic_hints"].label)
     # The camera image doubles as the XY stage control (drag to move).
     stage_view = mo.ui.anywidget(StageView(stage_limit_um=microscope.stage_limit_um(list(SPECIMEN_FACTORIES)[0]),
                                            channel=frame_channel_name))
@@ -1123,7 +1126,7 @@ def _(
     # frame. It is on the page (and ticks) only while such a sample is shown with the shutter open.
     live_timer = mo.ui.refresh(options=[0.25], default_interval=0.25)
     return (
-        current_focus_um, display_controls, focus_drive, idle_timer, levels_from_image, live_timer,
+        current_focus_um, didactic_hints, display_controls, focus_drive, idle_timer, levels_from_image, live_timer,
         manual_range_label, stage_box, stage_view,
     )
 
@@ -2220,7 +2223,7 @@ def _(
                 'aria-expanded="false">i</button>')
         return mo.Html(f'<div class="ms-help">{element.text}{info}<div class="ms-card">{card}</div></div>')
 
-    hints_on = display_controls["didactic_hints"].value
+    hints_on = didactic_hints.value
 
     def _item(key):
         return with_help(key, controls[key] if key in controls else display_controls[key], hints_on)
@@ -2406,7 +2409,7 @@ def _(
     _tab_contents = {
         # Settings: what the sample is and how the simulator behaves (practice switches).
         "Settings": mo.vstack([with_help("specimen", specimen_menu, hints_on), *_specimen_note, with_help("microscope", microscope_menu, hints_on), with_help("photobleaching", photobleaching, hints_on),
-                               _item("didactic_hints"), with_help("show_all", show_all, hints_on)], gap=1.1),
+                               with_help("show_all", show_all, hints_on)], gap=1.1),
         # A drop bridges only a short gap (aberrations.medium_at_lens): a long-distance lens works in air.
         "Objective": mo.vstack([_turrets, _greyed(
             with_help("immersion", immersion, hints_on), _objective.working_distance_mm <= presets.MAX_IMMERSION_BRIDGE_MM,
@@ -2485,8 +2488,8 @@ def _(
     excitation_band_edges_nm,
     PHOTOTOXICITY_WARNINGS, PREVIEW_NOTE, SHUTTER_CLOSED_NOTE, WAIT_MESSAGES, display_clipping,
     acquisitions, display_limits, display_range, frames_adu, manual_range_label, help_css, hints_on, histogram_view, live_details,
-    live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout, settings,
-    shutter_open, with_help, bleaching_on,
+    live_lens, live_notes, live_readout, microscope, mo, multi_channel, phototox_status, preview_reasons, presets, readout,
+    settings, shutter_open, with_help, bleaching_on, html,
 ):
     # Everything that changes with each frame, shown in place (LiveHtml), below
     # the image: nothing above the image may change height, or it would move.
@@ -2573,6 +2576,11 @@ def _(
             title=_title.format(**_names), explanation=_explanation.format(**_names),
         )), kind="info").text
     live_notes.widget.html = help_css + _warning
+    # U7: which lens made this image, as on the nosepiece; one line, so the image never moves.
+    live_lens.widget.html = (
+        '<div style="font:13px sans-serif;color:#374151;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+        f'<b>{html.escape(settings.objective_name)}</b> · {html.escape(settings.microscope_name)}</div>'
+    )
     live_details.widget.html = help_css + with_help("histogram", histogram_view, hints_on).text
     live_readout.widget.html = (
         '<details data-key="details" style="margin-top:10px"><summary style="cursor:pointer;'
@@ -2929,8 +2937,8 @@ def _(duration_text, interval_text, mo):
 
 @app.cell
 def _(
-    display_panel, get_results, get_tab_switch, help_css, hints_on, live_details, live_notes, live_readout, mo,
-    panel, report_problem, results_panel, stage_box, thumbnails_box, view_tab, with_help,
+    didactic_hints, display_panel, get_results, get_tab_switch, help_css, hints_on, live_details, live_lens, live_notes,
+    live_readout, mo, panel, report_problem, results_panel, stage_box, thumbnails_box, view_tab, with_help,
 ):
     # The page layout: built once (and when a control panel changes), never per frame.
     # Three parts, left to right (L1): set up and acquire (the 360 px panel), the image, and
@@ -2954,7 +2962,10 @@ def _(
     .ms-image-column svg { max-width: 100%; height: auto; }
     .ms-header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
       flex-wrap: wrap; margin: 0 0 14px 0; max-width: 1630px; }
-    .ms-report .ms-card { left: auto; right: 0; }  /* the header's right edge: open the card to the left */
+    .ms-tools { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+    .ms-tools .ms-card { left: auto; right: 0; }  /* the header's right edge: open the cards to the left */
+    .ms-image-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .ms-image-top > * { min-width: 0; }
     .ms-tab-row { display: flex; flex-direction: column; gap: 12px; }
     .ms-image-part, .ms-review { width: 100%; max-width: 800px; min-width: 0; }
     @media (min-width: 1280px) {
@@ -2971,7 +2982,8 @@ def _(
     # Each tab carries the page styles: tab contents are rendered apart from the page (shadow DOM).
     _live = mo.Html(
         help_css + _css + '<div class="ms-tab-row"><div class="ms-image-part">'
-        + f'<div class="ms-pinned">{_drag_hint.text}{stage_box["view"].text}<div class="ms-notes">{live_notes.text}</div></div>'
+        + f'<div class="ms-pinned"><div class="ms-image-top">{_drag_hint.text}{live_lens.text}</div>'
+        + f'{stage_box["view"].text}<div class="ms-notes">{live_notes.text}</div></div>'
         + '</div><div class="ms-review">'
         + with_help("live_thumbnails", thumbnails_box["live"], hints_on).text
         + live_details.text
@@ -2990,7 +3002,8 @@ def _(
     mo.Html(
         help_css + _css
         + '<div class="ms-header"><div style="font-size:1.7em;font-weight:600">Microscopy simulator</div>'
-        + f'<div class="ms-report">{with_help("report_problem", report_problem, hints_on).text}</div></div>'
+        + f'<div class="ms-tools">{with_help("didactic_hints", didactic_hints, hints_on).text}'
+        + f'{with_help("report_problem", report_problem, hints_on).text}</div></div>'
         + '<div class="ms-layout" style="display:flex;flex-wrap:wrap;gap:28px;align-items:stretch">'
         + f'<div style="flex:0 0 360px;max-width:360px;align-self:flex-start">{panel.text}</div>'
         + '<div class="ms-image-column" style="flex:1 1 520px;min-width:320px;max-width:1242px">'
