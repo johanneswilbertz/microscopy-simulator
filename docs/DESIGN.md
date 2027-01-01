@@ -52,8 +52,13 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   change only renames its tabs (`labels`; "Detector" on the point scan), and the open page is its
   `value`. A marimo tab bar rebuilt with the microscope lost the race with a tab clicked meanwhile:
   Python got the click, but the page drew the new bar with the old tab open (bar on Settings, page
-  on Objective; ~1 switch in 5 in a stress test, 2026-12-31). The Acquire button is
+  on Objective; ~1 switch in 5 in a stress test, 2026-12-31). The bar answers a click at once and the
+  page follows when Python is free: each page carries `data-ms-page` (its tab's label), which the
+  browser driver's `tab()` waits for. The Acquire button is
   made once; its status is a LiveHtml line updated in place.
+- **Header and lens line (U6, U7):** the `didactic_hints` switch is its own control in the page header
+  (`.ms-tools`, cards open to the left); the line above the live image is a LiveHtml (`live_lens`) set
+  with each frame, one line high with an ellipsis, so the image never moves.
 - **Live image size (B6):** Python renders on the 512 px grid; the StageView widget scales in the
   browser. Never read the shown size back into Python (it would re-run the frame cell).
 - **Live image painted on the page (#153 step 4):** the live image and its thumbnails are canvases.

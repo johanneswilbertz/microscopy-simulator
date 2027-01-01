@@ -15,15 +15,15 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-31 on computer B.*
+*Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #177 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #180 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8).
-- **Open branches:** `feat/u10-accessibility` (U10 with D3, PR #179); `fix/tab-race` (the tab bar race, on top of it).
-- **Next:** ask the user: C2b, C3, U6, U7.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix).
+- **Open branch:** `feat/u6-u7-header-lens-label` (U6, U7).
+- **Next:** ask the user: C2b, C3, or the speed items (U16, U14/U15).
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1031 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1038 passed, 5 skipped (~17-20 min); browser 51 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -190,8 +190,9 @@ Phase 3 (education, guided challenges) comes last.
 
 ### 3.3 Backlog: UI and accessibility
 
-- [ ] **U6** Didactic-hints toggle in the header (SPEC); revisit grouping with the confocal controls.
-- [ ] **U7** The objective's name next to the image (ask whether still wanted).
+- [x] **U6** The Didactic-hints switch is in the page header, next to *Report a problem*; Settings keeps
+  specimen, microscope, photobleaching and *Show all* (the confocal controls stay grouped on their tabs).
+- [x] **U7** The objective and the microscope are named above the live image (user, 2027-01-01).
 - [x] **U8** Details show the Rayleigh resolution, the in-focus depth and the pixel against Nyquist per dye
   (user, 2026-12-30: Rayleigh 0.61 λ/NA, Details only; DESIGN §2.1).
 - [x] **U17** Shorter tooltips (user, 2026-12-30): every help entry at most 500 characters, short sentences,
@@ -373,14 +374,14 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 - C3: is one app with a chooser acceptable (DESIGN §5.3)?
 - Specimen refractive indices: cells in medium 1.36? bead slide in mountant 1.52 or water 1.33?
-- U7 (objective name next to the image).
 - The LED power at the sample: a measurement would replace the ×4 estimate (P10).
 
 ## 8. Done (one line each, newest first)
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
-- **Tab-race fix** (2026-12-31): the control tab bar is made once (TabBar); a tab clicked during a microscope change stays open.
+- **U6 + U7** (2027-01-01): hints switch in the header; objective and microscope named above the image.
+- **Tab-race fix** (2026-12-31, #180): the control tab bar is made once (TabBar); a tab clicked during a microscope change stays open.
 - **U10 accessibility + D3** (2026-12-31, #179): keyboard and touch help cards, knob aria values, safe Hi/Lo, Cy5 magenta.
 - **U8 resolution readouts** (2026-12-30, #178): Details rows for resolution, in-focus depth and Nyquist.
 - **U17 shorter tooltips** (2026-12-30, #177): every help entry at most 500 characters (was < 700), easier cards.

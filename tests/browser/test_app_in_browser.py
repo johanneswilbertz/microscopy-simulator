@@ -332,6 +332,25 @@ def test_help_cards_open_from_the_keyboard_and_pin_on_touch(app):
     assert app.js("deepAll('.ms-help.ms-pin').length") == 0
 
 
+def test_the_header_holds_the_hints_switch_and_the_image_names_its_lens(app):
+    """U6: the Didactic hints switch is in the page header, not in a control tab, and turns every help card
+    off and on. U7: the line above the live image names the objective and the microscope."""
+    hints = HELP["didactic_hints"].label
+    app.wait(lambda: "40x / 0.75 Dry · " + presets.TEACHING_MICROSCOPE in app.text(), CHANGE_S, "the lens above the image")
+    inside = (f"(()=>{{const s=control({json.dumps(hints)}, 'input[type=checkbox], [role=checkbox], [role=switch]')[0];"
+              " const h=deepAll('.ms-tools')[0]; if(!s||!h) return false; const a=s.getBoundingClientRect(),"
+              " b=h.getBoundingClientRect(); return a.top>=b.top-1 && a.bottom<=b.bottom+1})()")
+    app.wait(lambda: app.js(inside), CHANGE_S, "the hints switch in the page header")
+    cards = "deepAll('.ms-card').length"
+    assert app.js(cards) > 10
+    try:
+        app.checkbox(hints, False)
+        app.wait(lambda: app.js(cards) == 0, CHANGE_S, "no help cards with the hints off")
+    finally:
+        app.checkbox(hints, True)
+    app.wait(lambda: app.js(cards) > 10, CHANGE_S, "the help cards back")
+
+
 def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
     """Issue #151: light damage of live cells is simulated whatever the photobleaching switch says; while
     it is off, the warning says so. 0.05 mW at 40x: damage ~80 s away, within the warning's lead."""
@@ -522,6 +541,9 @@ def test_the_point_scanning_confocal_has_a_detector_tab_and_its_pinhole(app):
     _choose(app, "Microscope", presets.LSCM_MICROSCOPE, PREPARE_S)
     app.wait(lambda: lamp_reason in app.text(), CHANGE_S, "the point scan's reason for no transmitted light")
     app.tab("Detector")
+    rows = app.js("(()=>{const t=deepAll('[role=tablist]').find(b=>b.dataset.msControls==='yes');"
+                  " return new Set([...t.children].map(c=>Math.round(c.getBoundingClientRect().top))).size})()")
+    assert rows == 1, "the control tabs fit on one line, also with the longer Detector label"
     app.wait(lambda: "Frame time" in app.text() and LSCM_GREYED_OUT_REASONS["binning"][:30] in app.text(),
              CHANGE_S, "the Detector page with the frame time and the greyed binning")
     app.tab("Light")
