@@ -53,7 +53,7 @@ Doing this on a real microscope takes booked instrument time, expensive samples 
 - **How to operate a microscope:** focusing, choosing the right objective and immersion medium, moving the stage, setting light power and exposure time, and matching the condenser to the objective for phase contrast and DIC.
 - **How to weigh trade-offs:** detail vs. field of view, bright image vs. sample damage, speed vs. noise, one color at a time vs. all at once, and fine $Z$ steps vs. light dose.
 
-Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*. The goal is to offer this in three complexity categories for novice, intermediate, and advanced users.
+Planned **guided challenges** will set concrete goals, such as *"Image a 3-color sample without bleed-through or saturation"* or *"Find the mitotic spindle without bleaching it"*. They will be offered for three groups (beginner, experienced, advanced) and designed around the essential microscope components and concepts behind high-quality, reproducible images, such as the difference between magnification and resolution and the trade-offs made while imaging.
 
 ---
 
