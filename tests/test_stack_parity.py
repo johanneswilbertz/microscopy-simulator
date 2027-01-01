@@ -5,6 +5,9 @@ its sums. A stack sums its images in one pass (stack_sums.py); the live view sum
   view's path, `mean_photon_image`, without the stack's summed images), within 1e-4 of the image peak.
   The bead block is compared with a finer band cutoff in both engines (BAND_CONTRAST 1e-6): at 1e-3
   the two orders keep a different share of the beads' weak high frequencies (~1 % of the peak).
+  Tissue (worm, zebrafish, leaf) uses the looser TISSUE_BAND_CONTRAST 1e-2 (U14, faster deep views), and
+  the two orders differ by up to ~0.1 % of the peak there (leaf 40x water 1.2e-3, zebrafish 10x 8e-4):
+  TISSUE_TOLERANCE, far below a visible change.
   Noisy frames are never compared:
   numpy's Poisson sampler draws a varying number of random values, so a tiny change reshuffles all
   later noise;
@@ -29,6 +32,7 @@ from microscope_sim.zstack import ZStackPlan, ZStackRecorder, z_step_settle_s
 BEAD_BLOCK = "Thick bead block, 100 µm gel (DAPI, EGFP, mCherry)"
 TEACHING, DISK, SCAN = "Teaching microscope", "Spinning disk (CSU-W1 type)", "Point-scanning confocal (LSM type)"
 TOLERANCE = 1e-4  # of the image peak
+TISSUE_TOLERANCE = 2e-3  # of the image peak, tissue at TISSUE_BAND_CONTRAST (module notes)
 N_PLANES, STEP_UM = 3, 0.35  # 0.35 um: planes on and between the focus lattice of every lens
 
 BOTTOM_UM = 10.0  # stack bottom, um of focus travel
@@ -97,9 +101,10 @@ def test_stack_planes_equal_single_frames(specimen, objective, microscope_name, 
                for label in microscope.exact_dyes(settings)), "not the thick-specimen engine"
     pairs = _record_with_references(microscope, stack, bleach=True)
     assert len(pairs) == N_PLANES
+    tolerance = TOLERANCE if specimen == BEAD_BLOCK else TISSUE_TOLERANCE
     for recorded, single in pairs:
         assert single.max() > 0
-        assert np.abs(recorded - single).max() <= TOLERANCE * single.max()
+        assert np.abs(recorded - single).max() <= tolerance * single.max()
 
 
 def test_two_colour_stack_planes_equal_single_frames():
@@ -109,7 +114,7 @@ def test_two_colour_stack_planes_equal_single_frames():
                                     bleach=True)
     assert len(pairs) == 2 * N_PLANES
     for recorded, single in pairs:
-        assert np.abs(recorded - single).max() <= TOLERANCE * single.max()
+        assert np.abs(recorded - single).max() <= TISSUE_TOLERANCE * single.max()
 
 
 @pytest.mark.parametrize("bleach", [True, False])

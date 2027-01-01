@@ -122,6 +122,11 @@ DEPTH_DETAIL_TOTAL_MB = 600.0  # all dyes on screen together (B22d: 3 dyes at 67
 # 63x, DAPI cut on its strong side; 3 x 200 MB keeps the browser's predicted peak ~2.3 GB, warning at 3 GB)
 DEPTH_DETAIL_MIN_PER_DYE_MB = 60.0  # each dye's share never less (many dyes)
 BAND_CONTRAST = 1e-3  # a near plane's spectrum is kept up to where its OTF falls below this (0.005: 63x images 2.8 % off)
+# Tissue without beads or point clouds (worm, zebrafish, leaf): a looser cut, so the planes of a deep
+# near window need narrower bands and can be drawn on coarser grids (U14; user 2027-01-01: some accuracy
+# for speed in thick samples). Deep 63x views within 0.3 % of the peak; at 1e-2 faint beads in the bead
+# block lost ~25 % of their peak (visible), so specimens with beads or point clouds keep BAND_CONTRAST.
+TISSUE_BAND_CONTRAST = 1e-2
 MAX_COARSE_FACTOR = 20
 MAX_HALF_WIDTH_UM = 120.0  # B22: a dry 10x into water blurs 1.33x slower per um; 40 um found no split
 HALF_WIDTH_SEARCH_STEP = 0.15  # relative step of the search for W
@@ -137,6 +142,12 @@ CHUNK_PLANES = 8  # near planes drawn and transformed at once
 # (up to the full band): drawing it is the slow part, and a stack or focus moving through a deep
 # specimen widens every chunk step by step (measured: ~10 redraws per chunk at 63x, 60-80 um deep).
 CHUNK_BAND_GROWTH = 2.0
+# A near-window chunk whose band reaches at most this fraction of a coarser grid's Nyquist frequency is
+# drawn on that grid (q x q fewer pixels), as the haze is (`_coarse_spectra`); only its aliasing differs
+# from the fine drawing (<= 0.01 % of the peak in deep 63x tissue views, U14); tissue only, as
+# TISSUE_BAND_CONTRAST. At 0.5 a Z-stack and the live view, which may draw a chunk at different bands
+# (one coarse, one fine), differed by up to 0.6 % of the peak at 10x; at 0.25 by <= 0.12 %. None: fine.
+NEAR_COARSE_BAND_FRACTION: float | None = 0.25
 COARSE_BLOCK_PLANES = 32  # coarse haze planes drawn and transformed at once (limits temporary memory)
 EXACT_MEMORY_LIMIT_MB = 400.0  # thinner specimens keep the exact imager (imaging.py)
 # Thick specimens keep the exact imager only while it is this cheap; above, the cheaper of the
@@ -574,6 +585,12 @@ def _add_sub_band(total: np.ndarray, spectrum: np.ndarray, half_otf: np.ndarray)
         total[total.shape[0] - negative:, :band] += spectrum[band:] * half_otf[negative:0:-1]
 
 
+def band_contrast(specimen: Specimen) -> float:
+    """The OTF contrast down to which a near plane's spectrum is kept: TISSUE_BAND_CONTRAST for tissue,
+    BAND_CONTRAST if the specimen holds beads or point clouds (sharp points show a looser cut)."""
+    return BAND_CONTRAST if specimen.beads or specimen.clouds else TISSUE_BAND_CONTRAST
+
+
 def focus_weights(specimen: Specimen):
     """How a thick specimen's frame is interpolated between its focus images (each sums hundreds of
     planes): linearly for tissue (2 images per frame instead of 4: focusing and Z-stacks ~30 % faster,
@@ -611,6 +628,7 @@ class SlabImager:
         self._near_w = near_weight(np.arange(-self._near_reach, self._near_reach + 1) * setup.z_step_um, plan)
         self._chunks: OrderedDict[int, tuple] = OrderedDict()  # chunk -> (band, packed spectra, scales)
         self._center: int | None = None  # focus lattice position the kept chunks serve (last image or prefetch)
+        self._band_contrast = band_contrast(specimen)
         self._need0 = self._step0_bands()
         self._ballistic = detected_ballistic_fraction(
             self.z_planes_um, specimen.scattering_length_um, setup.emission_wavelength_nm,
@@ -650,15 +668,20 @@ class SlabImager:
     def attach_step(self, step: int, optics) -> None:
         """The finished optics (depth_slab.SlabStepOptics) of depth step `step` (>= 1); this imager draws
         the part of its window that fits `detail_limit_mb`."""
-        self._steps[step] = optics.trim(self.detail_limit_mb)
+        self._steps[step] = self.step_window(optics)
         self._forget_point_stamps(step)
+
+    def step_window(self, optics, limit_mb: float | None = None):
+        """The part of a depth step's window (depth_slab.SlabStepOptics) this imager draws: trimmed to its
+        detail limit, bands cut at its specimen's `band_contrast` (live frames and Z-stacks alike)."""
+        return optics.trim(self.detail_limit_mb if limit_mb is None else limit_mb, self._band_contrast)
 
     def set_detail_limit(self, limit_mb: float) -> None:
         """Memory the plane spectra of one depth step's window may take here (the microscope's share per dye
         of DEPTH_DETAIL_BUDGET_MB); attached steps are trimmed again."""
         if limit_mb != self.detail_limit_mb:
             self.detail_limit_mb = limit_mb
-            self._steps = {step: w.optics.trim(limit_mb) for step, w in self._steps.items()}
+            self._steps = {step: self.step_window(w.optics, limit_mb) for step, w in self._steps.items()}
             self._image_cache.clear()
             self._stack_images.clear()
             self._partial = None
@@ -732,10 +755,10 @@ class SlabImager:
 
     def _step0_bands(self) -> np.ndarray:
         """Band each near plane of step 0 needs (offsets -reach..reach): up to the last frequency where
-        its OTF reaches BAND_CONTRAST (plus 2 bins)."""
+        its OTF reaches `band_contrast` (plus 2 bins)."""
         bands = np.empty(2 * self._near_reach + 1, dtype=int)
         for i, m in enumerate(range(-self._near_reach, self._near_reach + 1)):
-            strong = np.flatnonzero(np.abs(self._near_otf(m)[0]) >= BAND_CONTRAST)
+            strong = np.flatnonzero(np.abs(self._near_otf(m)[0]) >= self._band_contrast)
             bands[i] = min(int(strong[-1]) + 3 if strong.size else 1, self._top)
         return bands
 
@@ -904,15 +927,44 @@ class SlabImager:
         fraction (the glow is in the haze); with `exact_beads` this imager's beads are placed exactly."""
         s, dz_um = self.setup, self.setup.z_step_um
         planes_um = self.z_planes_um[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
+        ballistic = self._ballistic[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
+        q = self._near_coarse_factor(band)
+        if q > 1:
+            spectra = self._coarse_chunk(specimen, planes_um, band, q)
+            if exact_beads:
+                self._add_exact_beads(spectra, index * CHUNK_PLANES, q)
+            return spectra * ballistic[:, None, None]
         part = specimen.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um)
         volume = rasterize(part, s.internal_pixel_size_nm, s.internal_padded_size_px, planes_um,
                            include_beads=not self._exact_beads)
         spectra = sfft.rfft2(volume)
         if exact_beads:
             self._add_exact_beads(spectra, index * CHUNK_PLANES)
-        ballistic = self._ballistic[index * CHUNK_PLANES:(index + 1) * CHUNK_PLANES]
         rows = band_row_index(s.internal_padded_size_px, band)
         return spectra[:, rows, :band] * ballistic[:, None, None]
+
+    def _near_coarse_factor(self, band: int) -> int:
+        """The coarsest grid factor q whose Nyquist frequency keeps `band` within NEAR_COARSE_BAND_FRACTION
+        of it (1: draw on the fine grid). Tissue only: drawn coarsely, beads and point clouds alias (a deep
+        bead-block view was up to 2.8 % of the peak off)."""
+        if NEAR_COARSE_BAND_FRACTION is None or self._band_contrast == BAND_CONTRAST:
+            return 1
+        size = self.setup.internal_padded_size_px
+        fits = [q for q in _coarse_factors(size) if band <= NEAR_COARSE_BAND_FRACTION * (size // q) // 2]
+        return max(fits, default=1)
+
+    def _coarse_chunk(self, specimen: Specimen, planes_um: np.ndarray, band: int, q: int) -> np.ndarray:
+        """Band spectra of these planes drawn on the grid q times coarser (in the fine grid's band rows):
+        shifted by (q - 1) / 2 fine pixels and shifted back in Fourier space, as `_coarse_spectra`."""
+        s, dz_um = self.setup, self.setup.z_step_um
+        coarse, pixel_um = s.internal_padded_size_px // q, s.internal_pixel_size_nm / 1000.0
+        shift_um = (q - 1) / 2 * pixel_um
+        part = specimen.within_z(planes_um[0] - 2 * dz_um, planes_um[-1] + 2 * dz_um).translated(-shift_um, -shift_um)
+        rows = band_row_index(coarse, band)
+        fy, fx = sfft.fftfreq(coarse, q * pixel_um)[rows], sfft.rfftfreq(coarse, q * pixel_um)[:band]
+        phase = np.outer(np.exp(-2j * np.pi * fy * shift_um), np.exp(-2j * np.pi * fx * shift_um)).astype(np.complex64)
+        volume = rasterize(part, s.internal_pixel_size_nm * q, coarse, planes_um, include_beads=not self._exact_beads)
+        return sfft.rfft2(volume)[:, rows, :band] * phase
 
     def _chunks_for(self, k: int) -> dict[int, int]:
         """Plane chunks (and the band each needs) of the image at focus lattice position k."""
@@ -948,15 +1000,22 @@ class SlabImager:
                 break
             total -= self._chunks.pop(index)[1].nbytes
 
-    def _add_exact_beads(self, spectra: np.ndarray, first_plane: int) -> None:
-        """Beads at exact sub-pixel positions, shared between planes with cubic weights."""
+    def _add_exact_beads(self, spectra: np.ndarray, first_plane: int, q: int = 1) -> None:
+        """Beads at exact sub-pixel positions, shared between planes with cubic weights. `q`: the spectra are
+        a band of a grid q times coarser (`_coarse_chunk`)."""
         weights = np.zeros((len(self._exact_beads), spectra.shape[0]))
         for i, bead in enumerate(self._exact_beads):
             first, w = cubic_weights(bead.position_um[2] / self.setup.z_step_um - self._plane_lattice[0])
             for plane, value in zip(range(first, first + len(w)), w):
                 if 0 <= plane - first_plane < spectra.shape[0]:
                     weights[i, plane - first_plane] = value
-        add_bead_spectra(spectra, self._exact_beads, weights, self.setup.internal_pixel_size_nm)
+        if q == 1:
+            add_bead_spectra(spectra, self._exact_beads, weights, self.setup.internal_pixel_size_nm)
+            return
+        coarse = self.setup.internal_padded_size_px // q
+        full = np.zeros((spectra.shape[0], coarse, coarse // 2 + 1), dtype=np.complex64)
+        add_bead_spectra(full, self._exact_beads, weights, self.setup.internal_pixel_size_nm * q)
+        spectra += full[:, band_row_index(coarse, spectra.shape[2]), :spectra.shape[2]]
 
     def _plane_spectrum(self, plane: int, band: int) -> np.ndarray:
         """Fine spectrum of one plane for `band` non-negative frequencies (rows `band_row_index`, columns up

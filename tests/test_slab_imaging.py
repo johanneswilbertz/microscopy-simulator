@@ -209,3 +209,25 @@ def test_tissue_frames_blend_two_focus_images_and_point_sources_four():
     assert focus_weights(tissue) is linear_weights
     assert focus_weights(_phantom(setup, 30.0, n_points=10, n_ellipsoids=0)) is cubic_weights
     assert focus_weights(Specimen("beads", beads=(Bead((0.0, 0.0, 5.0), 1000.0),))) is cubic_weights
+
+
+def test_only_tissue_gets_the_looser_band_cut_and_coarse_near_chunks():
+    """U14: deep views of tissue cut near planes at TISSUE_BAND_CONTRAST and draw narrow chunks on coarser
+    grids (faster, <= 0.2 % of the peak); specimens with beads or point clouds keep BAND_CONTRAST and the
+    fine grid (at the looser cut faint beads lost ~25 % of their peak)."""
+    from microscope_sim import slab_imaging
+    from microscope_sim.microscope import VirtualMicroscope, SPECIMEN_FACTORIES
+    m = VirtualMicroscope(seed=0)
+    for name in SPECIMEN_FACTORIES:
+        for label in m.specimen(name).labels:
+            specimen = m.dye_specimen(name, label)
+            expected = (slab_imaging.BAND_CONTRAST if specimen.beads or specimen.clouds
+                        else slab_imaging.TISSUE_BAND_CONTRAST)
+            assert slab_imaging.band_contrast(specimen) == expected
+    assert slab_imaging.TISSUE_BAND_CONTRAST > slab_imaging.BAND_CONTRAST
+    tissue = [n for n in SPECIMEN_FACTORIES if n.startswith(("C. elegans", "Zebrafish", "Arabidopsis"))]
+    assert len(tissue) == 3 and all(slab_imaging.band_contrast(m.dye_specimen(n, l)) == slab_imaging.TISSUE_BAND_CONTRAST
+                                    for n in tissue for l in m.specimen(n).labels)
+    block = next(n for n in SPECIMEN_FACTORIES if n.startswith("Thick bead block"))
+    assert all(slab_imaging.band_contrast(m.dye_specimen(block, l)) == slab_imaging.BAND_CONTRAST
+               for l in m.specimen(block).labels)
