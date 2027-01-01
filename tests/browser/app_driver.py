@@ -145,6 +145,11 @@ json.dumps({"look": view.look, "shape": f["shape"], "data": {n: base64.b64encode
                   f" || t.innerText.trim().startsWith({json.dumps(name + ' (')}))")
         self._click_at(finder, f"the tab {name!r}")
         self.wait(lambda: self.js(f"{finder}.getAttribute('aria-selected')") == "true", 10, f"tab {name!r}")
+        if self.js(f"{finder}.closest('[role=tablist]').dataset.msControls === 'yes'"):
+            # A control tab: its page follows when Python is free (a click made while it was busy,
+            # e.g. at the end of the previous test, may still be on its way).
+            page = f"deepAll('[data-ms-page]').some(p=>p.dataset.msPage==={json.dumps(name)})"
+            self.wait(lambda: self.js(page), 120, f"the {name!r} page under its tab")
 
     def open_tabs(self) -> list[str]:
         """Names of the tabs shown as open (the image's Live / Results and the control panel's)."""

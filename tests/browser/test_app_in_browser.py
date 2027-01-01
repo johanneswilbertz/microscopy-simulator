@@ -24,7 +24,7 @@ import pytest
 from PIL import Image
 
 from app_driver import PREVIEW_TEXT
-from microscope_sim.display import false_color_overlay, to_display_rgb
+from microscope_sim.display import HILO_OFF, HILO_SAFE, false_color_overlay, to_display_rgb
 from microscope_sim import presets
 from microscope_sim.didactic_help import (
     DISK_GREYED_OUT_REASONS, DISPLAY_BLEACHING_NOTE, GREYED_OUT_REASONS, HELP, LSCM_GREYED_OUT_REASONS, MEMORY_HEAVY_NOTE,
@@ -295,6 +295,41 @@ def test_details_show_resolution_depth_and_nyquist(app):
     assert all(row in text for row in ("Resolution (Rayleigh, 0.61 λ/NA)", "In-focus depth", "Pixel against Nyquist"))
     assert "EGFP 0.42 µm (522 nm, NA 0.75)" in " ".join(text.split())  # the start lens, 40x / 0.75
     assert (_sampling(app, "DAPI") or "").endswith("too coarse: finer detail is lost")
+
+
+def _press(app, key: str, code: int) -> None:
+    for kind in ("keyDown", "keyUp"):
+        app.browser.call("Input.dispatchKeyEvent", type=kind, key=key, code=key, windowsVirtualKeyCode=code)
+
+
+_CARD_SHOWN = ("(()=>{const h=deepAll('.ms-help.%s')[0]; const c=h&&h.querySelector(':scope > .ms-card');"
+               " return !!c && getComputedStyle(c).visibility==='visible'})()")
+
+
+def test_help_cards_open_from_the_keyboard_and_pin_on_touch(app):
+    """U10: a help card opens while its control has the keyboard focus (Tab) and Esc closes it; the touch
+    screen's (i) button pins a card open and a second tap closes it; the focus knobs are sliders with their
+    position for screen readers. No tab clicks (see test_details_show_resolution_depth_and_nyquist)."""
+    fine = "deepAll('[role=slider][aria-label=\"Fine focus\"]')[0]"
+    app.wait(lambda: app.js(f"!!{fine}"), CHANGE_S, "the fine focus knob as a slider")
+    shown_um = float(app.js(f"{fine}.getAttribute('aria-valuetext')").split()[0])
+    assert shown_um == pytest.approx(app.focus_um(), abs=0.01)
+    try:
+        for _ in range(40):  # Tab through the page until a control with a help card has the focus
+            _press(app, "Tab", 9)
+            if app.js("deepAll('.ms-help.ms-key').length > 0"):
+                break
+        app.wait(lambda: app.js(_CARD_SHOWN % "ms-key"), 5, "the card of the focused control")
+        _press(app, "Escape", 27)
+        app.wait(lambda: not app.js(_CARD_SHOWN % "ms-key"), 5, "the card closed with Esc")
+    finally:
+        app.js("document.activeElement && document.activeElement.blur()")
+    info = "deepAll('.ms-info')[0]"
+    app.js(f"{info}.click()")
+    app.wait(lambda: app.js(_CARD_SHOWN % "ms-pin"), 5, "the card pinned open")
+    assert app.js(f"{info}.getAttribute('aria-expanded')") == "true"
+    app.js(f"{info}.click()")
+    assert app.js("deepAll('.ms-help.ms-pin').length") == 0
 
 
 def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
@@ -571,17 +606,22 @@ def test_the_camera_gain_mode_behind_show_all_resets_with_the_microscope(app):
 
 def test_a_tab_clicked_while_the_app_is_busy_stays_open(app):
     """A tab clicked while Python is still busy (here rebuilding the controls for another
-    microscope) stays open. Before, the redraw already under way showed the old tab, and a
-    later redraw could jump to yet another one (the B9 and B14 tests failed this way in CI)."""
+    microscope) stays open, the bar and the page agreeing. Before, the redraw already under way
+    showed the old tab, and a later redraw could jump to yet another one (the B9 and B14 tests
+    failed this way in CI); then a tab bar rebuilt with the microscope could show Settings over
+    the Objective page (fixed by the never-rebuilt TabBar; one switch in ~5 failed before)."""
     medium = HELP["immersion"].label
     app.tab("Settings")
     _choose(app, "Specimen", QUICK_SPECIMEN, PREPARE_S)
-    before = app.image_signature()
-    app.select("Microscope", presets.LED_MICROSCOPE)  # Python is busy for a few seconds now
-    app.tab("Objective")  # clicked at once, while it works
-    app.settle(before, PREPARE_S, "the other microscope")
-    app.wait(lambda: "Objective" in app.open_tabs(), CHANGE_S, "the Objective tab to be open after the redraw")
-    app.selected(medium)  # its controls are shown
+    scopes = (presets.LED_MICROSCOPE, presets.TEACHING_MICROSCOPE)
+    for k, tab in enumerate(("Objective", "Light", "Camera", "Objective")):
+        app.tab("Settings")
+        before = app.image_signature()
+        app.select("Microscope", scopes[k % 2])  # Python is busy for a few seconds now
+        app.tab(tab)  # clicked at once, while it works
+        app.settle(before, PREPARE_S, f"the other microscope ({k})")
+        app.wait(lambda: tab in app.open_tabs(), CHANGE_S, f"the {tab} tab to be open after the redraw ({k})")
+    app.selected(medium)  # the Objective page's controls are shown under the Objective tab
     app.tab("Settings")
     _choose(app, "Microscope", presets.TEACHING_MICROSCOPE, PREPARE_S)
 
@@ -714,7 +754,7 @@ def test_the_live_canvas_paints_what_the_display_functions_make(app):
     """#153 step 4: the page paints the raw channels itself. Its pixels must equal
     display.to_display_rgb (grey, Hi/Lo) and display.false_color_overlay (merge)."""
     _assert_canvas_matches_python(app, "one grey channel")
-    app.checkbox(HELP["hilo_lut"].label, True)
+    app.select(HELP["hilo_lut"].label, HILO_SAFE)  # U10: the color-blind-safe colors, painted on the page
     app.wait(lambda: app.painted_frame()[1]["hilo"], CHANGE_S, "Hi/Lo on")
     time.sleep(1.0)
     _assert_canvas_matches_python(app, "grey with Hi/Lo")
@@ -732,7 +772,7 @@ def test_the_live_canvas_paints_what_the_display_functions_make(app):
     _assert_canvas_matches_python(app, f"{first} alone, grey with Hi/Lo")
     app.click_thumbnail(first)
     app.wait(lambda: app.thumbnails()[0]["name"] != "", CHANGE_S, "the merge again")
-    app.checkbox(HELP["hilo_lut"].label, False)
+    app.select(HELP["hilo_lut"].label, HILO_OFF)
     before = app.image_signature()
     app.radio("Acquisition", "Single channel")
     app.settle(before, CHANGE_S, "single channel")

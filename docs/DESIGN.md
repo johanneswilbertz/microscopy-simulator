@@ -48,8 +48,11 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   (`stage_box`, `thumbnails_box`). `tests/test_app_wiring.py` checks nothing a student sets is
   downstream of `stage_view`.
 - **Widgets that get clicked must not be rebuilt (PR #97):** a click on its way to a replaced widget is
-  lost. The control tab bar is rebuilt only when the microscope changes (to call the camera tab
-  "Detector" on the point scan); the open page survives in `open_control_page`. The Acquire button is
+  lost. The control tab bar (`TabBar`, an anywidget) is made once and never rebuilt: a microscope
+  change only renames its tabs (`labels`; "Detector" on the point scan), and the open page is its
+  `value`. A marimo tab bar rebuilt with the microscope lost the race with a tab clicked meanwhile:
+  Python got the click, but the page drew the new bar with the old tab open (bar on Settings, page
+  on Objective; ~1 switch in 5 in a stress test, 2026-12-31). The Acquire button is
   made once; its status is a LiveHtml line updated in place.
 - **Live image size (B6):** Python renders on the 512 px grid; the StageView widget scales in the
   browser. Never read the shown size back into Python (it would re-run the frame cell).
@@ -63,7 +66,11 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
 - **Help cards (tooltips):** `help_css` and `with_help` in the app; 13 px text, 340 px wide (never wider
   than the window), `pointer-events: none`. A card opens below its control; where the window has no
   room below, it opens above (class `ms-up`), set by one page-wide mouseover listener that the
-  LiveHtml widget's script installs once. Tooltip texts: short sentences, one idea per field, a
+  LiveHtml widget's script installs once. U10: the same script opens a card while its control has the
+  keyboard focus from Tab (`ms-key`; not after a mouse click, so cards do not stay over the panel), Esc
+  closes it (`ms-shut`), and on touch screens (`@media (hover: none)`) a small (i) button in each card's
+  wrapper pins it open (`ms-pin`, `aria-expanded`); a tap elsewhere closes it. The focus knobs are
+  `role=slider` with `aria-valuenow`/`aria-valuetext` in µm and the travel as min/max. Tooltip texts: short sentences, one idea per field, a
   trade-off starting with an action, each piece of advice at the control where it is decided.
 - **Quirks:** changing `disabled` recreates a control (use CSS grey-out); `inert` is stripped (use
   opacity + `pointer-events: none`); a control that moves up after a hidden one can render blank (keep
@@ -132,7 +139,12 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
   LED at NA 1.4, i.e. ~3.7 mW at the sample at 40x/0.75 for the 470 nm LED at 100 %, ~3 % of its
   110 mW nominal output (to verify; replace with a measurement at the sample when one exists).
 - **Hi/Lo (P7):** blue marks pixels at or below the camera offset (100 ADU), where the signal is
-  zero; 0 ADU itself is never reached.
+  zero; 0 ADU itself is never reached. U10: a menu (Off / Red / blue / Magenta / cyan, color-blind
+  safe); `display.hilo_colors` gives the pair for Python, the live canvas (`look.hilo`) and the
+  metadata text. Red reads as dark grey to red-weak eyes; magenta stays dark against white and cyan
+  bright against black.
+- **Dye colors (D3):** DAPI blue, GFP green, mCherry and Cy5 magenta (user, 2026-12-31): no red next
+  to green; no specimen labels mCherry and Cy5 together (tested).
 - **Resolution readouts (U8, `microscope.resolution_facts`):** per recorded dye, at its imaging wavelength
   and the NA its PSF uses (`ImagingSetup.usable_numerical_aperture`: an oil lens into the cells' PBS
   1.31, in air 1.0): Rayleigh 0.61 λ/NA (user's choice over Abbe λ/2NA); the widefield depth of field

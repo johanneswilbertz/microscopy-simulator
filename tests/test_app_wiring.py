@@ -89,12 +89,13 @@ def test_moving_the_stage_rebuilds_no_student_control():
 
 
 
-def test_the_control_tab_bar_is_rebuilt_only_with_the_microscope():
-    """The tab bar is rebuilt only when the microscope changes (the point scan calls its camera tab
-    "Detector"): a bar rebuilt by every control change lost tab clicks made while Python was busy."""
-    assert "control_tabs" in _downstream({"microscope_menu"})
-    assert "control_tabs" not in _downstream({"controls", "channel_controls", "stage_view", "specimen_menu",
-                                              "focus_drive", "display_controls"})
+def test_the_control_tab_bar_is_never_rebuilt():
+    """The tab bar is made once (TabBar): a bar rebuilt by a control change lost tab clicks made while
+    Python was busy, and one rebuilt with the microscope (the point scan's "Detector" tab) could show
+    one tab while the panel showed another. A microscope change only renames its tabs."""
+    assert "control_tab_labels" in _downstream({"microscope_menu"})
+    assert "control_tabs" not in _downstream({"microscope_menu", "controls", "channel_controls", "stage_view",
+                                              "specimen_menu", "focus_drive", "display_controls"})
 
 
 def test_a_new_specimen_resets_only_the_channel_cards():

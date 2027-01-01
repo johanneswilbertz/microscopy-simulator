@@ -547,14 +547,16 @@ class Channel:
 CHANNELS: dict[str, Channel] = {
     channel.name: channel
     for channel in (
-        # Blue / green / magenta / red; grey is kept for the transmitted-light channel.
+        # Blue / green / magenta / magenta (D3): no red next to green, which red-green colour-blind
+        # students cannot tell apart. mCherry and Cy5 share magenta: no specimen labels both.
+        # Grey is kept for the transmitted-light channel.
         Channel("DAPI", 405.0, "DAPI (405 / 450-50)", (440.0, 40.0), (0.25, 0.45, 1.0), led_nm=385.0,
                 scan_window_nm=(415.0, 480.0)),
         Channel("GFP", 488.0, "GFP (488 / 525-50)", (521.0, 21.0), (0.0, 1.0, 0.0), led_nm=470.0,
                 scan_window_nm=(495.0, 550.0)),
         Channel("mCherry", 561.0, "mCherry (561 / 610-60)", (607.0, 34.0), (1.0, 0.0, 1.0), led_nm=567.0,
                 scan_window_nm=(570.0, 630.0)),
-        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.15, 0.15), led_nm=625.0,
+        Channel("Cy5", 640.0, "Cy5 (640 / 690-50)", (700.0, 45.0), (1.0, 0.0, 1.0), led_nm=625.0,
                 scan_window_nm=(650.0, 730.0)),
     )
 }

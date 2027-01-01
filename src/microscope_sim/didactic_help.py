@@ -428,12 +428,13 @@ HELP: dict[str, HelpEntry] = {
     ),
     "hilo_lut": HelpEntry(
         label="Hi/Lo LUT",
-        physics="A color table (look-up table, LUT). Saturated pixels (the camera's top value) turn "
-        "red. Pixels at or below the camera offset (~100 grey levels: no light measured) turn blue.",
+        physics="A color table (LUT). Saturated pixels (the camera's top value) turn red. Pixels at or "
+        "below the camera offset (no light measured) turn blue. The color-blind-safe choice uses "
+        "magenta and cyan.",
         image="Red pixels have lost their true brightness. Blue speckle in the background is normal "
         "noise. Blue inside your structures means too little light.",
-        trade_offs="Lower exposure or power until no red remains where you want to measure. Raise "
-        "them if your structures turn blue. Saturation ruins measurements and makes objects look "
+        trade_offs="Lower exposure or power until no red remains where you measure. Raise them if "
+        "your structures turn blue. Saturation ruins measurements and makes objects look "
         "bigger.",
     ),
     "stage_view": HelpEntry(
@@ -456,7 +457,8 @@ HELP: dict[str, HelpEntry] = {
     ),
     "didactic_hints": HelpEntry(
         label="Didactic hints",
-        physics="Shows or hides these explanations when you hover over a control.",
+        physics="Shows or hides these explanations. They open when you hover over a control or reach it "
+        "with the Tab key. On a touch screen, tap the small (i) to pin one open. Esc closes it.",
         image="No effect on the image.",
         trade_offs="Turn hints off once you know the controls.",
     ),

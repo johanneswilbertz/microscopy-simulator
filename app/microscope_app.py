@@ -130,7 +130,7 @@ def _():
     from microscope_sim.display import (
         auto_contrast_limits, display_clipping, false_color_overlay, manual_range_steps_adu,
         scale_bar_label, scale_bar_length_um, snap_range_to_steps, thumbnail_adu, to_display_rgb,
-        TIME_COLOURS_RGB, draw_tracks,
+        TIME_COLOURS_RGB, draw_tracks, HILO_OFF, HILO_OPTIONS, hilo_colors,
     )
     from microscope_sim.microscope import (
         ILLUMINATIONS, SPECIMEN_FACTORIES, AcquisitionSettings, ScanSettings, VirtualMicroscope, default_channels,
@@ -177,7 +177,7 @@ def _():
         RESULTS_TIMELAPSE_NOTE, TIMELAPSE_SLOWER_NOTE, TIMELAPSE_WARNINGS, TimeLapsePlan, TimeLapseRecorder,
         kymograph, kymograph_rows_per_frame, timelapse_cost, timelapse_metadata, timelapse_zip,
         TIME_COLOURS_RGB, TRACKS_VIEW, draw_tracks, find_tracks, TRACKS_MERGE_NOTE, TRACKS_NONE_NOTE, TRACKS_NOTE,
-        ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS, PIXEL_SAMPLING,
+        ZSTACK_COMPUTE_ROW, ZSTEP_VERDICTS, PIXEL_SAMPLING, HILO_OFF, HILO_OPTIONS, hilo_colors,
     )
 
 
@@ -308,8 +308,9 @@ def _():
         for (let a = 0; a < 65536; a++) lut[a] = Math.min(Math.max(f(f(a - b) * scale), 0), 255);
         for (let i = 0, j = 0; i < n; i++, j += 4) {
           const a = adu[i];
-          if (hilo && a <= loAdu) { px[j] = 0; px[j + 1] = 0; px[j + 2] = 255; }
-          else if (hilo && a >= satAdu) { px[j] = 255; px[j + 1] = 0; px[j + 2] = 0; }
+          // hilo: [[saturated rgb], [no-signal rgb]] (display.hilo_colors) or null
+          if (hilo && a <= loAdu) { [px[j], px[j + 1], px[j + 2]] = hilo[1]; }
+          else if (hilo && a >= satAdu) { [px[j], px[j + 1], px[j + 2]] = hilo[0]; }
           else { px[j] = px[j + 1] = px[j + 2] = lut[a]; }
           px[j + 3] = 255;
         }
@@ -588,6 +589,10 @@ def _(anywidget, traitlets):
             const dial = document.createElement("div");
             dial.tabIndex = 0;
             dial.title = `${label}: drag up/down, scroll, or arrow keys`;
+            // A screen reader announces the knob as a slider with the focus position (U10).
+            dial.setAttribute("role", "slider");
+            dial.setAttribute("aria-label", `${label} focus`);
+            dial.setAttribute("aria-orientation", "vertical");
             dial.style.cssText = `width:${size_px}px;height:${size_px}px;border-radius:50%;position:relative;` +
               "cursor:ns-resize;touch-action:none;border:2px solid #4b5563;" +
               "background:repeating-conic-gradient(#9ca3af 0 6deg,#d1d5db 6deg 12deg)";
@@ -599,7 +604,14 @@ def _(anywidget, traitlets):
             caption.textContent = label;
             caption.style.color = "#374151";
             box.append(dial, caption);
-            turns.push(() => { mark.style.transform = `rotate(${(position / um_per_turn) * 360}deg)`; });
+            turns.push(() => {
+              mark.style.transform = `rotate(${(position / um_per_turn) * 360}deg)`;
+              const [low, high] = model.get("travel_um");
+              dial.setAttribute("aria-valuemin", String(low));
+              dial.setAttribute("aria-valuemax", String(Math.min(high, model.get("limit_um"))));
+              dial.setAttribute("aria-valuenow", String(position));
+              dial.setAttribute("aria-valuetext", `${position.toFixed(2)} µm`);
+            });
             let last_y = null;
             dial.addEventListener("pointerdown", (e) => {
               last_y = e.clientY;
@@ -659,7 +671,8 @@ def _(anywidget, traitlets):
           model.on("change:ack", () => { waiting = false; clearTimeout(timer); send(); });
           model.on("change:home", () => { position = model.get("position_um"); show(); });  // a new slide
           model.on("change:limit_um", () => {  // e.g. switched to a lens with a shorter working distance
-            if (position > model.get("limit_um")) { position = model.get("limit_um"); show(); send(); }
+            if (position > model.get("limit_um")) { position = model.get("limit_um"); send(); }
+            show();  // also the knobs' aria-valuemax
           });
         }
         export default { render };
@@ -688,16 +701,59 @@ def _(anywidget, mo, traitlets):
 
         _esm = r"""
         // Hover cards (help_css) open below their control; where the window has no room below,
-        // open them above it (class ms-up). Installed once per page, by the first LiveHtml shown.
+        // open them above it (class ms-up). U10: a card also opens while its control has the
+        // keyboard focus (ms-key), the touch-screen (i) button pins it (ms-pin), and Esc closes it
+        // (ms-shut, until the pointer or focus leaves). Installed once per page, by the first LiveHtml.
         function flipCards() {
           if (window.__msCardFlip) return;
           window.__msCardFlip = true;
-          document.addEventListener("mouseover", (event) => {
-            const help = event.composedPath().find((n) => n.classList && n.classList.contains("ms-help"));
-            const card = help && [...help.children].find((c) => c.classList.contains("ms-card"));
+          const helpOf = (event) => event.composedPath().find((n) => n.classList && n.classList.contains("ms-help"));
+          const cardOf = (help) => help && [...help.children].find((c) => c.classList.contains("ms-card"));
+          const place = (help) => {
+            const card = cardOf(help);
             if (!card) return;
             const box = help.getBoundingClientRect(), need = card.offsetHeight + 8;
             help.classList.toggle("ms-up", box.bottom + need > window.innerHeight && box.top > need);
+          };
+          const unpin = (except) => document.querySelectorAll(".ms-help.ms-pin").forEach((h) => {
+            if (h === except) return;
+            h.classList.remove("ms-pin");
+            h.querySelector(":scope > .ms-info")?.setAttribute("aria-expanded", "false");
+          });
+          let keyboard = false;  // focus from the keyboard (Tab), not from a click
+          document.addEventListener("keydown", (e) => {
+            if (e.key === "Tab") keyboard = true;
+            if (e.key !== "Escape") return;
+            unpin(null);
+            document.querySelectorAll(".ms-help.ms-key, .ms-help:hover").forEach((h) => h.classList.add("ms-shut"));
+          }, true);
+          document.addEventListener("pointerdown", (event) => {
+            keyboard = false;
+            const info = event.composedPath().find((n) => n.classList && n.classList.contains("ms-info"));
+            unpin(info ? info.parentElement : null);  // a tap elsewhere closes pinned cards
+          }, true);
+          document.addEventListener("click", (event) => {
+            const info = event.composedPath().find((n) => n.classList && n.classList.contains("ms-info"));
+            if (!info) return;
+            const help = info.parentElement, on = !help.classList.contains("ms-pin");
+            help.classList.toggle("ms-pin", on);
+            info.setAttribute("aria-expanded", String(on));
+            if (on) place(help);
+          }, true);
+          document.addEventListener("mouseover", (event) => place(helpOf(event)), true);
+          document.addEventListener("mouseout", (event) => {
+            const help = helpOf(event);
+            if (help && !help.contains(event.relatedTarget)) help.classList.remove("ms-shut");
+          }, true);
+          document.addEventListener("focusin", (event) => {
+            const help = helpOf(event);
+            if (!help || !keyboard) return;
+            help.classList.add("ms-key");
+            place(help);
+          }, true);
+          document.addEventListener("focusout", (event) => {
+            const help = helpOf(event);
+            if (help) help.classList.remove("ms-key", "ms-shut");
           }, true);
         }
         function render({ model, el }) {
@@ -958,31 +1014,74 @@ def _(anywidget, mo, traitlets):
 
 
 @app.cell
-def _():
-    # Which control page is open, kept across a rebuild of the tab bar (a plain dict: setting it
-    # re-runs nothing). The panel cell writes it whenever a tab is clicked.
-    open_control_page = {"page": "Settings"}
-    return (open_control_page,)
+def _(anywidget, mo, traitlets):
+    class TabBar(anywidget.AnyWidget):
+        """The control panel's tab bar, made once and never rebuilt. A marimo tab widget had to be
+        rebuilt when the microscope changed (the point scan calls its camera tab "Detector"); a tab
+        clicked while Python was busy then reached Python, but the page drew the new bar with the
+        old tab open: the bar showed one tab and the panel another. Here Python only renames tabs
+        (`labels`, [[page, label]]); `value` is the open page, set by a click or the arrow keys."""
+
+        _esm = r"""
+        function render({ model, el }) {
+          const bar = document.createElement("div");
+          bar.setAttribute("role", "tablist");
+          bar.dataset.msControls = "yes";  // the control panel's bar (the browser tests wait for its page)
+          bar.style.cssText = "display:inline-flex;gap:2px;padding:4px;border-radius:8px;background:#f1f5f9;"
+            + "font:500 14px sans-serif;flex-wrap:wrap";
+          const choose = (page) => { if (model.get("value") !== page) { model.set("value", page); model.save_changes(); } };
+          const draw = () => {
+            const open = model.get("value");
+            bar.replaceChildren(...model.get("labels").map(([page, label], i, all) => {
+              const tab = document.createElement("button");
+              const on = page === open;
+              tab.type = "button";
+              tab.textContent = label;
+              tab.setAttribute("role", "tab");
+              tab.setAttribute("aria-selected", on ? "true" : "false");
+              tab.tabIndex = on ? 0 : -1;
+              tab.style.cssText = "border:0;border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit;"
+                + (on ? "background:#fff;color:#111827;box-shadow:0 1px 2px rgba(0,0,0,.12)"
+                      : "background:transparent;color:#6b7280");
+              tab.addEventListener("click", () => choose(page));
+              tab.addEventListener("keydown", (e) => {  // Left / Right move between tabs (WAI-ARIA tabs)
+                const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+                if (!step) return;
+                e.preventDefault();
+                choose(all[(i + step + all.length) % all.length][0]);
+                setTimeout(() => bar.querySelector("[aria-selected=true]")?.focus(), 0);
+              });
+              return tab;
+            }));
+          };
+          draw();
+          model.on("change:labels", draw);
+          model.on("change:value", draw);
+          el.appendChild(bar);
+        }
+        export default { render };
+        """
+        labels = traitlets.List([]).tag(sync=True)
+        value = traitlets.Unicode("Settings").tag(sync=True)
+
+    # The pages; the point-scanning confocal calls its camera page "Detector" (C1a). Six tabs did not fit.
+    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z & time")
+    control_tabs = mo.ui.anywidget(TabBar(labels=[[name, name] for name in CONTROL_TABS], value=CONTROL_TABS[0]))
+    return CONTROL_TABS, control_tabs
 
 
 @app.cell
-def _(microscope_menu, mo, open_control_page, presets):
-    # The control tab bar, rebuilt only when the microscope changes; the open tab's page is shown
-    # below it. A tab widget rebuilt with its pages (every time a control changed) lost
-    # clicks that came while Python was still busy: the click went to the replaced
-    # widget, and the panel stayed on, or later jumped to, another tab. The point-scanning
-    # confocal calls its camera page "Detector" (C1a); the page keys stay CONTROL_TABS.
-    CONTROL_TABS = ("Settings", "Objective", "Light", "Camera", "Z & time")  # six tabs did not fit the panel
+def _(CONTROL_TABS, control_tabs, microscope_menu, presets):
+    # The tab labels follow the microscope; the tab bar itself is never rebuilt (TabBar).
     _point_scan = presets.MICROSCOPES[microscope_menu.value].scan_head is not None
     control_tab_labels = {name: "Detector" if name == "Camera" and _point_scan else name for name in CONTROL_TABS}
-    control_tabs = mo.ui.tabs({label: mo.Html("") for label in control_tab_labels.values()},
-                              value=control_tab_labels[open_control_page["page"]])
-    return CONTROL_TABS, control_tab_labels, control_tabs
+    control_tabs.widget.labels = [[name, label] for name, label in control_tab_labels.items()]
+    return (control_tab_labels,)
 
 
 @app.cell
 def _(
-    FocusDrive, HELP, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, frame_channel_name, microscope, mo, presets,
+    FocusDrive, HELP, HILO_OFF, HILO_OPTIONS, SPECIMEN_FACTORIES, StageView, auto_contrast_limits, frame_channel_name, microscope, mo, presets,
     shown_frames,
 ):
     # Controls that stay when the microscope changes (B9): stage, focus and display.
@@ -996,7 +1095,7 @@ def _(
         return lambda levels: {**levels, **shown}  # keeps the levels of channels not on screen
 
     display_controls = mo.ui.dictionary({
-        "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
+        "hilo_lut": mo.ui.dropdown(options=list(HILO_OPTIONS), value=HILO_OFF, label=HELP["hilo_lut"].label),
         "didactic_hints": mo.ui.switch(value=True, label=HELP["didactic_hints"].label),
     })
     # The camera image doubles as the XY stage control (drag to move).
@@ -1456,14 +1555,14 @@ def _(HELP, TRACKS_VIEW, get_results, mo):
 
 
 @app.cell
-def _(HELP, mo):
+def _(HELP, HILO_OFF, HILO_OPTIONS, mo):
     # Results display: its own contrast, separate from live (a projection is
     # brighter than any plane). Manual by default, like live.
     results_display = mo.ui.dictionary({
         "display_range": mo.ui.dropdown(
             options=["Auto contrast", "Manual"], value="Manual", label=HELP["display_range"].label,
         ),
-        "hilo_lut": mo.ui.switch(value=False, label=HELP["hilo_lut"].label),
+        "hilo_lut": mo.ui.dropdown(options=list(HILO_OPTIONS), value=HILO_OFF, label=HELP["hilo_lut"].label),
     })
     return (results_display,)
 
@@ -1817,8 +1916,8 @@ def _(display_limits, frames_adu, histogram_html, microscope, mo, multi_channel,
 
 @app.cell
 def _(
-    ChannelHistogram, Image, adu_counts, axis_upper_adu, base64, false_color_overlay, histogram_svg, io, is_saturated,
-    microscope, np, presets, to_display_rgb,
+    ChannelHistogram, Image, adu_counts, axis_upper_adu, base64, false_color_overlay, hilo_colors, histogram_svg, io,
+    is_saturated, microscope, np, presets, to_display_rgb,
 ):
     # Picture helpers shared by the Live and Results tabs.
     def png_src(rgb, size_px=None):
@@ -1867,7 +1966,9 @@ def _(
         as data, painted on the page from the raw channels. A layer without a color is grey (Hi/Lo
         applies); the merge has every channel in its color. Tile `index` is the channel's place in
         `frames_adu` (the caller adds its data); while one is shown alone, a "Merged" tile comes first."""
-        base = {"hilo": bool(hilo), "sat_adu": int(camera.saturated_from_adu), "lo_adu": int(camera.offset_adu)}
+        colors = hilo_colors(hilo)  # [[saturated rgb], [no-signal rgb]] or None
+        base = {"hilo": [list(c) for c in colors] if colors else None,
+                "sat_adu": int(camera.saturated_from_adu), "lo_adu": int(camera.offset_adu)}
         if not multi_channel:
             return {**base, "layers": [_layer("Camera", limits)]}, []
         tiles = []
@@ -2080,6 +2181,8 @@ def _(
 ):
     # Hover cards: appear after a short pause over a control and never block
     # clicks (pointer-events: none); 13 px text in three spaced parts, no wider than the window.
+    # U10: a card also opens while its control has the keyboard focus (ms-key, set by LiveHtml's
+    # script), and on touch screens (no hover) a small (i) button pins it open (ms-pin); Esc closes.
     help_css = """<style>
     .ms-help { position: relative; }
     .ms-card { visibility: hidden; opacity: 0; position: absolute; left: 0; top: 100%; z-index: 100;
@@ -2088,7 +2191,16 @@ def _(
       color: #1f2937; background: #fffdf5; border: 1px solid #e5d9a8; border-radius: 6px;
       box-shadow: 0 4px 12px rgba(0,0,0,.12); pointer-events: none;
       transition: opacity .1s, visibility 0s .1s; }
-    .ms-help:hover > .ms-card { visibility: visible; opacity: 1; transition-delay: .5s; }
+    .ms-help:hover > .ms-card, .ms-help.ms-key > .ms-card { visibility: visible; opacity: 1; transition-delay: .5s; }
+    .ms-help.ms-pin > .ms-card { visibility: visible; opacity: 1; transition-delay: 0s; }
+    .ms-help.ms-shut > .ms-card { visibility: hidden; opacity: 0; }  /* closed with Esc */
+    .ms-info { display: none; }
+    @media (hover: none) {
+      .ms-help { padding-right: 24px; }
+      .ms-info { display: block; position: absolute; top: 0; right: 0; width: 20px; height: 20px; padding: 0;
+        border: 1px solid #d1b45a; border-radius: 50%; background: #fffdf5; color: #92400e;
+        font: 600 12px/18px serif; text-align: center; cursor: pointer; }
+    }
     .ms-card b { color: #92400e; }
     .ms-card-part + .ms-card-part { margin-top: 5px; }
     .ms-up > .ms-card { top: auto; bottom: 100%; margin: 0 0 4px 0; }  /* set where no room below */
@@ -2104,7 +2216,9 @@ def _(
             f'<div class="ms-card-part"><b>In the image:</b> {html.escape(entry.image)}</div>'
             f'<div class="ms-card-part"><b>Watch out:</b> {html.escape(entry.trade_offs)}</div>'
         )
-        return mo.Html(f'<div class="ms-help">{element.text}<div class="ms-card">{card}</div></div>')
+        info = (f'<button type="button" class="ms-info" aria-label="Help: {html.escape(entry.label)}" '
+                'aria-expanded="false">i</button>')
+        return mo.Html(f'<div class="ms-help">{element.text}{info}<div class="ms-card">{card}</div></div>')
 
     hints_on = display_controls["didactic_hints"].value
 
@@ -2351,13 +2465,16 @@ def _(
 
 
 @app.cell
-def _(CONTROL_TABS, control_tab_labels, control_tabs, mo, open_control_page, panel_pages, panel_strip):
+def _(CONTROL_TABS, control_tabs, html, mo, panel_pages, panel_strip):
     # The open control tab's page below the tab bar (re-runs when a tab is clicked).
     if set(panel_pages) != set(CONTROL_TABS):
         raise ValueError(f"control tab pages {sorted(panel_pages)} do not match the tab bar {CONTROL_TABS}")
-    _page = {label: name for name, label in control_tab_labels.items()}.get(control_tabs.value, CONTROL_TABS[0])
-    open_control_page["page"] = _page
-    panel = mo.vstack([panel_strip, control_tabs, panel_pages[_page]], gap=0.6)
+    _page = control_tabs.widget.value if control_tabs.widget.value in CONTROL_TABS else CONTROL_TABS[0]
+    # The tab bar answers a click at once, the page when Python is free: the label on the page says
+    # which tab it belongs to (the browser tests wait for it).
+    _label = dict(map(tuple, control_tabs.widget.labels)).get(_page, _page)
+    _shown_page = mo.Html(f'<div data-ms-page="{html.escape(_label)}">{panel_pages[_page].text}</div>')
+    panel = mo.vstack([panel_strip, control_tabs, _shown_page], gap=0.6)
     return (panel,)
 
 
@@ -2609,7 +2726,7 @@ def _(
             _caption_html += f'<div style="font-size:12px;color:#374151;max-width:800px">{mo.md(_tracks_note).text}</div>'
         shown_frames["results_picture"] = {  # for the download button
             "rgb": _rgb, "bar_um": _bar_um, "fov_um": _fov_um, "label": scale_bar_label(_bar_um), "view": _caption,
-            "hilo_lut": bool(_hilo), "limits": _limits, "solo": _solo,
+            "hilo_lut": _hilo, "limits": _limits, "solo": _solo,
         }
         if (_is_stack and _view == "XZ side view") or (_series and _view == "Kymograph"):
             _row = results_xz_row.value - 1

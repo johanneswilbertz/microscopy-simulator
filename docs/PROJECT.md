@@ -15,13 +15,13 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2026-12-30 on computer B.*
+*Last updated: 2026-12-31 on computer B.*
 
 - **`main`:** everything up to PR #177 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17).
-- **Open branch:** `feat/u8-resolution-readouts` (U8).
-- **Next:** ask the user: U10 with D3 (suggested), C2b, C3.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8).
+- **Open branches:** `feat/u10-accessibility` (U10 with D3, PR #179); `fix/tab-race` (the tab bar race, on top of it).
+- **Next:** ask the user: C2b, C3, U6, U7.
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 1031 passed, 5 skipped (~17 min); browser 48 (~12 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -197,10 +197,10 @@ Phase 3 (education, guided challenges) comes last.
 - [x] **U17** Shorter tooltips (user, 2026-12-30): every help entry at most 500 characters, short sentences,
   one idea per field, advice only where it is decided; 13 px cards that open upward where the window has
   no room below (DESIGN §1.2).
-- [ ] **U10** Accessible tooltips (`:focus-within`, tap-to-pin), focus knobs with aria values,
-  colour-blind-safe Hi/Lo option.
-- [ ] **D3** The app shows Cy5 red next to green GFP (not colour-blind safe; the figures use magenta).
-  Ask the user.
+- [x] **U10** Accessible tooltips: cards open on keyboard focus (Tab), Esc closes, an (i) button pins
+  them on touch screens; focus knobs with aria values; a color-blind-safe Hi/Lo choice (magenta /
+  cyan) next to red / blue (user, 2026-12-31; DESIGN §1.2).
+- [x] **D3** Cy5 is magenta like mCherry, no more red next to green (user, 2026-12-31).
 
 ### 3.4 Backlog: speed (measure in the browser first)
 
@@ -254,10 +254,6 @@ This is a separate repository now which I use for paper drafting, do not put rel
   (`tests/conftest.py`, `MICROSCOPE_SIM_SLOW_FACTOR` overrides); all pass on B since Phase 1, nothing deselected.
 - **Memory in the full native run** (computer A): the zebrafish conservation test can run out of
   memory late in the suite (passes alone).
-- **Tab redraw race (browser):** a browser test that switches lenses or tabs while the optics and
-  prefetch are still busy can leave the tab bar showing one tab (Settings) and the panel another
-  (Objective); later tab, time-lapse and stage tests then fail. Seen while writing the U8 test
-  (2026-12-31); the U8 test now avoids tab clicks. Cause not yet found.
 - **Slow case:** 40x/1.20 W water lens in air on the spinning disk, ~70 s for the first exact frame.
 - Small, unscheduled: the leaf's first 10x view has one ~1.5 s step in the browser; a faint dark ring
   (~1 %) around sharp beads in the thick-specimen quick preview; P4's dye-density scan delays the first
@@ -377,14 +373,16 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 - C3: is one app with a chooser acceptable (DESIGN §5.3)?
 - Specimen refractive indices: cells in medium 1.36? bead slide in mountant 1.52 or water 1.33?
-- D3 (Cy5 colour), U7 (objective name next to the image).
+- U7 (objective name next to the image).
 - The LED power at the sample: a measurement would replace the ×4 estimate (P10).
 
 ## 8. Done (one line each, newest first)
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
-- **U8 resolution readouts** (2026-12-30): Details rows for resolution, in-focus depth and Nyquist.
+- **Tab-race fix** (2026-12-31): the control tab bar is made once (TabBar); a tab clicked during a microscope change stays open.
+- **U10 accessibility + D3** (2026-12-31, #179): keyboard and touch help cards, knob aria values, safe Hi/Lo, Cy5 magenta.
+- **U8 resolution readouts** (2026-12-30, #178): Details rows for resolution, in-focus depth and Nyquist.
 - **U17 shorter tooltips** (2026-12-30, #177): every help entry at most 500 characters (was < 700), easier cards.
 - **P5-P11 cleanup** (2026-12-30, #176): far-defocus blur with the usable NA; immersion texts; P11 not visible.
 - **Water-lens crash fix** (2026-12-25): damaged live cells under the 40x/1.20 W lens are imaged (the

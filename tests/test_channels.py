@@ -7,7 +7,7 @@ from microscope_sim.channels import (
     SEQUENTIAL, SIMULTANEOUS, ChannelSetting, acquisition_time_s, channel_acquisitions, illumination_time_s,
 )
 from microscope_sim.display import false_color_overlay
-from microscope_sim.microscope import AcquisitionSettings, VirtualMicroscope
+from microscope_sim.microscope import SPECIMEN_FACTORIES, AcquisitionSettings, VirtualMicroscope, default_channels
 from microscope_sim.photon_budget import line_powers_mw
 from microscope_sim.presets import (
     CHANNELS, CUBE_TURRET_SWITCH_S, FILTER_WHEEL_SWITCH_S, LIGHT_PATHS, emission_wheel_path,
@@ -91,6 +91,18 @@ def test_overlay_adds_colors_and_clips():
     np.testing.assert_array_equal(false_color_overlay([on, off], limits, [green, magenta])[0, 0], (0, 255, 0))
     np.testing.assert_array_equal(false_color_overlay([on, on], limits, [green, magenta])[0, 0], (255, 255, 255))
     np.testing.assert_array_equal(false_color_overlay([off, off], limits, [green, magenta])[0, 0], (0, 0, 0))
+
+
+def test_no_specimen_shows_red_next_to_green():
+    """D3: red-green colour-blind students cannot tell a red overlay from a green one, so no specimen's
+    channels pair them: Cy5 is magenta (like mCherry; no specimen labels both), as in the figures."""
+    assert CHANNELS["Cy5"].color_rgb == CHANNELS["mCherry"].color_rgb == (1.0, 0.0, 1.0)
+    for specimen in SPECIMEN_FACTORIES:
+        colors = [CHANNELS[name].color_rgb for name in default_channels(specimen)]
+        red = [c for c in colors if c[0] > 0.8 and c[1] < 0.3 and c[2] < 0.3]
+        green = [c for c in colors if c[1] > 0.8 and c[0] < 0.3 and c[2] < 0.3]
+        assert not (red and green), specimen
+        assert not ("Cy5" in default_channels(specimen) and "mCherry" in default_channels(specimen)), specimen
 
 
 # --- The transmitted-light channel ---------------------------------------------------------------

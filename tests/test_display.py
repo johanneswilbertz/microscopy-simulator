@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from microscope_sim.display import (
-    HI_COLOR_RGB, LO_COLOR_RGB, auto_contrast_limits, full_range_limits, manual_range_steps_adu,
+    HI_COLOR_RGB, HILO_OFF, HILO_OPTIONS, HILO_RED_BLUE, HILO_SAFE, LO_COLOR_RGB, SAFE_HI_COLOR_RGB,
+    SAFE_LO_COLOR_RGB, auto_contrast_limits, hilo_colors, full_range_limits, manual_range_steps_adu,
     scale_bar_label, scale_bar_length_um, snap_range_to_steps, thumbnail_adu, to_display_rgb,
 )
 from microscope_sim.optics import field_of_view_um
@@ -28,6 +29,19 @@ def test_hilo_marks_saturated_red_and_no_signal_blue():
     assert tuple(rgb[0, 2]) == HI_COLOR_RGB
     assert len(set(rgb[0, 1])) == 1  # unsaturated pixels stay grey
     assert tuple(to_display_rgb(adu, 0, 1000, CAM)[0, 2]) == (255, 255, 255)  # LUT off
+
+
+def test_color_blind_safe_hilo_uses_magenta_and_cyan():
+    """U10: the safe choice marks the same pixels as red / blue, in magenta (saturated) and cyan (no signal):
+    red reads as dark grey to red-weak eyes. The menu's choices, True / False and color pairs all work."""
+    adu = np.array([[CAM.offset_adu, 500, CAM.max_adu]], dtype=np.uint16)
+    safe = to_display_rgb(adu, 0, 1000, CAM, hilo=HILO_SAFE)
+    assert tuple(safe[0, 0]) == SAFE_LO_COLOR_RGB == (0, 255, 255)
+    assert tuple(safe[0, 2]) == SAFE_HI_COLOR_RGB == (255, 0, 255)
+    assert np.array_equal(to_display_rgb(adu, 0, 1000, CAM, hilo=HILO_RED_BLUE), to_display_rgb(adu, 0, 1000, CAM, hilo=True))
+    assert np.array_equal(to_display_rgb(adu, 0, 1000, CAM, hilo=HILO_OFF), to_display_rgb(adu, 0, 1000, CAM))
+    assert hilo_colors([list(SAFE_HI_COLOR_RGB), list(SAFE_LO_COLOR_RGB)]) == hilo_colors(HILO_SAFE)
+    assert HILO_OPTIONS[0] == HILO_OFF and hilo_colors(HILO_OFF) is None
 
 
 def test_display_does_not_change_data():
