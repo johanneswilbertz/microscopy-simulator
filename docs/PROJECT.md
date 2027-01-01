@@ -17,11 +17,11 @@ in the [README](../README.md).
 
 *Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #181 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #182 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7).
-- **Open branch:** `fix/specimen-dropdown-width` (the Specimen menu stays inside the panel).
-- **Next:** ask the user: C2b, C3, or the speed items (U16, U14/U15).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width).
+- **Open branch:** `docs/guided-challenge-criteria` (design criteria for the guided challenges).
+- **Next:** U14/U15 (re-measure the deep zebrafish stack first).
   Guided challenges are postponed (user, 2026-12-24).
 - **Tests:** native 1038 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
@@ -184,6 +184,16 @@ Phase 3 (education, guided challenges) comes last.
   projection over time, kymograph, TIFF with the interval. T1a engine (#149), T1b app (#150, #154);
   T1c (#156): replay with the frame slider; T1d (#158): approximate tracks coloured by frame time, also over the single frame. Prerequisite for C1c. (S-M)
 - [ ] **Guided challenges** — preset goals with pass checks. *Only once everything else is fine* (user).
+  Design criteria (user, 2027-01-01), the main criteria, next to the ideas above:
+  - Each challenge teaches the **essential microscope components** needed for high-quality,
+    reproducible images, and **general concepts**: magnification vs resolution, the trade-offs made
+    while imaging (light vs bleaching and damage, speed vs noise, sectioning vs signal, sampling vs
+    dose, ...) and more.
+  - Three user groups: **beginner, experienced, advanced**.
+  - Design for what a microscopist must understand, **even where the simulator does not yet cover it
+    properly**; a challenge the simulator cannot support yet is kept and marked, not dropped.
+  - Process: Claude designs the challenges; the user works through them as a real-world test of the
+    simulator. What is missing or wrong becomes new roadmap items.
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
   cells and beads still use ±200 µm, so 10x can show empty black) and **U5** (focus-depth gauge,
   "return to coverslip focus").
@@ -367,6 +377,10 @@ This is a separate repository now which I use for paper drafting, do not put rel
   (c) 2026 Johannes Wilbertz, IGBMC (CNRS UMR 7104, Inserm U1258, Université de Strasbourg)".
 - Paper options (2026-12-11): the recommended option everywhere, but no GitHub-Zenodo connection.
   matplotlib for development only (`validation` extra).
+- Guided challenges (2027-01-01): designed from what a microscopist must understand (components,
+  concepts, trade-offs), not from what the simulator can do; three groups (beginner, experienced,
+  advanced); the user tests them to find the simulator's missing pieces (§3.2). They are designed
+  towards the end, once the most critical roadmap items are done.
 - Roadmap order (Dec 2026): browser tests first (done), guided challenges when all else is fine,
   mini-map paused. Z-stacks before deconvolution; deconvolution is out of scope.
 
@@ -380,7 +394,7 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
-- **Specimen menu width** (2027-01-01): the menu takes the panel's width (long names reached under the image).
+- **Specimen menu width** (2027-01-01, #182): the menu takes the panel's width (long names reached under the image).
 - **U6 + U7** (2027-01-01, #181): hints switch in the header; objective and microscope named above the image.
 - **Tab-race fix** (2026-12-31, #180): the control tab bar is made once (TabBar); a tab clicked during a microscope change stays open.
 - **U10 accessibility + D3** (2026-12-31, #179): keyboard and touch help cards, knob aria values, safe Hi/Lo, Cy5 magenta.
