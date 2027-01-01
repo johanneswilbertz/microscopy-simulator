@@ -1162,7 +1162,7 @@ def _(
 
     specimen_menu = mo.ui.dropdown(
         options=list(SPECIMEN_FACTORIES), value=list(SPECIMEN_FACTORIES)[0],
-        label=HELP["specimen"].label,
+        label=HELP["specimen"].label, full_width=True,  # long names stay inside the 360 px panel
         on_change=lambda name: _on_specimen(name),
     )
     microscope_menu = mo.ui.dropdown(

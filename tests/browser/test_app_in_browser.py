@@ -351,6 +351,15 @@ def test_the_header_holds_the_hints_switch_and_the_image_names_its_lens(app):
     app.wait(lambda: app.js(cards) > 10, CHANGE_S, "the help cards back")
 
 
+def test_the_specimen_menu_stays_inside_the_control_panel(app):
+    """The longest specimen names (~60 characters) made the closed menu wider than the 360 px panel, so it
+    reached under the live image; it now takes the panel's width."""
+    app.tab("Settings")
+    fits = ("(()=>{const m=control('Specimen', 'select')[0]; const p=deepAll('[data-ms-page]')[0];"
+            " if(!m||!p) return false; return m.getBoundingClientRect().right<=p.getBoundingClientRect().right+1})()")
+    app.wait(lambda: app.js(fits), CHANGE_S, "the specimen menu inside the panel")
+
+
 def test_the_light_damage_warning_says_photobleaching_off_does_not_stop_it(app):
     """Issue #151: light damage of live cells is simulated whatever the photobleaching switch says; while
     it is off, the warning says so. 0.05 mW at 40x: damage ~80 s away, within the warning's lead."""
