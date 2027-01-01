@@ -325,3 +325,28 @@ def test_a_cancelled_stack_leaves_only_the_light_already_given():
     assert left_full < left_part < 1.0
     expected = _cost(VirtualMicroscope(seed=0), bright, ZStackPlan(1.5, 1.502, 0.001)).fluorescence_remaining["EGFP"]
     assert left_part == pytest.approx(expected, rel=0.01)  # three planes' worth
+
+
+def test_the_frame_bookkeeping_of_a_whole_stack_block_stays_cached(monkeypatch):
+    """U14: every recording slice checks the optics of all frames of a block (SUMS_BLOCK_PLANES planes x
+    up to 4 channels, plus the live view). If the per-frame caches hold fewer, each check evicts what the
+    next one needs: the 0-100 um zebrafish stack took 35 min in the browser (10.7 min before the block
+    engine). A second pass over a 4-channel block must compute nothing again."""
+    from microscope_sim import microscope as module
+    from microscope_sim.zstack import SUMS_BLOCK_PLANES
+    m = VirtualMicroscope(seed=0)
+    cubes = ["DAPI (405 / 450-50)", "GFP (488 / 525-50)", "mCherry (561 / 610-60)", "Cy5 (640 / 690-50)"]
+    frames = [replace(GFP_40X, focus_um=0.5 * i, filter_cube_name=c) for i in range(SUMS_BLOCK_PLANES) for c in cubes]
+    m.set_view(frames[:2])
+    for s in frames:
+        for label in m.exact_dyes(s):
+            m._needed_steps(s, label)
+    computed = []
+    for name in ("_compute_dye_photons", "_compute_imager_key", "_compute_needed_steps", "light_dyes"):
+        original = getattr(m, name)
+        monkeypatch.setattr(m, name, lambda *a, _f=original, _n=name: computed.append(_n) or _f(*a))
+    for s in frames:
+        for label in m.exact_dyes(s):
+            m._needed_steps(s, label)
+    assert len(frames) + 2 <= module.PHOTON_CACHE_SIZE
+    assert computed == []

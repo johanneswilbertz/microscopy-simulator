@@ -282,9 +282,12 @@ THICK_PREFETCH_MB = 100.0
 # ... and at most this much memory (the previews of the frames on screen are always kept): a
 # thick specimen's previews take 20-80 MB each, outside the imager cache's memory budget.
 PREVIEW_MEMORY_MB = 100.0
-# Photons per molecule of recently used settings (`dye_photons`): the dye bookkeeping of one
-# frame asks for them dozens of times (~25 ms per 3-channel update without this cache).
-PHOTON_CACHE_SIZE = 64
+# Photons per molecule of recently used settings (`dye_photons`), and the imager keys and exact dyes
+# of recent frames: the dye bookkeeping of one frame asks for them dozens of times (~25 ms per
+# 3-channel update without these caches). A Z-stack block checks up to 32 planes x 4 channels every
+# slice (zstack.SUMS_BLOCK_PLANES), so the caches hold more than that: at 64 entries a 2-colour block
+# (64 frames + the view) evicted what it needed next, and the checks filled whole 0.4 s slices.
+PHOTON_CACHE_SIZE = 1024
 # Faint bleed-through (peak at most this fraction of the frame's brightest own-channel dye)
 # whose own channel is not on screen is imaged with the light preview engine (`light_dyes`):
 # a full engine costs ~140 MB at 63x, and a Gaussian blur at half resolution looks the same
@@ -425,6 +428,9 @@ class VirtualMicroscope:
         self._previews: OrderedDict[tuple, WidefieldImager] = OrderedDict()
         self._photons: OrderedDict[AcquisitionSettings, dict[str, float]] = OrderedDict()
         self._excited: OrderedDict[AcquisitionSettings, dict[str, float]] = OrderedDict()  # peak k tau (C1b)
+        self._keys: OrderedDict[tuple, tuple] = OrderedDict()  # (settings, dye) -> `_imager_key`
+        self._steps: OrderedDict[tuple, frozenset[int]] = OrderedDict()  # (settings, dye) -> `_needed_steps`
+        self._exact: OrderedDict[AcquisitionSettings, list[str]] = OrderedDict()  # `exact_dyes` in this view
         self._view_imagers = 1  # imagers the current view needs at once (set_view)
         self._view_frames: list[AcquisitionSettings] = []
         self._next_thick_keys: set[tuple] = set()  # optics keys built for the next thick specimen (kept)
@@ -859,9 +865,15 @@ class VirtualMicroscope:
                 and (self._imager_key(settings, label)[0], settings.specimen_name, label) not in shared]
 
     def exact_dyes(self, settings: AcquisitionSettings) -> list[str]:
-        """Visible dyes imaged with the full (exact) engine: all but `light_dyes`."""
-        light = self.light_dyes(settings)
-        return [label for label in self.visible_dyes(settings) if label not in light]
+        """Visible dyes imaged with the full (exact) engine: all but `light_dyes`. Kept per frame until the
+        view changes (`set_view`): the choice depends only on the settings and on the view."""
+        if settings not in self._exact:
+            light = self.light_dyes(settings)
+            self._exact[settings] = [label for label in self.visible_dyes(settings) if label not in light]
+            while len(self._exact) > PHOTON_CACHE_SIZE:
+                self._exact.popitem(last=False)
+        self._exact.move_to_end(settings)
+        return list(self._exact[settings])
 
     def _own_channel_engines_in_view(self) -> set[tuple]:
         """(setup, specimen, dye) of every dye imaged in its own channel by a frame of the view."""
@@ -922,7 +934,17 @@ class VirtualMicroscope:
 
     def _needed_steps(self, settings: AcquisitionSettings, label: str) -> set[int]:
         """Depth steps >= 1 blended into one dye's image at the current focus (its lattice neighbours, as
-        `image_at` interpolates: cubic, a thick specimen's as slab_imaging.focus_weights)."""
+        `image_at` interpolates: cubic, a thick specimen's as slab_imaging.focus_weights). Kept for recent
+        frames: it depends only on the settings."""
+        if (settings, label) not in self._steps:
+            self._steps[settings, label] = frozenset(self._compute_needed_steps(settings, label))
+            while len(self._steps) > PHOTON_CACHE_SIZE:
+                self._steps.popitem(last=False)
+        self._steps.move_to_end((settings, label))
+        return set(self._steps[settings, label])
+
+    def _compute_needed_steps(self, settings: AcquisitionSettings, label: str) -> set[int]:
+        """The steps `_needed_steps` returns, computed."""
         steps, um_per_wave = self._depth(settings, label)
         if steps.size == 1:
             return set()
@@ -978,7 +1000,17 @@ class VirtualMicroscope:
 
     def _imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
         """(setup, stage position) identifying the imager for one dye, imaged at its imaging wavelength in
-        the specimen's medium. Its own optics are depth step 0; deeper steps are attached (`_attach_steps`)."""
+        the specimen's medium. Its own optics are depth step 0; deeper steps are attached (`_attach_steps`).
+        Kept for recent frames: it depends only on the settings."""
+        if (settings, label) not in self._keys:
+            self._keys[settings, label] = self._compute_imager_key(settings, label)
+            while len(self._keys) > PHOTON_CACHE_SIZE:
+                self._keys.popitem(last=False)
+        self._keys.move_to_end((settings, label))
+        return self._keys[settings, label]
+
+    def _compute_imager_key(self, settings: AcquisitionSettings, label: str) -> tuple:
+        """The key `_imager_key` returns, computed."""
         setup = ImagingSetup(
             OBJECTIVES[settings.objective_name],
             self.imaging_wavelength_nm(settings, label),
@@ -1126,6 +1158,7 @@ class VirtualMicroscope:
         image), so none of their imagers or unfinished optics is dropped to make
         room for another."""
         self._view_frames = list(frames)
+        self._exact.clear()  # light_dyes shares the engines of own-channel dyes in view
         self._view_imagers = len({
             (self._imager_key(s, label), s.specimen_name, label) for s in frames for label in self.exact_dyes(s)
         })

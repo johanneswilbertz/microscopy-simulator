@@ -17,13 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #182 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #183 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width).
-- **Open branch:** `docs/guided-challenge-criteria` (design criteria for the guided challenges).
-- **Next:** U14/U15 (re-measure the deep zebrafish stack first).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria).
+- **Open branch:** `perf/u14-stack-checks` (U14 step 1: a deep Z-stack's checks no longer fill its slices).
+- **Next:** U14/U15 step 2: measure the deep views (focusing), then propose speed-ups with numbers.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1038 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1039 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -224,6 +224,11 @@ Phase 3 (education, guided challenges) comes last.
   test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
   arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 (closed, §3.1b) sped both up;
   this 0-100 µm stack is not re-measured since.
+  - [x] Step 1 (`perf/u14-stack-checks`, 2027-01-01): re-measured, the stack took 35.5 min in the browser:
+    every 0.4 s slice re-checked the optics of all 64 frames of a block, and the per-frame caches (64
+    entries) evicted what the next check needed. Bigger caches and remembered keys and depth steps:
+    **35.5 -> 4.1 min** (10.7 min on 2026-12-24), images unchanged (DESIGN §4).
+  - [ ] Step 2: deep views (focusing fast through thick samples); then proposals with numbers.
 - [ ] **U16** Thick-specimen views at the default 40x (student session 2026-12-29: worm and zebrafish
   ~17 s first view, ~11 s per 20 µm focus step in the browser).
   - [x] Step 1: tissue column intervals kept between chunks of planes (DESIGN §4): worm 20 µm step
@@ -360,6 +365,12 @@ This is a separate repository now which I use for paper drafting, do not put rel
 - *Report a problem* sits in the header; *Copy report* to the clipboard only, no e-mail stored (F1).
 - Transmitted light: separate phase objectives (Ph1-Ph3), condenser turret, positive phase contrast,
   DIC with a bias slider, motorised analyzer swap (+0.5 s) in multi-channel.
+
+**Speed in thick specimens (2027-01-01)**
+- For Z-stacks and fast focusing through thick samples, some loss of physical accuracy is acceptable if
+  it speeds things up significantly; it must work for every thick specimen. Regressions are fixed first
+  without any loss; approximations are proposed with the speed gain and the image difference, and the
+  user decides.
 
 **Phase 1 (2026-12-20)**
 - A cancelled Z-stack is discarded: nothing goes to Results; the light dose already given stays.
