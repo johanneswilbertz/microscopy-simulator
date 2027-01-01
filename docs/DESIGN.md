@@ -595,6 +595,14 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
     ~152 s (was ~12 min); 50-80 s of that after the focus reaches the depth. Heap 1636 / 1145 / 1329 MB
     (were 1514 / 1199 / 1406). The cache passes its 400 MB budget (~1 GB for the zebrafish) because one
     deep view needs that much; it did before Phase 1 too.
+- **Stack checks** (U14 step 1, 2027-01-01, computer B, headless Edge, the same stack as above): **2131 s**
+  on main (after #153's block engine), 3.3x the 2026-12-24 time. Each 0.4 s slice calls `build_optics`
+  with all 64 frames of a block (32 planes x 2 colours; it must, or finished depth-step tables are
+  dropped), and one pass of its checks cost 210 ms natively: `PHOTON_CACHE_SIZE` (64) was smaller than a
+  block plus the view, so the photon, imager-key and dye lists were recomputed on every pass; natively
+  the stack stalled at plane 21 for 50 min. Caches of 1024 entries and remembered `_imager_key`,
+  `exact_dyes` (cleared by `set_view`) and `_needed_steps`: native 103.5 s; browser **249 s**, first
+  view 8.1 s, slices median 444 ms, max 694 ms. All are pure functions of the settings: images identical.
 
 ## 5. Design notes for features not yet built
 
