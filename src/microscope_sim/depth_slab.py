@@ -439,12 +439,14 @@ def band_bytes(setup: ImagingSetup, band: int) -> int:
     return band_row_index(setup.internal_padded_size_px, band).size * band * 4
 
 
-def needed_band(transfers: np.ndarray, f_nodes: np.ndarray, setup: ImagingSetup) -> np.ndarray:
+def needed_band(transfers: np.ndarray, f_nodes: np.ndarray, setup: ImagingSetup,
+                contrast: float | None = None) -> np.ndarray:
     """Band (rows of non-negative frequency) each radial OTF needs: up to its last frequency with
-    |OTF| >= BAND_CONTRAST (beyond that it adds less contrast than the slab hands to the haze)."""
+    |OTF| >= `contrast` (default BAND_CONTRAST; beyond that it adds less contrast than the slab hands to
+    the haze)."""
     top = band_rows(setup)
     f_bin = 1.0 / (setup.internal_padded_size_px * setup.internal_pixel_size_nm / 1000.0)
-    strong = np.abs(transfers) >= BAND_CONTRAST
+    strong = np.abs(transfers) >= (BAND_CONTRAST if contrast is None else contrast)
     last = np.where(strong.any(axis=1), f_nodes.size - 1 - np.argmax(strong[:, ::-1], axis=1), 0)
     return np.minimum(np.ceil(f_nodes[last] / f_bin).astype(int) + 2, top)
 
@@ -545,9 +547,9 @@ class SlabStepOptics:
         """Band-limited plane spectra the whole window needs (MB), one plane per offset."""
         return float(self.plane_bytes.sum()) / 1e6
 
-    def trim(self, limit_mb: float = DEPTH_DETAIL_BUDGET_MB) -> "StepWindow":
+    def trim(self, limit_mb: float = DEPTH_DETAIL_BUDGET_MB, band_contrast: float | None = None) -> "StepWindow":
         """The part of the window an imager with `limit_mb` for its plane spectra draws (`trim_window`)."""
-        return trim_window(self, limit_mb)
+        return trim_window(self, limit_mb, band_contrast)
 
     def _haze_table(self) -> Iterator[bool]:
         """Radial haze OTFs at signed defocus nodes HAZE_NODE_SPACING apart from each window edge out to
@@ -618,9 +620,10 @@ class StepWindow:
         return window_weight(defocus_um, self.lo_um, self.hi_um, self.optics.plan)
 
 
-def trim_window(optics: SlabStepOptics, limit_mb: float) -> StepWindow:
+def trim_window(optics: SlabStepOptics, limit_mb: float, band_contrast: float | None = None) -> StepWindow:
     """The step's window shortened from its weaker end (lower contrast beyond the coarse Nyquist frequency
-    at its edge) until its band-limited plane spectra fit in `limit_mb`, never inside [-W, W]."""
+    at its edge) until its band-limited plane spectra fit in `limit_mb`, never inside [-W, W]. Its planes'
+    bands are cut at `band_contrast` (slab_imaging.band_contrast; the memory check keeps the exact bands)."""
     dz_um, w_um, ramp_um = optics.setup.z_step_um, optics.plan.half_width_um, optics.plan.ramp_um
     offsets_um = (optics.first_offset + np.arange(optics.weights.size)) * dz_um
     lo_um, hi_um, lost = optics.lo_um, optics.hi_um, 0.0
@@ -636,6 +639,7 @@ def trim_window(optics: SlabStepOptics, limit_mb: float) -> StepWindow:
         inside = np.flatnonzero((offsets_um > lo_um - ramp_um) & (offsets_um < hi_um + ramp_um))
         kept = slice(int(inside[0]), int(inside[-1]) + 1)
     weights = window_weight(offsets_um[kept], lo_um, hi_um, optics.plan).astype(np.float32)
-    return StepWindow(optics, lo_um, hi_um, optics.first_offset + kept.start, weights,
-                      optics.need_band[kept], lost)
+    bands = optics.need_band if band_contrast in (None, BAND_CONTRAST) else needed_band(
+        optics.near_radial, optics.expander.f_nodes, optics.setup, band_contrast)
+    return StepWindow(optics, lo_um, hi_um, optics.first_offset + kept.start, weights, bands[kept], lost)
 

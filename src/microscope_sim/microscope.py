@@ -1231,7 +1231,7 @@ class VirtualMicroscope:
         optics = self._imagers.optics(self._step_key(settings, label, step))
         optics = optics[0] if optics is not None and optics[1].all() else self._provide_step(settings, label, step)[0]
         attached = imager._steps.get(step)
-        return attached if attached is not None and attached.optics is optics else optics.trim(imager.detail_limit_mb)
+        return attached if attached is not None and attached.optics is optics else imager.step_window(optics)
 
     def _has_stack_image(self, settings: AcquisitionSettings, label: str, edge_um: float) -> bool:
         """True if a Z-stack summed this dye's image at this focus in one pass (`stack_sums`): the frame

@@ -603,6 +603,17 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   the stack stalled at plane 21 for 50 min. Caches of 1024 entries and remembered `_imager_key`,
   `exact_dyes` (cleared by `set_view`) and `_needed_steps`: native 103.5 s; browser **249 s**, first
   view 8.1 s, slices median 444 ms, max 694 ms. All are pure functions of the settings: images identical.
+- **Tissue band cut and coarse near planes** (U14 step 2, 2027-01-01, computer B). A deep zebrafish view
+  (63x oil, 101.5 um) spent ~50 % natively drawing near-window chunks, ~26 % on depth-step optics and
+  ~20 % on the near sums. At `BAND_CONTRAST` 1e-3 almost every deep chunk needs the full band, so a
+  coarse grid alone gained nothing (4 of 127 chunks narrow enough). Tissue without beads or clouds now
+  uses `TISSUE_BAND_CONTRAST` 1e-2, and a chunk whose band fits in `NEAR_COARSE_BAND_FRACTION` 0.25 of a
+  coarser grid is drawn there. 1e-2 for every specimen lost ~25 % of a faint bead (visible), so beads and
+  clouds keep 1e-3. Native deep views: zebrafish 20.5 -> 14.0 s, worm 13.3 -> 10.7 s, bead block
+  unchanged; largest difference 0.21 % of the peak. Stack vs live view: up to 1.2e-3 (leaf 40x water),
+  test tolerance 2e-3 for tissue. Browser (exact image after the focus arrives): zebrafish 63.3 -> 58.3 s,
+  worm 28.1 -> 25.1 s, bead block 45.2 -> 43.2 s; 0-100 um zebrafish stack 249 -> 201 s (slices median
+  438 ms, max 666 ms). The browser gain is much smaller than natively: another part dominates there.
 
 ## 5. Design notes for features not yet built
 

@@ -17,13 +17,14 @@ in the [README](../README.md).
 
 *Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #183 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #184 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria).
-- **Open branch:** `perf/u14-stack-checks` (U14 step 1: a deep Z-stack's checks no longer fill its slices).
-- **Next:** U14/U15 step 2: measure the deep views (focusing), then propose speed-ups with numbers.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14 step 1).
+- **Open branch:** `perf/u14-far-planes` (U14 step 2: looser band cut and coarse near planes for tissue).
+- **Next:** U14/U15 step 3: profile a deep view in the browser (the browser gain of step 2 is much
+  smaller than natively), then propose with numbers.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1039 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1040 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -228,7 +229,11 @@ Phase 3 (education, guided challenges) comes last.
     every 0.4 s slice re-checked the optics of all 64 frames of a block, and the per-frame caches (64
     entries) evicted what the next check needed. Bigger caches and remembered keys and depth steps:
     **35.5 -> 4.1 min** (10.7 min on 2026-12-24), images unchanged (DESIGN §4).
-  - [ ] Step 2: deep views (focusing fast through thick samples); then proposals with numbers.
+  - [x] Step 2 (`perf/u14-far-planes`, 2027-01-01): tissue (worm, zebrafish, leaf) cuts its plane
+    spectra at 1 % contrast instead of 0.1 % and draws narrow-band near planes on a coarse grid (user:
+    compromises allowed for thick samples, §6); beads and clouds unchanged. Browser deep views zebrafish
+    63 -> 58 s, worm 28 -> 25 s, 0-100 µm stack 249 -> 201 s; at most 0.2 % of the peak (DESIGN §4).
+  - [ ] Step 3: profile a deep view in the browser; then proposals with numbers.
 - [ ] **U16** Thick-specimen views at the default 40x (student session 2026-12-29: worm and zebrafish
   ~17 s first view, ~11 s per 20 µm focus step in the browser).
   - [x] Step 1: tissue column intervals kept between chunks of planes (DESIGN §4): worm 20 µm step
