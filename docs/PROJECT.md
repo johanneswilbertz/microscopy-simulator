@@ -17,13 +17,13 @@ in the [README](../README.md).
 
 *Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #180 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #181 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix).
-- **Open branch:** `feat/u6-u7-header-lens-label` (U6, U7).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7).
+- **Open branch:** `fix/specimen-dropdown-width` (the Specimen menu stays inside the panel).
 - **Next:** ask the user: C2b, C3, or the speed items (U16, U14/U15).
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1038 passed, 5 skipped (~17-20 min); browser 51 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1038 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -380,7 +380,8 @@ This is a separate repository now which I use for paper drafting, do not put rel
 
 Details are in each pull request (`gh pr view NNN`) and in git history.
 
-- **U6 + U7** (2027-01-01): hints switch in the header; objective and microscope named above the image.
+- **Specimen menu width** (2027-01-01): the menu takes the panel's width (long names reached under the image).
+- **U6 + U7** (2027-01-01, #181): hints switch in the header; objective and microscope named above the image.
 - **Tab-race fix** (2026-12-31, #180): the control tab bar is made once (TabBar); a tab clicked during a microscope change stays open.
 - **U10 accessibility + D3** (2026-12-31, #179): keyboard and touch help cards, knob aria values, safe Hi/Lo, Cy5 magenta.
 - **U8 resolution readouts** (2026-12-30, #178): Details rows for resolution, in-focus depth and Nyquist.
