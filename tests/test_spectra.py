@@ -11,8 +11,8 @@ from microscope_sim.presets import (
     DAPI, EGFP, FILTER_CUBES, FILTER_PASSBAND_TRANSMISSION, FLUOROPHORES, LASER_LINES_NM, MCHERRY, OBJECTIVES,
 )
 from microscope_sim.spectra import (
-    detected_wavelength_nm, emission_fraction, emission_spectrum, excitation_band_edges_nm, imaging_wavelength_nm,
-    relative_excitation, usable_laser_lines_nm,
+    detected_wavelength_nm, emission_fraction, emission_spectrum, excitation_band_edges_nm, home_cube,
+    imaging_wavelength_nm, is_own_channel, relative_excitation, usable_laser_lines_nm,
 )
 
 CELLS, LIVE_CELLS, BEADS = (
@@ -201,6 +201,17 @@ def test_bleed_through_is_imaged_at_the_dye_s_own_channel_wavelength():
     assert imaging_wavelength_nm(DAPI, GFP_CUBE) == detected_wavelength_nm(DAPI, DAPI_CUBE)
     assert imaging_wavelength_nm(MCHERRY, GFP_CUBE) == detected_wavelength_nm(MCHERRY, RED_CUBE)
     assert imaging_wavelength_nm(EGFP, QUAD_CUBE) == detected_wavelength_nm(EGFP, QUAD_CUBE)
+
+
+def test_a_dye_has_one_imaging_wavelength_in_every_single_band_channel():
+    """U14 step 4: also a dye bright in two single-band channels (the broad yolk autofluorescence, own
+    in DAPI and GFP) is imaged at its home cube's wavelength in both, so one set of deep optics serves it."""
+    singles = [c for c in FILTER_CUBES.values() if len(c.emission_bands_nm) == 1]
+    for dye in FLUOROPHORES.values():
+        home = detected_wavelength_nm(dye, home_cube(dye))
+        assert {imaging_wavelength_nm(dye, cube) for cube in singles} == {home}, dye.name
+    yolk = FLUOROPHORES["Yolk autofluorescence"]
+    assert is_own_channel(yolk, DAPI_CUBE) and is_own_channel(yolk, GFP_CUBE)
 
 
 def test_three_channel_fixed_cells_at_63x_need_one_optics_set_per_dye(microscope):

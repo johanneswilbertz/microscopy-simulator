@@ -17,14 +17,14 @@ in the [README](../README.md).
 
 *Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #185 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #186 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14 steps 1 and 2).
-- **Open branch:** `perf/u14-browser-profile` (U14 step 3: the thick-specimen optics use SciPy's BLAS).
-- **Next:** U14/U15 step 4: proposals with numbers for what the browser profile leaves (the PSF
-  integral, the plane FFTs, the app's own time).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14 steps 1-3).
+- **Open branch:** `perf/u14-step4` (U14 step 4: the yolk autofluorescence gets one engine for all channels).
+- **Next:** U14/U15: the rest of a deep view is spread over many parts (PSF integral, plane FFTs,
+  specimen drawing) without an outlier; ask the user whether U14/U15 is done.
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1041 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1042 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -237,7 +237,11 @@ Phase 3 (education, guided challenges) comes last.
     in Pyodide (~13x slower than SciPy's), so the thick optics' matrix products took ~10 s of a deep
     view. `psf.matrix_product` (SciPy BLAS, no copies): zebrafish 58 -> 49 s, worm 25 -> 22 s, bead block
     43 -> 38 s, 0-100 µm stack 201 -> 166 s; images identical (DESIGN §4).
-  - [ ] Step 4: proposals with numbers for the rest (PSF integral, plane FFTs, the app's own time).
+  - [x] Step 4 (`perf/u14-step4`, 2027-01-02): profiled in the app: it adds only ~4 s of gaps; the
+    zebrafish starts with 3 channels, and 2 of its 4 deep engines served the yolk autofluorescence
+    (455 nm in DAPI, 525 nm elsewhere). Every dye now has one wavelength in all single-band channels
+    (user: accepted compromise): zebrafish deep view in the app ~49-58 -> 33-35 s (slab plan table regenerated); DAPI yolk within
+    0.13 % of its peak. Rejected after measuring: coarser depth steps (no gain, beads -19 %), `sgemm`.
 - [ ] **U16** Thick-specimen views at the default 40x (student session 2026-12-29: worm and zebrafish
   ~17 s first view, ~11 s per 20 µm focus step in the browser).
   - [x] Step 1: tissue column intervals kept between chunks of planes (DESIGN §4): worm 20 µm step
