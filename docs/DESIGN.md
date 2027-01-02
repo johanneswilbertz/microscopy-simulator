@@ -626,6 +626,17 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   zebrafish stack 201 -> 166 s (slices median 447 ms, max 644 ms). Left in the browser profile: the PSF
   integral ~10 s (BLAS and J0, 2-4x native), plane FFTs 4.8 s (pocketfft, ~3x native), specimen
   depositing ~5.7 s, chunk bookkeeping ~2.3 s.
+- **The app's deep view** (U14 step 4, 2027-01-02, computer B): `build_optics` wrapped inside the running
+  app: slices of ~470 ms with ~13 ms gaps (4-5 s in all), so the app adds little. Its zebrafish starts
+  with DAPI, GFP and mCherry (`default_channels`), which the engine profiles above left out: 3 channels
+  take 49 s in the browser (natively 21-23 s), 4 deep engines: EGFP 522, mCherry 612 and the yolk twice
+  (455 nm in DAPI, where its broad emission also counts as an own channel, and 525 nm). Every dye now
+  takes its home cube's wavelength in all single-band cubes (`spectra.imaging_wavelength_nm`; only the
+  yolk changes): natively deep 21.1 -> 14.9 s, at 11.5 um 7.2 -> 4.8 s; DAPI yolk within 0.13 % of its
+  peak (0.025 % at 11.5 um); EGFP deep within 0.59 % (3 engines share the detail budget instead of 4).
+  In the app, exact image after the focus arrives: 33.2 and 35.2 s (before 49-58 s, one run 32 s);
+  heap 1.1 GB (was 1.2-1.3). `slab_plans.py` regenerated (the yolk's 455 nm plans are gone). Worm and bead block unchanged. Tried and rejected: depth steps twice
+  as coarse (`FIRST_STEP_RMS_WAVES` 0.2): no gain natively, single beads up to 19 % of the peak off.
 
 ## 5. Design notes for features not yet built
 

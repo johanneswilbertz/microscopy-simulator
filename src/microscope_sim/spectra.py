@@ -123,8 +123,14 @@ def imaging_wavelength_nm(fluorophore: Fluorophore, cube: FilterCube) -> float:
     wavelength of that best cube, so it reuses those optics instead of a whole
     extra set (~200 MB at 63x). The faint ghost's PSF is then up to ~15 % too
     wide or too narrow, which is invisible at bleed-through levels of a few percent.
+
+    Through a single-band cube every dye takes its home cube's wavelength, also in a second own
+    channel: only the broad yolk autofluorescence has one (455 nm in DAPI, 525 nm at home), and its
+    own 455 nm engine cost ~35 % of a deep 3-channel zebrafish view; with the 525 nm optics its DAPI
+    image differs by <= 0.13 % of its peak (U14 step 4, user 2027-01-02). A multi-band cube keeps its
+    own detected wavelength.
     """
-    if is_own_channel(fluorophore, cube):
+    if is_own_channel(fluorophore, cube) and len(cube.emission_bands_nm) > 1:
         return detected_wavelength_nm(fluorophore, cube)
     return detected_wavelength_nm(fluorophore, home_cube(fluorophore))
 
