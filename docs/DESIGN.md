@@ -614,6 +614,18 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   test tolerance 2e-3 for tissue. Browser (exact image after the focus arrives): zebrafish 63.3 -> 58.3 s,
   worm 28.1 -> 25.1 s, bead block 45.2 -> 43.2 s; 0-100 um zebrafish stack 249 -> 201 s (slices median
   438 ms, max 666 ms). The browser gain is much smaller than natively: another part dominates there.
+- **Browser profile of a deep view** (U14 step 3, 2027-01-01, computer B): the zebrafish 63x oil view at
+  101.5 um profiled inside the app's Pyodide worker takes 42.9 s of engine time (native 14-16 s; the app
+  adds ~15 s). `_transfer_pieces` took 7.5 s (native 0.29 s, 26x) and `halo_transfer_steps` 2.2 s: both
+  are NumPy `@`, which has no BLAS in Pyodide. SciPy's `dgemm` on the transposed (Fortran) views needs no
+  copy: 16 x 3000 x 2000 630 -> 40 ms in the browser, equal natively; `sgemm` gains nothing there.
+  `psf.matrix_product` now serves the transfer pieces, the halo, the Hankel rows, the Gaussian-preview
+  OTFs and the PSF integral (natively 431 -> 265 ms for one 63x call; in the browser its BLAS work stays
+  ~7 s). Engine time 42.9 -> 33.1 s; images identical (0.000 %). In the app, exact image after the
+  focus arrives: zebrafish 58.3 -> 49.2 s, worm 25.1 -> 22.1 s, bead block 43.2 -> 38.2 s; 0-100 um
+  zebrafish stack 201 -> 166 s (slices median 447 ms, max 644 ms). Left in the browser profile: the PSF
+  integral ~10 s (BLAS and J0, 2-4x native), plane FFTs 4.8 s (pocketfft, ~3x native), specimen
+  depositing ~5.7 s, chunk bookkeeping ~2.3 s.
 
 ## 5. Design notes for features not yet built
 

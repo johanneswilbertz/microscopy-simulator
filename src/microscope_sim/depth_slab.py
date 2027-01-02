@@ -73,8 +73,8 @@ from .aberrations import pupil_phase
 from .confocal import confocal_row_steps, pinhole_radius_nm
 from .imaging import ImagingSetup
 from .psf import (
-    PIXEL_QUADRATURE_NODES, PSF_TAIL_RADII, SAMPLES_PER_CYCLE, _radial_psf_blocks, max_grid_radius_nm,
-    psf_plane_energy_nm2,
+    PIXEL_QUADRATURE_NODES, PSF_TAIL_RADII, SAMPLES_PER_CYCLE, _radial_psf_blocks, matrix_product,
+    max_grid_radius_nm, psf_plane_energy_nm2,
 )
 from .slab_imaging import (
     BAND_CONTRAST, DEPTH_DETAIL_BUDGET_MB, HAZE_FREQUENCY_NODES, HAZE_NODE_SPACING, MAX_HALF_WIDTH_UM,
@@ -122,7 +122,8 @@ def _hankel_rows(f_per_um: np.ndarray, r_um: np.ndarray, rows: np.ndarray) -> np
     its ring's area (`_ring_areas_um2`)."""
     weighted = (rows * _ring_areas_um2(r_um)).T
     block = max(16, int(2e6 // r_um.size))  # frequencies per Bessel matrix: <= 16 MB of temporary memory
-    return np.concatenate([(j0(2.0 * np.pi * np.multiply.outer(f_per_um[i:i + block], r_um)) @ weighted).T
+    return np.concatenate([matrix_product(j0(2.0 * np.pi * np.multiply.outer(f_per_um[i:i + block], r_um)),
+                                          weighted).T
                            for i in range(0, f_per_um.size, block)], axis=1)
 
 
@@ -154,7 +155,7 @@ def _transfer_pieces(h: np.ndarray, halo: np.ndarray, f_per_um: np.ndarray, r_um
     for start in range(0, h.shape[0], RADIAL_PIECE_PLANES):
         part = slice(start, start + RADIAL_PIECE_PLANES)
         light = h[part] @ area + halo[part, 0]
-        transform = h[part] @ matrix if matrix is not None else _hankel_rows(f_per_um, r_um, h[part])
+        transform = matrix_product(h[part], matrix) if matrix is not None else _hankel_rows(f_per_um, r_um, h[part])
         transfers[part] = transform + halo[part, 1:]
         # widefield: exactly 1 in all; a confocal's light g <= 1 (an open pinhole may overshoot by ~0.1 %)
         transfers[part] /= (np.maximum(light, 1.0) if confocal else light)[:, None]
@@ -257,7 +258,7 @@ def halo_transfer_steps(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: n
             yield None
             for start in range(0, evaluated.size, block):
                 part = evaluated[start:start + block]
-                transfers[rows, part] = light @ _ring_mean_j0(edges_um, f_per_um[part])
+                transfers[rows, part] = matrix_product(light, _ring_mean_j0(edges_um, f_per_um[part]))
                 yield None
     yield transfers
 
