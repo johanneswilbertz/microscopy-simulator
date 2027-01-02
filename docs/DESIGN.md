@@ -764,6 +764,195 @@ is in view. Recommended: one app with a start-up chooser (lazy engines), optiona
     cells by ~44 µm across the field (x) or squeezes them (y); 5 µm/s gives a slight lean (11 µm).
     Cost: ~24 ms per frame natively while the stage moves (8 pictures), nothing when it is still.
 
+### 5.5 Guided challenges (designed 2027-01-02; for the user to work through)
+
+Criteria (user, 2027-01-01, PROJECT §3.2): each challenge teaches an essential microscope component or a
+general concept (magnification vs resolution, the trade-offs of imaging) for one of three groups; it is
+designed from what a microscopist must understand, also where the simulator falls short (marked, not
+dropped). The user works through them as a real-world test; what is missing becomes roadmap items.
+
+**How to read a challenge.** *Start*: the settings a teacher link or the challenge would set. *Task*: what
+the student is told. *Pass*: a check on what the student saved to Results (its metadata, or its raw TIFF);
+thresholds are first guesses, to tune when tested. *Learns*: the point, in one line. *Simulator*: ✓ it can be
+done and checked today; ◐ it can be done, but the check needs a missing tool (for the user's test now: Fiji
+on the downloaded TIFF); ✗ the physics is missing (the challenge says what would be needed).
+
+**Testing them now, by hand:** set the *Start* yourself, do the task, save to Results, and check *Pass* in
+Results → Details and the metadata JSON (or Fiji). Note anything that felt wrong, missing or unclear.
+
+#### Beginner: the microscope's parts and the image as data
+
+- **B1 Find the sample and focus it** (focus drive, objectives, parfocality, depth of field)
+  - Start: fixed cells, 10x, focus +60 µm above the cells, shutter closed.
+  - Task: find the cells at 10x with the coarse knob, then switch to 40x and 63x oil and refocus with the fine knob.
+  - Pass: a 63x image in Results whose focus is within ±0.3 µm of the cells' best focus.
+  - Learns: start low and wide; a higher NA has a much thinner in-focus depth (10x ~6 µm, 63x oil ~0.4 µm; Details show it); oil goes on before the 63x.
+  - Simulator: ✓ (parfocal offsets and the immersion drop are modelled).
+- **B2 Magnification is not resolution** (objective NA, the Rayleigh limit)
+  - Start: sub-resolution multi-colour beads, 10x.
+  - Task: make two touching beads appear as two. Try the display zoom, then 40x/0.75, then 63x/1.40 and 100x/1.45.
+  - Pass: a saved image where the pair is resolved (a dip of >= 20 % between the peaks), and the student names what made the difference (NA, not magnification).
+  - Learns: resolution is 0.61 λ/NA; 100x/1.45 resolves barely better than 63x/1.40 (empty magnification); enlarging the display adds no detail.
+  - Simulator: ◐ no known bead pair at a set spacing, and no line profile to see the dip. Needed: bead pairs at 0.2-0.5 µm (or a resolution target), and a line-profile tool.
+- **B3 Fill the camera, do not clip it** (exposure, laser power, camera dynamic range, histogram)
+  - Start: fixed cells, 40x, GFP only, exposure 5 ms.
+  - Task: get the brightest structures to half or more of the camera's range without saturating a pixel.
+  - Pass: `saturated_percent` 0.000 and `brightest_pixel_adu` >= 50 % of `saturated_from_adu`.
+  - Learns: the histogram and Hi/Lo show clipping that a pretty display hides; clipped pixels lose their value for good.
+  - Simulator: ✓.
+- **B4 The display is not the data** (display range, auto contrast, raw TIFF vs PNG)
+  - Start: fixed cells, 40x, a dim GFP image (low power).
+  - Task: make the image look bright on screen without changing the acquisition; then save it and compare the raw TIFF with the PNG.
+  - Pass: two Results items with identical acquisition settings and different `display_black_white_adu`; the student says which file keeps the measured values.
+  - Learns: contrast stretching changes only the view; measure on raw data; auto contrast makes a noisy empty image look like signal.
+  - Simulator: ✓.
+- **B5 Where is the noise from?** (shot noise, read noise, exposure vs power vs binning)
+  - Start: live cells, 40x, GFP 0.02 mW, 20 ms.
+  - Task: reach a signal-to-noise ratio of 10 in the mitochondria in three ways (longer exposure, more power, 2x2 binning) and compare what each costs.
+  - Pass: three images with SNR >= 10 in a marked region; the student names the cost of each (time, light dose, resolution).
+  - Learns: photons set the SNR (√N); binning buys SNR with pixel size; more power also costs bleaching and damage.
+  - Simulator: ◐ no region measurement in the app. Needed: an ROI tool (mean, standard deviation, SNR).
+- **B6 Light only when needed** (shutter, photobleaching)
+  - Start: fixed cells, 63x oil, photobleaching on, focus 10 µm off.
+  - Task: focus and take a three-colour image while keeping most of the fluorescence.
+  - Pass: every dye's `fluorescence_remaining_percent` >= 90 after the saved image.
+  - Learns: every second of light bleaches; focus at low power or in transmitted light, close the shutter while thinking.
+  - Simulator: ✓.
+- **B7 Three colours, each in its own channel** (filter cubes, excitation, emission, bleed-through)
+  - Start: fixed cells (DAPI, EGFP, mCherry), 40x, one channel.
+  - Task: make a three-colour image in which no dye shows up in another dye's channel and no channel saturates.
+  - Pass: sequential channels with the matching cubes; bleed-through into each channel <= 2 % of its own dye's signal; no saturation.
+  - Learns: a cube is excitation filter + dichroic + emission filter; spectra overlap; sequential acquisition avoids cross-excitation.
+  - Simulator: ◐ bleed-through is simulated, but no readout gives it. Needed: a per-channel "other dyes' share" in Details, or single-dye control slides.
+- **B8 See unstained cells** (transmitted light, condenser, phase contrast, DIC)
+  - Start: fixed cells, transmitted light, brightfield, condenser aperture fully open.
+  - Task: make the unstained cell edges clearly visible at 40x.
+  - Pass: phase contrast with the ring that matches the objective (Ph2 with 40x Ph2), or DIC; the student explains why closing the aperture raises contrast but costs resolution.
+  - Learns: transparent cells change phase, not brightness; the condenser ring must match the objective's phase plate.
+  - Simulator: ◐ phase, DIC and the condenser aperture are modelled; Köhler illumination (field diaphragm, condenser height and centring) is not. Needed for the full lesson: a Köhler alignment step.
+- **B9 Pixels small enough** (camera pixel, magnification, Nyquist sampling, binning)
+  - Start: beads, 63x oil, binning 2x2.
+  - Task: decide whether the pixels sample the resolution, and fix it; then say whether 2x2 binning is fine at 10x.
+  - Pass: a 63x image with pixel <= the Nyquist pixel shown in Details; the right answer for 10x (no: there even 1x1 slightly undersamples, a 0.65 µm pixel against a ~0.46 µm Nyquist pixel).
+  - Learns: the pixel at the sample is sensor pixel / magnification; resolving needs about two pixels per resolution element.
+  - Simulator: ✓ (Details show the pixel against Nyquist).
+
+#### Experienced: trade-offs in real experiments
+
+- **E1 Keep the cells alive** (phototoxicity, wavelength, dose, time-lapse)
+  - Start: live cells (Hoechst, EGFP, mito-mCherry), 63x oil, all channels at high power.
+  - Task: record a 5-minute time-lapse of the mitochondria, one frame every 10 s, in which the cells stay healthy, with a usable image.
+  - Pass: no fragmenting or blebbing cells at the end (`phototoxicity`); SNR >= 5 in the mitochondria.
+  - Learns: damage follows dose × wavelength (405 nm ~40x worse than 488 nm); skip the channels you do not need; longer intervals and lower power save the cells.
+  - Simulator: ✓ for the damage; ◐ for the SNR (ROI tool).
+- **E2 A Z-stack that is sampled, not oversampled** (axial resolution, Nyquist in z, bleaching)
+  - Start: fixed cells, 63x oil, photobleaching on.
+  - Task: record the whole cell in 3D with the right step and range, and keep 80 % of the fluorescence.
+  - Pass: step <= the axial Nyquist step and >= half of it; the range starts and ends outside the cell; `fluorescence_remaining_percent` >= 80.
+  - Learns: too fine a step wastes light and time, too coarse misses detail; the XZ view shows the elongated PSF.
+  - Simulator: ✓.
+- **E3 The refractive index matters** (immersion, mounting medium, spherical aberration, focal shift)
+  - Start: 3 µm microspheres in water, 63x oil.
+  - Task: compare the spheres in water and in mountant with the 63x oil and the 40x/1.20 water lens; explain the shapes in the XZ view and the measured vs real depth.
+  - Pass: an XZ view of each case; the student picks the water lens for the aqueous sample and states the focal shift (oil lens into water ~0.88).
+  - Learns: a mismatch stretches and blurs the PSF with depth, and the focus moves less in the sample than the stage says.
+  - Simulator: ✓ (the 3 µm spheres and the medium mismatch are modelled). Not modelled: coverslip thickness and the correction collar (needed for the "#1.5 coverslip" lesson).
+- **E4 Haze in thick tissue** (optical sectioning: widefield vs spinning disk vs point scan)
+  - Start: *C. elegans*, 40x/1.20 water, 30 µm deep, teaching microscope.
+  - Task: get a crisp image of the muscle at that depth and compare the three microscope types at equal light dose.
+  - Pass: an image whose background haze is <= 20 % of the muscle signal; the student ranks speed, dose and sectioning of the three.
+  - Learns: widefield collects out-of-focus light; a pinhole rejects it at the price of signal and speed; the spinning disk sits in between (pinhole crosstalk in thick samples).
+  - Simulator: ◐ all three are modelled; the haze ratio needs the ROI tool.
+- **E5 How big should the pinhole be?** (pinhole, Airy units, signal vs sectioning)
+  - Start: thick bead block, point-scanning confocal, 63x oil, pinhole open.
+  - Task: find the pinhole that gives the best sectioning for acceptable signal, then repeat at 10x.
+  - Pass: an image at 0.8-1.2 AU at 63x; the student explains why a fixed pinhole in µm means a different AU per lens and colour.
+  - Learns: below ~1 AU the signal drops fast for little gain; the smallest pinhole is not the best.
+  - Simulator: ✓.
+- **E6 Fast enough for the movement** (exposure, motion blur, temporal sampling, tracking)
+  - Start: live cells with single mRNAs, 63x oil, 500 ms exposure.
+  - Task: record a time-lapse in which single mRNAs can be followed.
+  - Pass: >= 30 tracks found (T1d) with exposure <= 50 ms and an interval <= 0.2 s.
+  - Learns: a spot moving 0.45 µm during a 500 ms exposure smears; short exposures need more photons per frame; sample in time faster than the motion.
+  - Simulator: ✓.
+- **E7 Comparable images** (reproducibility: fixed settings, metadata)
+  - Start: a Results item saved by the teacher (its metadata JSON given).
+  - Task: take an image that can be compared quantitatively with the teacher's: same microscope, lens, light, exposure, camera mode and display-independent data.
+  - Pass: all acquisition settings in the metadata equal to the reference.
+  - Learns: quantitative comparison needs identical acquisition; never auto-scale data you want to compare; the metadata is the lab notebook.
+  - Simulator: ✓ (needs a "compare with reference" check to be automatic).
+- **E8 Even illumination** (flat field, background, dark frame)
+  - Start: fixed cells, 10x, the laser widefield.
+  - Task: measure how uneven the illumination is and correct an image for it.
+  - Pass: a dark frame (shutter closed) and a flat reference in Results; a corrected image whose corners are within 10 % of the centre.
+  - Learns: laser fields are brighter in the centre; the camera offset must be subtracted; a flat-field reference corrects both.
+  - Simulator: ◐ the uneven field and the dark frame are modelled; no uniform fluorescent slide to take a flat reference, and no way to correct in the app (post-processing is out of scope, so the correction is done in Fiji).
+
+#### Advanced: instruments at their limits
+
+- **A1 Set up the point detector** (PMT gain, offset, dwell, averaging, photon counting)
+  - Start: point-scanning confocal, fixed cells, gain 800 V, offset 0 %.
+  - Task: get the best image in 2 s per frame, without clipped pixels at 0 or at the top.
+  - Pass: no pixels at 0 and none at 2^bits - 1; frame time <= 2 s; the student explains why more gain does not improve the SNR.
+  - Learns: the gain amplifies signal and noise alike (excess noise); the offset keeps the noise floor visible; only photons (power, dwell, averaging) raise the SNR.
+  - Simulator: ✓ for clipping; ◐ for the SNR (ROI tool).
+- **A2 Measure your resolution** (PSF, FWHM, theory vs practice)
+  - Start: sub-resolution beads, 63x oil and 100x oil.
+  - Task: measure the lateral and axial FWHM of a bead and compare them with 0.51 λ/NA and the axial formula; then with a mismatched medium.
+  - Pass: FWHM within 15 % of theory with matched immersion; the student explains the mismatch.
+  - Learns: the PSF is a measurement, not a number on the lens; sampling and noise limit how well it can be measured.
+  - Simulator: ◐ the PSF is exact; the measurement needs a line-profile or Gaussian-fit tool (Fiji now).
+- **A3 Image 100 µm deep in a zebrafish** (scattering, depth aberration, lens choice, sectioning)
+  - Start: zebrafish, 63x oil, 100 µm deep.
+  - Task: get the best image of the muscle at 100 µm with any microscope, lens and settings.
+  - Pass: the water lens or a confocal chosen; contrast better than the 63x oil widefield at equal dose (ROI ratio).
+  - Learns: oil into water loses NA and focus with depth, scattering removes ballistic light, sectioning removes haze; each choice has a cost.
+  - Simulator: ◐ scattering and depth aberration are modelled; contrast needs the ROI tool. Not modelled: two-photon (the real answer for deeper imaging; out of scope?).
+- **A4 More laser is not more signal** (fluorophore saturation, the linear regime)
+  - Start: point-scanning confocal, beads, 63x oil, low laser power.
+  - Task: find the laser power above which the signal stops rising linearly, and say what is lost there.
+  - Pass: an image below the saturation onset (`saturated_signal_fraction` <= 0.1) with the best SNR; the student names the resolution loss above it.
+  - Learns: at k_exc · τ ~ 0.1-1 the dye saturates; more power then only bleaches and blurs.
+  - Simulator: ✓.
+- **A5 Zoom, pixel size and dose on the scanner** (scan zoom, Nyquist, dose per area)
+  - Start: point-scanning confocal, fixed cells, 63x oil, zoom 1.
+  - Task: sample a small structure at Nyquist by zoom and explain what happens to the dose.
+  - Pass: pixel <= the Nyquist pixel; the student states that the same power on a smaller field is more dose per area and more bleaching.
+  - Learns: on a scanner, zoom sets the pixel (no camera pixel); oversampling by zoom costs dose.
+  - Simulator: ✓.
+- **A6 Simultaneous or sequential?** (speed vs crosstalk on the confocal)
+  - Start: point-scanning confocal, live cells, EGFP and mCherry, both lasers on.
+  - Task: record both colours as fast as possible with crosstalk below 5 %.
+  - Pass: frame switching (sequential) or a detector split that keeps crosstalk <= 5 %, at the shortest cycle time.
+  - Learns: simultaneous detection halves the time but lets 488 nm excite mCherry and EGFP's tail reach the red detector.
+  - Simulator: ◐ sequential and simultaneous modes exist; crosstalk needs the per-channel share readout (as B7).
+
+#### Missing pieces found while designing (candidates, the user decides)
+
+- **Measurement tools** (most ◐): an ROI readout (mean, standard deviation, SNR, ratio of two regions) and a line profile; later a Gaussian fit for FWHM. They measure, they do not process the image, so they fit "acquisition only".
+- **A bleed-through readout** per channel (the share of other dyes), or single-dye control slides.
+- **Known test targets:** bead pairs at set spacings (or a resolution target), a uniform fluorescent slide for flat fields.
+- **Challenge machinery:** a start state per challenge (teacher link), pass checks on Results items, a reference-metadata comparison (E7), hints that respect the Didactic-hints switch.
+- **Physics not modelled:** Köhler alignment (field diaphragm, condenser centring and height), coverslip thickness and correction collar, chromatic shift between channels, stage drift, two-photon excitation.
+
+#### Coverage
+
+| Component or concept | Challenges |
+|---|---|
+| Objective (NA, immersion, magnification) | B1, B2, B9, E3, A2, A3 |
+| Light source and dose | B5, B6, E1, A4 |
+| Filters (cubes, dichroics, emission) | B7, A6 |
+| Condenser and transmitted light | B8 |
+| Camera (exposure, dynamic range, noise, pixels, binning) | B3, B5, B9, E8 |
+| Point detector and scanner | A1, A5, A6 |
+| Pinhole and sectioning | E4, E5, A3 |
+| Magnification vs resolution | B2, B9, A2 |
+| Sampling (xy, z, time) | B9, E2, E6, A5 |
+| Signal vs noise vs speed vs dose | B5, E1, E6, A1 |
+| Bleaching and phototoxicity | B6, E1, E2 |
+| Display vs data, reproducibility | B4, E7, E8 |
+| Thick samples (index, scattering, depth) | E3, E4, A3 |
+
 ## 6. Verified behaviour (regression list, bug hunt 2026-12-14)
 
 Usable NA never above the design NA or the index under the lens; matched immersion gives no
