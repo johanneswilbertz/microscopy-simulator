@@ -15,15 +15,14 @@ in the [README](../README.md).
 
 ## 1. Status
 
-*Last updated: 2027-01-01 on computer B.*
+*Last updated: 2027-01-02 on computer B.*
 
-- **`main`:** everything up to PR #186 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #187 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14 steps 1-3).
-- **Open branch:** `perf/u14-step4` (U14 step 4: the yolk autofluorescence gets one engine for all channels).
-- **Next:** U14/U15: the rest of a deep view is spread over many parts (PSF integral, plane FFTs,
-  specimen drawing) without an outlier; ask the user whether U14/U15 is done.
-  Guided challenges are postponed (user, 2026-12-24).
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14/U15).
+- **Open branch:** `docs/guided-challenges` (the challenge designs, DESIGN §5.5).
+- **Next:** the user works through the challenges by hand; then decide which missing pieces (DESIGN §5.5)
+  to build and how the challenges run in the app.
 - **Tests:** native 1042 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
@@ -193,6 +192,10 @@ Phase 3 (education, guided challenges) comes last.
   - Three user groups: **beginner, experienced, advanced**.
   - Design for what a microscopist must understand, **even where the simulator does not yet cover it
     properly**; a challenge the simulator cannot support yet is kept and marked, not dropped.
+  - Designed (2027-01-02, DESIGN §5.5): 9 beginner, 8 experienced, 6 advanced challenges with pass checks
+    and a coverage table; 12 can be done and checked today, the rest need a measurement tool (ROI, line
+    profile, bleed-through readout) or physics not modelled (Köhler, coverslip, chromatic shift). Next:
+    the user's test run.
   - Process: Claude designs the challenges; the user works through them as a real-world test of the
     simulator. What is missing or wrong becomes new roadmap items.
 - [ ] **Slide mini-map** — *paused* (user, 2026-12-13), together with **U4** (stage travel per specimen:
@@ -221,7 +224,8 @@ Phase 3 (education, guided challenges) comes last.
 - [x] **U12** First-use lens waits: while idle, the diffraction integrals of the other turret lenses and of
   the right immersion medium are computed (DESIGN §4): in the browser 63x oil 8.6 -> 1.5 s, oil added
   5.1 -> 2.5 s, 100x 4.5 -> 2.5 s. Also fixed: the idle view prefetch never finished with a light dye.
-- [ ] **U14 / U15** Deep stacks and focusing: re-measured after Phase 1 (DESIGN §4, full browser speed
+- [x] **U14 / U15** Deep stacks and focusing (closed 2027-01-02: the user tested the zebrafish, "acceptable
+  now, but not perfect"): re-measured after Phase 1 (DESIGN §4, full browser speed
   test): the 0-100 µm zebrafish stack takes 10.7 min (deep planes ~17 s each); a deep view's exact image
   arrives 50-80 s after the focus gets there (was 11-24 min). Issue #153 (closed, §3.1b) sped both up;
   this 0-100 µm stack is not re-measured since.
