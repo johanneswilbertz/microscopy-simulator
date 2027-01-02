@@ -998,7 +998,9 @@ def test_a_time_lapse_is_recorded_in_real_time_shown_in_results_and_can_be_stopp
     # slow computer (the driver's own wait), whatever the timeout here (CI, 2026-12-27).
     app.wait(lambda: "Frame 1 of 5" in app.text(), PREPARE_S, "the time-lapse in Results")
     elapsed_s = time.monotonic() - start
-    assert app.selected("Acquisition").startswith("Time-lapse")
+    # The dropdown is drawn by another cell than the caption and may follow it a moment later (a slow
+    # full browser run, 2027-01-02).
+    app.wait(lambda: app.selected("Acquisition").startswith("Time-lapse"), CHANGE_S, "the series in the dropdown")
     assert elapsed_s > 3.5, f"5 frames 1 s apart recorded in {elapsed_s:.1f} s: not real time"
     assert "5 frames" in app.selected("Acquisition")
     first_series = app.selected("Acquisition")  # its number depends on the tests before

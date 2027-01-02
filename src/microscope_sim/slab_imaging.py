@@ -111,7 +111,7 @@ from .confocal import (
     diffraction_confocal_transfers, far_confocal_transfer, pinhole_radius_nm,
 )
 from .point_sources import SUBPIXEL_STEPS, CameraGrid, PointSourceLayer, add_half_band, focus_terms, grid_points
-from .psf import PSF_TAIL_RADII, radial_psf
+from .psf import PSF_TAIL_RADII, matrix_product, radial_psf
 from .sampling import cubic_weights, linear_weights
 from .specimens import PointCloud, Specimen, add_bead_spectra, rasterize
 
@@ -433,7 +433,7 @@ def _diffraction_transfers(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um
     r_um = (np.arange(counts.max()) + 0.5) * step_um
     h = radial_psf(r_um * 1000.0, defocus_um, setup.emission_wavelength_nm, na, n) * r_um
     h[np.arange(r_um.size)[None, :] >= counts[:, None]] = 0.0  # beyond each PSF's reach
-    return h @ j0(2 * np.pi * np.multiply.outer(f_per_um, r_um)).T / h.sum(axis=1, keepdims=True)
+    return matrix_product(h, j0(2 * np.pi * np.multiply.outer(f_per_um, r_um)).T) / h.sum(axis=1, keepdims=True)
 
 
 def haze_transfer(setup: ImagingSetup, f_per_um: np.ndarray, defocus_um: float) -> np.ndarray:

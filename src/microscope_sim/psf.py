@@ -85,6 +85,13 @@ def _pupil_sample_count(
     return int(64 + samples_per_cycle * np.ceil(bessel_cycles + defocus_cycles + aberration_cycles))
 
 
+def matrix_product(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """a @ b for real 2D arrays, through SciPy's BLAS: in the browser NumPy's own product has no BLAS and
+    is ~13x slower (16 x 3000 x 2000: 630 vs 40 ms); natively the same speed. The transposes are the
+    Fortran views BLAS reads without a copy: (b^T a^T)^T = a b, returned in C order."""
+    return blas.dgemm(1.0, np.asarray(b, dtype=float).T, np.asarray(a, dtype=float).T).T
+
+
 def radial_psf(
     r_nm: np.ndarray,
     z_um: np.ndarray,
@@ -145,14 +152,15 @@ def _radial_psf_blocks(
     # Pupil weights (and any aberration phase) are folded into the defocus
     # factor, so the Bessel matrix stays real: two real matrix products (BLAS,
     # fast also in the browser) instead of one complex product, half the work.
+    # C-ordered pupil and Bessel rows go to BLAS without a copy (`matrix_product`).
     pupil = weights[:, None] * np.exp(1j * k_per_nm * np.outer(n_cos_theta, z_nm))  # (n_rho, n_z)
-    pupil_real, pupil_imag = np.asfortranarray(pupil.real), np.asfortranarray(pupil.imag)
+    pupil_real, pupil_imag = np.ascontiguousarray(pupil.real), np.ascontiguousarray(pupil.imag)
 
     chunk = int(min(_RADIUS_CHUNK, max(16, _BLOCK_WORK // (n_rho * (z_nm.size + 16)))))
     for start in range(0, r_nm.size, chunk):
         r_block = r_nm[start:start + chunk]
         bessel = j0(k_per_nm * numerical_aperture * np.outer(r_block, rho))
-        block = blas.dgemm(1.0, bessel, pupil_real) ** 2 + blas.dgemm(1.0, bessel, pupil_imag) ** 2
+        block = matrix_product(bessel, pupil_real) ** 2 + matrix_product(bessel, pupil_imag) ** 2
         yield start, block.T
 
 

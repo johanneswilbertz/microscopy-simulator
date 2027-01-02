@@ -14,7 +14,7 @@ from scipy.special import j0, j1
 
 from microscope_sim import optics
 from microscope_sim.presets import OBJECTIVES
-from microscope_sim.psf import psf_3d, psf_plane_energy_nm2, radial_psf
+from microscope_sim.psf import matrix_product, psf_3d, psf_plane_energy_nm2, radial_psf
 
 GFP_EMISSION_NM = 520.0
 OIL_63X = OBJECTIVES["63x / 1.40 Oil"]
@@ -239,3 +239,14 @@ def test_pixel_integrated_psf_matches_brute_force_airy():
     expected = pixel_means * PIXEL_63X_NM**2 / psf_plane_energy_nm2(GFP_EMISSION_NM, 1.4)
 
     np.testing.assert_allclose(psf, expected, atol=7e-3 * expected.max())
+
+
+def test_the_blas_matrix_product_equals_numpy_for_any_memory_layout():
+    """`matrix_product` (SciPy BLAS, ~13x faster than NumPy's @ in the browser) gives a @ b in C order,
+    also for row slices, transposed views and float32 inputs."""
+    rng = np.random.default_rng(0)
+    a, b = rng.random((40, 300)), rng.random((300, 70))
+    for x, y in [(a, b), (a[5:21], b), (np.asfortranarray(a), b.T.copy().T), (a.astype(np.float32), b)]:
+        product = matrix_product(x, y)
+        assert product.flags.c_contiguous
+        np.testing.assert_allclose(product, np.asarray(x, dtype=float) @ y, rtol=1e-12, atol=1e-12)

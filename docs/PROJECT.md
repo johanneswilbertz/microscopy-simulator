@@ -17,14 +17,14 @@ in the [README](../README.md).
 
 *Last updated: 2027-01-01 on computer B.*
 
-- **`main`:** everything up to PR #184 merged (confocal engines, spinning disk, point-scanning confocal
+- **`main`:** everything up to PR #185 merged (confocal engines, spinning disk, point-scanning confocal
   C1a, C1b parts 1 and 2, the docs cleanup, G4, Phase 1, Phase 2, the full browser speed test, N1,
-  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14 step 1).
-- **Open branch:** `perf/u14-far-planes` (U14 step 2: looser band cut and coarse near planes for tissue).
-- **Next:** U14/U15 step 3: profile a deep view in the browser (the browser gain of step 2 is much
-  smaller than natively), then propose with numbers.
+  the water-lens crash fix, T1a, T1b, the time-lapse browser-test fix, T1c, the issue plans §3.1b, T1d: T1 done, C1c, issues #151, #155, #152 and #153 (PRs #162-#167), G1, P7, P10, U16 steps 1-3, U12, the P5-P11 cleanup, U17, U8, U10 with D3, the tab-race fix, U6 + U7, the Specimen menu width, the guided-challenge criteria, U14 steps 1 and 2).
+- **Open branch:** `perf/u14-browser-profile` (U14 step 3: the thick-specimen optics use SciPy's BLAS).
+- **Next:** U14/U15 step 4: proposals with numbers for what the browser profile leaves (the PSF
+  integral, the plane FFTs, the app's own time).
   Guided challenges are postponed (user, 2026-12-24).
-- **Tests:** native 1040 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
+- **Tests:** native 1041 passed, 5 skipped (~17-20 min); browser 52 (~13 min on B). On computer B all timing tests pass since Phase 1 (time limits scale with a slow factor, §4).
 
 ## 2. Goals (the product)
 
@@ -233,7 +233,11 @@ Phase 3 (education, guided challenges) comes last.
     spectra at 1 % contrast instead of 0.1 % and draws narrow-band near planes on a coarse grid (user:
     compromises allowed for thick samples, §6); beads and clouds unchanged. Browser deep views zebrafish
     63 -> 58 s, worm 28 -> 25 s, 0-100 µm stack 249 -> 201 s; at most 0.2 % of the peak (DESIGN §4).
-  - [ ] Step 3: profile a deep view in the browser; then proposals with numbers.
+  - [x] Step 3 (`perf/u14-browser-profile`, 2027-01-01): profiled in the browser: NumPy's `@` has no BLAS
+    in Pyodide (~13x slower than SciPy's), so the thick optics' matrix products took ~10 s of a deep
+    view. `psf.matrix_product` (SciPy BLAS, no copies): zebrafish 58 -> 49 s, worm 25 -> 22 s, bead block
+    43 -> 38 s, 0-100 µm stack 201 -> 166 s; images identical (DESIGN §4).
+  - [ ] Step 4: proposals with numbers for the rest (PSF integral, plane FFTs, the app's own time).
 - [ ] **U16** Thick-specimen views at the default 40x (student session 2026-12-29: worm and zebrafish
   ~17 s first view, ~11 s per 20 µm focus step in the browser).
   - [x] Step 1: tissue column intervals kept between chunks of planes (DESIGN §4): worm 20 µm step
