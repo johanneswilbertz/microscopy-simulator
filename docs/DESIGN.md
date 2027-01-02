@@ -10,7 +10,7 @@ Code comments cite this file by section (e.g. "DESIGN §3.9 check 5"). Sections:
 2. Widefield image formation and the depth engine
 3. Confocal microscopes (spinning disk and point scan)
 4. Measured memory and time
-5. Design notes for features not yet built
+5. Design notes for larger features (built and planned)
 6. Verified behaviour (regression list)
 
 ---
@@ -638,9 +638,9 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   heap 1.1 GB (was 1.2-1.3). `slab_plans.py` regenerated (the yolk's 455 nm plans are gone). Worm and bead block unchanged. Tried and rejected: depth steps twice
   as coarse (`FIRST_STEP_RMS_WAVES` 0.2): no gain natively, single beads up to 19 % of the peak off.
 
-## 5. Design notes for features not yet built
+## 5. Design notes for larger features (built and planned; the status is in each heading)
 
-### 5.1 N1: live cell with single mRNAs (MS2 / MCP-GFP)
+### 5.1 N1: live cell with single mRNAs (MS2 / MCP-GFP) — built (#146, #148)
 
 - **Teaches:** motion blur vs exposure (D = 0.1 µm²/s moves 0.14 µm in 50 ms, 0.45 µm in 500 ms); few
   photons per spot (~33 MCP-GFP per mRNA, 24 MS2 sites); signal vs background (free nuclear MCP-GFP);
@@ -687,7 +687,7 @@ Zebrafish 10x at 40 µm: contrast 17 widefield, 374 disk; at 150 µm the disk sh
   (pubmed 29281824); Wilbertz et al., *Mol Cell* 2019 (bioRxiv 332502); Wu, Chao & Singer, *Biophys J*
   2012 (PMC3379624); split-GFP MS2, *RNA* 26:101 (2020); MS2/MCP reviews (PMC8950302).
 
-### 5.2 T1: time-lapse
+### 5.2 T1: time-lapse — built (T1a-T1d, #149-#158)
 
 Acquire records N frames every Δt into Results, with a frame slider, a time readout and a multi-page
 TIFF with the interval; cost shown first as for stacks; an "Acquire as time-lapse" switch next to
@@ -737,7 +737,7 @@ TIFF with the interval; cost shown first as for stacks; an "Acquire as time-laps
     at the frame's time, so stepping through the frames shows each spot moving along its track; off by
     default. Browser, computer B, 63x, 1 mW, 50 frames: ~170-180 tracks, shown 1.9 s after switching on.
 
-### 5.3 C3: microscope choice at start-up
+### 5.3 C3: microscope choice at start-up — planned, not built
 
 Measured 2026-12-15: the browser build is 25 MB, almost all marimo's own JavaScript; the simulator's
 package is 0.2 MB; Pyodide, numpy and scipy come from a CDN and are cached. Separate builds per
@@ -745,7 +745,7 @@ microscope would barely shrink the download; memory and start-up work are alread
 is in view. Recommended: one app with a start-up chooser (lazy engines), optionally a teacher link
 `?microscope=...`; separate builds only if R7 measurements demand it.
 
-### 5.4 C2b and C1c
+### 5.4 C2b (planned, optional) and C1c (built, #159)
 
 - C2b: stripes when the exposure is shorter than ~2 disk sweeps; a disk bypass (widefield) switch.
 - **C1c (line time skew, built 2026-12-28; the user chose the stage shear):** each line is scanned at its
@@ -764,7 +764,7 @@ is in view. Recommended: one app with a start-up chooser (lazy engines), optiona
     cells by ~44 µm across the field (x) or squeezes them (y); 5 µm/s gives a slight lean (11 µm).
     Cost: ~24 ms per frame natively while the stage moves (8 pictures), nothing when it is still.
 
-### 5.5 Guided challenges (designed 2027-01-02; for the user to work through)
+### 5.5 Guided challenges — designed 2027-01-02, not built (for the user to work through)
 
 Criteria (user, 2027-01-01, PROJECT §3.2): each challenge teaches an essential microscope component or a
 general concept (magnification vs resolution, the trade-offs of imaging) for one of three groups; it is
